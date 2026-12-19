@@ -13,8 +13,8 @@ The Rust engine in the browser: a 440 Hz sine with an on/off button and a live o
 | `gates/` | The logic of the gates its tests run (the accessibility gate, the laws of the remedies and of the presentation), measured like the code |
 | `src/Oscilloscope.tsx`, `src/App.tsx` | The interface |
 | `src/main.tsx` | The entry point: mounts the playground, loads the engine module built for Web Audio's render quantum (`?muted` silences the speakers, for the end-to-end tests) |
-| `src/sine.ts` | The patch the playground plays, the conformance corpus's 440 Hz sine on both channels (`conformance/patches/sine-440.json`), its bytes imported as UTF-8 text, and its frequency |
-| `src/patch.ts` | The frequency of a patch's oscillator, read from the patch, and the output stage the playground plays through |
+| `src/sine.ts` | The patch the playground plays, the conformance corpus's 440 Hz sine on both channels (`conformance/patches/sine-440.json`), its bytes imported as UTF-8 text |
+| `src/patch.ts` | The output stage the playground plays through |
 | `src/history.ts` | The most recent samples of a signal, in a ring of fixed size: nothing allocated per render quantum |
 | `src/readout.ts` | Measurements shown as text, readable by people and by the end-to-end tests |
 | `src/fade.ts` | The fades of the output stage's gain the player schedules, free of any import so that the end-to-end fade test runs them in each browser |
