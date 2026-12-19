@@ -4407,6 +4407,7 @@ fn fuzzes_each_wgsl_target_from_a_fixed_seed_on_its_budget() {
 fn names_the_tools_a_command_starts_by_its_program_toolchain_and_subcommand() {
     use crate::ToolId::{
         Cargo, Deny, Fuzz, Git, Grep, LlvmCov, Miri, Mutants, Nextest, Nightly, Node, Pnpm, Rustc,
+        Tar,
     };
     for (program, args, tools) in [
         ("git", &["status"][..], &[Git][..]),
@@ -4414,6 +4415,7 @@ fn names_the_tools_a_command_starts_by_its_program_toolchain_and_subcommand() {
         ("rustc", &["-vV"], &[Rustc]),
         ("node", &["scripts/benchmarks.ts"], &[Node]),
         ("pnpm", &["audit"], &[Pnpm]),
+        ("tar", &["-xf", "warp.tar"], &[Tar]),
         ("cargo", &["test"], &[Cargo]),
         (
             "cargo",
