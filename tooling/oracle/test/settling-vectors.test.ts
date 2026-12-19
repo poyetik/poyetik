@@ -4,7 +4,7 @@ import { DETECTORS, LOOKAHEAD_MS } from "../src/inputs.ts";
 import { REFUSALS, asRecord, chosen, isFewest, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
 import { isCables } from "../src/signal.ts";
 import { inCheckout } from "@poyetik/config/checkout";
-import { testMatrix } from "@poyetik/config/matrix";
+import { parseTestMatrix, testMatrix } from "@poyetik/config/matrix";
 
 /**
  * The shared limited-settling vectors (`spec/limited-settling-vectors.json`, whose layout
@@ -18,10 +18,73 @@ const TEXT = readFileSync(inCheckout("spec/limited-settling-vectors.json", new U
 /** The shared test matrix, whose rates the vectors sweep. */
 const MATRIX: unknown = JSON.parse(readFileSync(inCheckout("conformance/test-matrix.json", new URL(import.meta.url)), "utf8"));
 
-
 test("reads the rates of the test matrix as the shared reader does, its twin", () => {
   expect(matrixRates(MATRIX)).toStrictEqual(testMatrix(new URL(import.meta.url)).sampleRates);
 });
+
+/** A generator of numbers in [0, 1), seeded: the same draws on every run (mulberry32). */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
+    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The kinds of rate the twin test draws, each a value or what makes it: whole positive ones, and every kind of refusal. */
+const DRAWN_RATES: readonly (readonly [string, (draw: () => number) => unknown])[] = [
+  ["whole", (draw) => 1 + Math.floor(draw() * 400_000)],
+  ["largest safe", () => Number.MAX_SAFE_INTEGER],
+  ["unsafe", () => 2 ** 53],
+  ["zero", () => 0],
+  ["minus zero", () => -0],
+  ["negative", (draw) => -1 - Math.floor(draw() * 1000)],
+  ["fraction", (draw) => 1 + Math.floor(draw() * 1000) + 0.5],
+  ["not a number", () => Number.NaN],
+  ["infinite", () => Number.POSITIVE_INFINITY],
+  ["text", (draw) => String(Math.floor(draw() * 1000))],
+  ["null", () => null],
+  ["list", () => [48_000]],
+];
+
+test("accepts and refuses the same sample rates as the shared reader, on seeded random matrices, its twin", () => {
+  const draw = seeded(20_261_219);
+  const kinds = new Set<string>();
+  const differing: string[] = [];
+  for (let run = 0; run < 2000; run += 1) {
+    const count = Math.floor(draw() * 4);
+    const rates = Array.from({ length: count }, () => {
+      const [kind, value] = DRAWN_RATES[Math.floor(draw() * DRAWN_RATES.length)] ?? DRAWN_RATES[0] ?? ["whole", () => 1];
+      kinds.add(kind);
+      return value(draw);
+    });
+    // The other keys stay the real matrix's, which matrixRates does not read: the twins differ only in what they read.
+    const drawn: unknown = draw() < 0.05 ? "48000" : rates;
+    const matrix: Record<string, unknown> = { ...(typeof MATRIX === "object" && MATRIX !== null ? MATRIX : {}), sample_rates: drawn };
+    const ours = ((): unknown => {
+      try {
+        return matrixRates(matrix);
+      } catch {
+        return "refused";
+      }
+    })();
+    const shared = ((): unknown => {
+      try {
+        return parseTestMatrix(matrix).sampleRates;
+      } catch {
+        return "refused";
+      }
+    })();
+    if (JSON.stringify(ours) !== JSON.stringify(shared)) {
+      differing.push(`${JSON.stringify(drawn)}: ${JSON.stringify(ours)} against ${JSON.stringify(shared)}`);
+    }
+  }
+  expect(differing).toStrictEqual([]);
+  expect([...kinds].sort(), "every kind drawn").toStrictEqual(DRAWN_RATES.map(([kind]) => kind).sort());
+});
+
 /**
  * The relative spread allowed between a float of a plan and the vector's: V8's own sine,
  * cosine and exponential differ by an ulp between processor architectures (fused
