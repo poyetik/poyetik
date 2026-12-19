@@ -332,10 +332,6 @@ pub(crate) struct Deep {
     pub(crate) at: usize,
 }
 
-/// Checks that `source` is no deeper than `depth`: expressions at most `depth` deep,
-/// chains of `else if` at most a quarter of it, declarations and type constructors at most
-/// `depth` in all, braces at most as deep as naga allows.
-///
 /// What the scan counted of a source within its limits ([`counted`]): the levels of stack it
 /// reaches, and the counts naga's tree of it is held to ([`held`](crate::height::held)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

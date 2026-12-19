@@ -1172,10 +1172,12 @@ fn ties_the_model_to_naga_s_tree_where_naga_lowers_it() {
         parsed >= 900,
         "naga lowered {parsed} of the 1,000 sources drawn"
     );
-    assert!(
-        reached.iter().all(|&count| count >= 50),
-        "operations reached, Chain, Prefix, Call, Paren, Index, Member: {reached:?}"
-    );
+    let short: Vec<(&str, usize)> = ["Chain", "Prefix", "Call", "Paren", "Index", "Member"]
+        .into_iter()
+        .zip(reached)
+        .filter(|&(_, count)| count < 50)
+        .collect();
+    assert_eq!(short, [], "operations reached fewer than 50 times");
     let shown: Vec<&String> = failures.iter().take(5).collect();
     assert_eq!(
         failures.len(),

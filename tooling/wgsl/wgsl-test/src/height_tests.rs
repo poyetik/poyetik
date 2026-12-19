@@ -794,10 +794,10 @@ fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
     assert_eq!(measured, Ok(10), "accepted, a chain of 10");
     assert_eq!(
         (
-            16_u32 / 4 < 10,
+            crate::depth::links_within(16),
             10_u32 <= crate::tests::if_chain_within(sixteen)
         ),
-        (true, true),
+        (4, true),
         "past a quarter of the depth, within the bound"
     );
 }

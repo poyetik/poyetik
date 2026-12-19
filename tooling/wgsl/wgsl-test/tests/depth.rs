@@ -29,9 +29,13 @@ mod tests {
             .output()
             .expect("the child runs");
         let said = String::from_utf8_lossy(&output.stdout);
+        let ran = said
+            .lines()
+            .find(|line| line.starts_with("running "))
+            .unwrap_or("nothing");
         assert!(
-            said.contains("\nrunning 1 test\n"),
-            "the child of {name} ran no test of that name: {said:?}"
+            ran == "running 1 test",
+            "the child of {name} ran no test of that name: it said {ran:?}"
         );
         Some(output.status)
     }
@@ -47,10 +51,11 @@ mod tests {
                 .map_err(|panic| panic.downcast_ref::<String>().cloned())
                 .err()
                 .flatten()
-                .map(|message| message.starts_with(
-                    "the child of tests::no_test_of_this_name ran no test of that name"
-                )),
-            Some(true),
+                .as_deref(),
+            Some(
+                "the child of tests::no_test_of_this_name ran no test of that name: it said \
+                 \"running 0 tests\""
+            ),
             "refused, naming the test"
         );
     }

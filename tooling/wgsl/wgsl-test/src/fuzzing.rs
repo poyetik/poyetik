@@ -29,7 +29,9 @@ const BREADTHS: u32 = 4_096;
 pub enum Held {
     /// Not UTF-8: no source to read.
     NotText,
-    /// No limit derived from it (a largest of 0, or a value no limit takes).
+    /// No limit derived from it (a largest of 0, or a value no limit takes): reached only
+    /// through the tests of the oracle's core, since [`validate_holds`] tries fixed, nonzero
+    /// largest limits.
     Unlimited,
     /// A source naga's measure refused within the limits derived from it.
     Refused,

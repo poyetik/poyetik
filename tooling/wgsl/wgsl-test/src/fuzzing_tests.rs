@@ -155,6 +155,11 @@ fn derives_the_breadth_from_a_sum_that_wraps() {
 fn tries_no_limits_where_none_is_derived() {
     // A largest of 0 derives no limit, and a limit past what the type allows is none: the
     // defaults are still validated, nothing is measured.
+    assert_eq!(
+        Depth::MOST.levels(),
+        16_384,
+        "the depth the input is sized from"
+    );
     let past = Depth::MOST.levels() + 1;
     for largest in [(0, 4_096), (64, 0), (past, 4_096)] {
         let data = vec![b' '; usize::try_from(past - 1).expect("a length")];
