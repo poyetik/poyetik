@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.43.0] - 2026-12-19
+
 ### Added
 
 - The limited-settling vectors hold a sine summed from cables (`cables`, its `amplitude` their count), at the conformance case's parameters: the oracle plans it with the sum's bound, and `audio-testkit`'s `limited_plans` derives its plan again in Rust (`summed_sine_error_bound`).
