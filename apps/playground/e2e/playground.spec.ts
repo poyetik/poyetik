@@ -11,7 +11,7 @@ import { encodeOnGpu } from "./display-encoding.ts";
 import { BUFFER, BYTES, DISPLAY_BINDINGS, ERROR_FILTERS, WORKGROUPS, displayGroups, displayParams } from "../src/gpu-square.ts";
 import { keepGpuCanvases } from "./gpu-canvas.ts";
 import { BUTTON_LABELS, FAILURE_DETAILS as SOUND_DETAILS, REFUSED, REPLACED } from "../src/App.tsx";
-import { dashMeans, STOPPED_LOGGED, stoppedMessage } from "../src/Oscilloscope.tsx";
+import { dashMeans, STOPPED_ANNOUNCED, STOPPED_LOGGED, stoppedMessage } from "../src/Oscilloscope.tsx";
 import { explain } from "../src/player.ts";
 import { MAX_FREQUENCY_RATIO } from "../src/scope.ts";
 import { COARSE_CLOCK_FROM, RENDER_QUANTUM, frameAt } from "../src/audio-clock.ts";
@@ -583,8 +583,9 @@ const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "the widest count"
       // Said in the page's color for failures, in a live region, and the dashes explained by the stop.
       await expect(stopped).toHaveCSS("color", "rgb(255, 138, 138)");
       await expect(page.getByTestId("scope-status")).toHaveAttribute("aria-live", "polite");
+      await expect(page.getByTestId("scope-status")).toHaveText(STOPPED_ANNOUNCED);
       await expect(page.getByText(dashMeans("stopped", true))).toBeVisible();
-      const reason = await page.getByTestId("scope-stopped").locator("xpath=../following-sibling::details[1]").locator("code").textContent();
+      const reason = await page.getByTestId("scope-stopped").locator("xpath=following-sibling::details[1]").locator("code").textContent();
       expect(reason, "the reason, its part without a space as long as given").toBe(`Error: ${"https://scope.invalid/".padEnd(UNBREAKABLE, "x")}`);
     },
   },

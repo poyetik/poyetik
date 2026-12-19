@@ -1224,8 +1224,8 @@ describe("EnginePlayer", () => {
     expect(lastContext()?.state).toBe("closed");
   });
 
-  test("schedules no value that is no number: a fade taken as none, a gain as silence", async () => {
-    const player = new EnginePlayer(playerOptions(SINE_440, CAPABLE, { gain: Number.NaN, fade: Number.NaN }));
+  test("schedules no value that is no number: a gain taken as silence", async () => {
+    const player = new EnginePlayer(playerOptions(SINE_440, CAPABLE, { gain: Number.NaN, fade: 0 }));
     await player.start();
     const stopping = player.stop();
     lastContext()?.advance(QUANTUM);
@@ -1445,6 +1445,17 @@ describe("the fake context", () => {
     expect(seen).toStrictEqual(["returned", "settled", "statechange closed"]);
     await expect(context.close()).rejects.toThrow(new DOMException("already closed", "InvalidStateError"));
     expect(seen).toHaveLength(3);
+  });
+});
+
+describe("EnginePlayer's fade", () => {
+  test("refuses a fade that is no finite duration of at least 0, NaN and a negative one included", () => {
+    for (const fade of [-0.02, -Number.MIN_VALUE, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => new EnginePlayer(playerOptions(SINE_440, CAPABLE, { fade })), String(fade)).toThrow(new RangeError(`a fade of ${String(fade)} s is no finite duration of at least 0`));
+    }
+    for (const fade of [0, -0, Number.MAX_VALUE]) {
+      expect(new EnginePlayer(playerOptions(SINE_440, CAPABLE, { fade })).state(), String(fade)).toStrictEqual({ kind: "stopped" });
+    }
   });
 });
 

@@ -209,7 +209,7 @@ export interface PlayerOptions {
    * do when the speakers play.
    */
   readonly muted: boolean;
-  /** Duration of the fade in and out, in seconds. */
+  /** Duration of the fade in and out, in seconds: a finite duration of at least 0, refused otherwise. */
   readonly fade: number;
   /** Duration kept for the oscilloscope, in seconds: as many samples as that at the context rate. */
   readonly historySeconds: number;
@@ -264,7 +264,7 @@ const LONGEST_TIMER_MS = 2 ** 31 - 1;
  */
 function fadeWaitMs(fade: number): number {
   const quantumMs = Math.ceil((RENDER_QUANTUM * 1000) / ENGINE_RATES.min);
-  return Math.min(Math.ceil(Math.max(0, finiteOr(fade, 0)) * 1000) + quantumMs + CLOSE_WAIT_MS, LONGEST_TIMER_MS);
+  return Math.min(Math.ceil(fade * 1000) + quantumMs + CLOSE_WAIT_MS, LONGEST_TIMER_MS);
 }
 
 /**
@@ -542,9 +542,14 @@ export class EnginePlayer implements Player {
    * the player needs is known at once: the player is then unsupported, for good.
    * @throws {RangeError} when `options.historySeconds` keeps no sample at the lowest rate a
    * session runs at ({@link ENGINE_RATES}): the oscilloscope would have nothing to show; or
-   * more than {@link HISTORY_LIMIT} samples at the highest.
+   * more than {@link HISTORY_LIMIT} samples at the highest; or when `options.fade` is no finite
+   * duration of at least 0, which would schedule a fade in ending before it starts, silent.
    */
   constructor(options: PlayerOptions) {
+    // Negated, so that NaN is refused too.
+    if (!(options.fade >= 0 && Number.isFinite(options.fade))) {
+      throw new RangeError(`a fade of ${String(options.fade)} s is no finite duration of at least 0`);
+    }
     // Negated, so that NaN is refused too.
     if (!(Math.round(options.historySeconds * ENGINE_RATES.min) >= 1)) {
       throw new RangeError(`a history of ${String(options.historySeconds)} s keeps no sample at ${String(ENGINE_RATES.min)} Hz`);
@@ -737,7 +742,7 @@ export class EnginePlayer implements Player {
       return;
     }
     session.owesFade(false);
-    session.fadeIn({ start: now, end: finiteOr(now + this.#options.fade, now), level: finiteOr(this.#options.gain, 0) });
+    session.fadeIn({ start: now, end: now + this.#options.fade, level: finiteOr(this.#options.gain, 0) });
   }
 
   /**
@@ -929,7 +934,7 @@ export class EnginePlayer implements Player {
       }
       return;
     }
-    const end = finiteOr(now + this.#options.fade, now);
+    const end = now + this.#options.fade;
     session.fadeOut(now, end);
     // A silent source (offset 0: never a constant signal to the speakers) whose end marks
     // the end of the ramp on the audio clock: stopped one render quantum past it, since a

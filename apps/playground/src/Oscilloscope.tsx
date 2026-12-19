@@ -37,11 +37,18 @@ const SOUND_NOW: Readonly<Record<PlayerState["kind"], string>> = {
 };
 
 /**
- * What the page says once a repaint failed, a defect of the page's own, while the player is
- * in state `sound`: the oscilloscope stopped, and what the sound does meanwhile.
+ * What the page announces once a repaint failed, a defect of the page's own: the same words in
+ * every state of the player, so that a screen reader says them once, not again at each change of
+ * the sound ({@link stoppedMessage} says what the sound does, beside it).
+ */
+export const STOPPED_ANNOUNCED = "The oscilloscope stopped after an error of the page.";
+
+/**
+ * What the page says after {@link STOPPED_ANNOUNCED} while the player is in state `sound`: what
+ * the sound does meanwhile, and what to do.
  */
 export function stoppedMessage(sound: PlayerState["kind"]): string {
-  return `The oscilloscope stopped after an error of the page; ${SOUND_NOW[sound]}. Reload the page; if it happens again, its details say what failed.`;
+  return `Meanwhile, ${SOUND_NOW[sound]}. Reload the page; if it happens again, its details say what failed.`;
 }
 
 /** The summary of the details of a failed repaint. */
@@ -206,12 +213,14 @@ export function Oscilloscope({ sound, signal, context = context2d, schedule = an
       <p id={NOTE}>{dashMeans(sound, stopped !== undefined)}</p>
       {/* Present from the first render, so that the message is announced when it appears. */}
       <div aria-live="polite" data-testid="scope-status">
-        {stopped === undefined ? null : (
-          <p className="failure" data-testid="scope-stopped">
-            {stoppedMessage(sound)}
-          </p>
-        )}
+        {stopped === undefined ? null : <p className="failure">{STOPPED_ANNOUNCED}</p>}
       </div>
+      {/* Outside the live region: it follows the sound, which the page announces by itself. */}
+      {stopped === undefined ? null : (
+        <p className="failure" data-testid="scope-stopped">
+          {stoppedMessage(sound)}
+        </p>
+      )}
       {stopped === undefined ? null : (
         <details>
           <summary>{STOPPED_DETAILS}</summary>

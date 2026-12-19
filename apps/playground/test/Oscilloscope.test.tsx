@@ -3,7 +3,7 @@ import type { JSX } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ScopeCanvas } from "../src/draw.ts";
 import type { PlayerState, Signal } from "../src/player.ts";
-import { dashMeans, HEIGHT, Oscilloscope, STOPPED_DETAILS, STOPPED_LOGGED, stoppedMessage, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
+import { dashMeans, HEIGHT, Oscilloscope, STOPPED_ANNOUNCED, STOPPED_DETAILS, STOPPED_LOGGED, stoppedMessage, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
 import { expectedSineFrequency } from "./sine-frequency.ts";
 import { manual } from "./schedule.ts";
 
@@ -36,21 +36,21 @@ const SQUARE: Signal = { samples: Float32Array.from({ length: 4000 }, (_empty, i
  * contradict each other (a sound said to play on while none plays).
  */
 const NOTES: Readonly<Record<PlayerState["kind"], readonly [string, string, string]>> = {
-  stopped: ["— means nothing to measure: no sound plays.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; no sound plays. Reload the page; if it happens again, its details say what failed."],
-  starting: ["— means nothing to measure: the sound is starting.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound is starting. Reload the page; if it happens again, its details say what failed."],
+  stopped: ["— means nothing to measure: no sound plays.", "— means nothing to measure: the oscilloscope stopped.", "Meanwhile, no sound plays. Reload the page; if it happens again, its details say what failed."],
+  starting: ["— means nothing to measure: the sound is starting.", "— means nothing to measure: the oscilloscope stopped.", "Meanwhile, the sound is starting. Reload the page; if it happens again, its details say what failed."],
   playing: [
     "— means nothing to measure: no samples yet, or, for the frequency, no steady tone the oscilloscope can measure.",
     "— means nothing to measure: the oscilloscope stopped.",
-    "The oscilloscope stopped after an error of the page; the sound plays on. Reload the page; if it happens again, its details say what failed.",
+    "Meanwhile, the sound plays on. Reload the page; if it happens again, its details say what failed.",
   ],
-  suspended: ["— means nothing to measure: the sound is suspended.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound is suspended. Reload the page; if it happens again, its details say what failed."],
-  resuming: ["— means nothing to measure: the sound is resuming.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound is resuming. Reload the page; if it happens again, its details say what failed."],
-  stopping: ["— means nothing to measure: the sound is stopping.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound is stopping. Reload the page; if it happens again, its details say what failed."],
-  failed: ["— means nothing to measure: the sound failed.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound failed. Reload the page; if it happens again, its details say what failed."],
+  suspended: ["— means nothing to measure: the sound is suspended.", "— means nothing to measure: the oscilloscope stopped.", "Meanwhile, the sound is suspended. Reload the page; if it happens again, its details say what failed."],
+  resuming: ["— means nothing to measure: the sound is resuming.", "— means nothing to measure: the oscilloscope stopped.", "Meanwhile, the sound is resuming. Reload the page; if it happens again, its details say what failed."],
+  stopping: ["— means nothing to measure: the sound is stopping.", "— means nothing to measure: the oscilloscope stopped.", "Meanwhile, the sound is stopping. Reload the page; if it happens again, its details say what failed."],
+  failed: ["— means nothing to measure: the sound failed.", "— means nothing to measure: the oscilloscope stopped.", "Meanwhile, the sound failed. Reload the page; if it happens again, its details say what failed."],
   unsupported: [
     "— means nothing to measure: this browser cannot play the sound.",
     "— means nothing to measure: the oscilloscope stopped.",
-    "The oscilloscope stopped after an error of the page; this browser cannot play the sound. Reload the page; if it happens again, its details say what failed.",
+    "Meanwhile, this browser cannot play the sound. Reload the page; if it happens again, its details say what failed.",
   ],
 };
 
@@ -344,7 +344,7 @@ describe("the texts of each state", () => {
     const status = screen.getByTestId("scope-status");
     expect([screen.getByRole("img").nextElementSibling?.nextElementSibling?.textContent, status.getAttribute("aria-live"), status.textContent, screen.queryByRole("group")]).toStrictEqual([running, "polite", "", null]);
     unmount();
-    // Stopped by a failing drawing: the note says so, and the message says what the sound does, in the live region, styled as a failure.
+    // Stopped by a failing drawing: the note says so, the live region announces the stop, and the sentence after it says what the sound does, both styled as failures.
     render(
       <Oscilloscope
         sound={sound}
@@ -358,6 +358,23 @@ describe("the texts of each state", () => {
     // Playing, the first drawing comes at the first repaint; in any other state, at once.
     act(tick);
     const failed = screen.getByTestId("scope-stopped");
-    expect([screen.getByText(stopped).tagName, failed.textContent, failed.className, failed.parentElement?.getAttribute("aria-live")]).toStrictEqual(["P", message, "failure", "polite"]);
+    const announced = screen.getByTestId("scope-status");
+    expect([screen.getByText(stopped).tagName, failed.textContent, failed.className, failed.parentElement?.getAttribute("aria-live"), failed.previousElementSibling === announced]).toStrictEqual(["P", message, "failure", null, true]);
+    expect([announced.textContent, announced.getAttribute("aria-live"), announced.firstElementChild?.className]).toStrictEqual([STOPPED_ANNOUNCED, "polite", "failure"]);
+  });
+
+  test("announces the stop once: the live region keeps its words through every change of the sound, the sentence beside it following the sound", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failing = (): never => {
+      throw new Error("x");
+    };
+    const { rerender } = render(<Oscilloscope sound="stopped" signal={failing} context={() => null} />);
+    const seen = Object.keys(NOTES).flatMap((kind) => {
+      const sound = Object.keys(NOTES).find((key): key is PlayerState["kind"] => key === kind) ?? "stopped";
+      rerender(<Oscilloscope sound={sound} signal={failing} context={() => null} />);
+      return [[screen.getByTestId("scope-status").textContent, screen.getByTestId("scope-stopped").textContent]];
+    });
+    expect(seen).toStrictEqual(Object.values(NOTES).map(([, , message]) => [STOPPED_ANNOUNCED, message]));
+    expect(STOPPED_ANNOUNCED).toBe("The oscilloscope stopped after an error of the page.");
   });
 });
