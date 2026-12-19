@@ -3525,3 +3525,30 @@ pub(crate) fn unrefused_by(
 pub(crate) fn unrefused(label: &str, steps: &[Step], fake: &dyn Fn() -> Fake) -> Vec<String> {
     unrefused_by(label, &|runner, out| run_steps(steps, runner, out), fake)
 }
+
+/// The test programs a cargo-mutants command given `args` runs at once: its jobs (`--jobs`,
+/// `--jobs=`, `-j`, its default of 1 when none is given) times its tests' threads
+/// (`--cargo-test-arg=--test-threads=`); none when its threads are not given, which the
+/// machine then decides.
+pub(crate) fn programs_at_once(args: &[String]) -> Option<u64> {
+    let value = |at: usize| {
+        args.get(at.saturating_add(1))
+            .and_then(|next| next.parse().ok())
+    };
+    let jobs = args
+        .iter()
+        .enumerate()
+        .find_map(|(at, arg)| match arg.as_str() {
+            "--jobs" | "-j" => value(at),
+            _ => arg
+                .strip_prefix("--jobs=")
+                .and_then(|jobs| jobs.parse().ok()),
+        })
+        .unwrap_or(1_u64);
+    let threads: u64 = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("--cargo-test-arg=--test-threads="))?
+        .parse()
+        .ok()?;
+    Some(jobs.saturating_mul(threads))
+}

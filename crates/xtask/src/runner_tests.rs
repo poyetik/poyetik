@@ -1284,6 +1284,14 @@ fn runs_the_wgsl_tools_mutants_one_test_at_a_time_at_every_cap_and_uncapped() {
                 1,
                 "{capped:?}"
             );
+            // One program at once: one test thread and cargo-mutants' one job, no `--jobs`
+            // given (the targeted review of the fixes of the fourth deep review of the WGSL
+            // proof suite found the jobs unheld).
+            assert_eq!(
+                crate::tests::programs_at_once(&capped),
+                Some(1),
+                "{capped:?}"
+            );
         }
         assert_eq!(
             wgsl.args
@@ -1292,6 +1300,12 @@ fn runs_the_wgsl_tools_mutants_one_test_at_a_time_at_every_cap_and_uncapped() {
                 .count(),
             1,
             "given to nextest's test runs, uncapped: {:?}",
+            wgsl.args
+        );
+        assert_eq!(
+            crate::tests::programs_at_once(&wgsl.args),
+            Some(1),
+            "uncapped: {:?}",
             wgsl.args
         );
         assert!(
@@ -1656,5 +1670,37 @@ fn adds_no_argument_to_a_command_other_than_stryker_under_a_cap() {
         capped.capture(&shown),
         Ok("a|".to_owned()),
         "its own arguments alone"
+    );
+}
+
+#[test]
+fn counts_the_programs_a_mutation_command_runs_at_once() {
+    // The cheat the count must see: the WGSL tools' mutation command given two jobs, in each
+    // spelling cargo-mutants reads, runs two test programs at once, one test thread each.
+    let wgsl = crate::scoped_apart_mutants_command(crate::ApartWorkspace::Wgsl, &[]).args;
+    for jobs in [
+        vec!["--jobs".to_owned(), "2".to_owned()],
+        vec!["-j".to_owned(), "2".to_owned()],
+        vec!["--jobs=2".to_owned()],
+    ] {
+        let cheat = [wgsl.clone(), jobs].concat();
+        assert_eq!(crate::tests::programs_at_once(&cheat), Some(2), "{cheat:?}");
+    }
+    let threads = ["--cargo-test-arg=--test-threads=3".to_owned()];
+    assert_eq!(
+        crate::tests::programs_at_once(&threads),
+        Some(3),
+        "three threads"
+    );
+    assert_eq!(
+        crate::tests::programs_at_once(&[]),
+        None,
+        "threads not given"
+    );
+    let unread = ["--cargo-test-arg=--test-threads=many".to_owned()];
+    assert_eq!(
+        crate::tests::programs_at_once(&unread),
+        None,
+        "threads unread"
     );
 }

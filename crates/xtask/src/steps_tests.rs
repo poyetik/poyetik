@@ -3110,8 +3110,10 @@ fn holds_one_wgsl_test_program_at_its_limit_within_the_runner_and_not_two() {
     // test thread a cap gives them; one program at the limit fits the runner, two would not.
     let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl);
     for cap in 1..=256_usize {
-        let tests = crate::width(&wgsl, NonZeroUsize::new(cap).expect("a cap")).get();
-        let tests = u64::try_from(tests).expect("a count");
+        // The programs the command's own arguments run at once, its jobs and its threads
+        // both, not the threads a model of them gives.
+        let capped = crate::capped_args(&wgsl, NonZeroUsize::new(cap).expect("a cap"));
+        let tests = crate::tests::programs_at_once(&capped).expect("its threads given");
         assert!(
             crate::WGSL_MUTANT_MEMORY_LIMIT * tests <= RUNNER_MEMORY
                 && crate::WGSL_MUTANT_MEMORY_LIMIT * (tests + 1) > RUNNER_MEMORY,
