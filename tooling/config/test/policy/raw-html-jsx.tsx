@@ -12,5 +12,8 @@ export function shown(text: string): unknown {
     // The attributes given to the factory as an object's keys.
     createElement("div", { dangerouslySetInnerHTML: { __html: text } }),
     createElement("iframe", { "srcDoc": text }),
+    // A key in another case, as the attribute in JSX.
+    createElement("iframe", { SrcDoc: text }),
+    createElement("iframe", { "srcdoc": text }),
   ];
 }

@@ -177,9 +177,12 @@ function named(name: string): string {
   return `[computed=false][property.name='${name}']`;
 }
 
-/** A key `name` of an object written in place, as a name or a string: what `Object.assign` or a factory reads. */
+/**
+ * A key `name` of an object written in place, as a name or a string: what `Object.assign` or a
+ * factory reads; `name` a selector's value, a quoted name or a regular expression.
+ */
 function keyed(name: string): string {
-  return `ObjectExpression > Property[computed=false]:matches([key.name='${name}'], [key.value='${name}'])`;
+  return `ObjectExpression > Property[computed=false]:matches([key.name=${name}], [key.value=${name}])`;
 }
 
 /**
@@ -200,13 +203,14 @@ function attributeSet(pattern: string): string {
 const RAW_HTML_SELECTORS = RAW_HTML_SINKS.map(({ name, kind }) => {
   switch (kind) {
     case "property":
-      return `AssignmentExpression > MemberExpression.left${named(name)}, ${keyed(name)}`;
+      return `AssignmentExpression > MemberExpression.left${named(name)}, ${keyed(`'${name}'`)}`;
     case "method":
       return `CallExpression > MemberExpression.callee${named(name)}`;
     case "document method":
       return `CallExpression > MemberExpression.callee${named(name)}:matches([object.name='document'], [object.property.name='document'])`;
     case "attribute":
-      return `JSXAttribute[name.name=/^${name}$/i], ${keyed(name)}`;
+      // In any case, as React passes the attribute on to the element, whose attributes ignore it.
+      return `JSXAttribute[name.name=/^${name}$/i], ${keyed(`/^${name}$/i`)}`;
     case "attribute set":
       return attributeSet(`/^${name}$/i`);
     case "handler attribute set":

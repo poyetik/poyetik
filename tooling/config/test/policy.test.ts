@@ -160,7 +160,7 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     // A rejection's reason dropped by a callback that takes none; a leading parameter unused.
     "catch-without-reason": ["no-restricted-syntax"],
     "raw-html": [...Array<string>(3).fill("@typescript-eslint/no-deprecated"), ...Array<string>(15).fill("no-restricted-syntax")],
-    "raw-html-jsx": Array<string>(6).fill("no-restricted-syntax"),
+    "raw-html-jsx": Array<string>(8).fill("no-restricted-syntax"),
     // An error class alone, in each matcher of what a call throws, a rejection's included, by
     // its name or a namespace's; `every` asserted true, with a message and without, on an
     // optional chain, two joined (each), and by each matcher of true; none for
@@ -187,11 +187,11 @@ test("each rule of the policy rejects what it forbids, and only that", async () 
     "reflect-apply": [],
     // A package's manifest named in a static and a dynamic import, a URL, a template and a path
     // joined, with a bundler's query or a fragment, npm's variables from it by a string, a
-    // template and a name, and a bundler's define of the version; a root manifest.ts of another
-    // package than the one reader's (MANIFEST_READERS); none for a name that only resembles
-    // one, nor in the declaration of JSON modules.
+    // template and a name, and a bundler's define of the version; none for a name that only
+    // resembles one, nor in the declaration of JSON modules.
     "manifest-reads": Array<string>(12).fill("no-restricted-syntax"),
     "manifest-free": [],
+    // A root manifest.ts of another package than the one reader's (MANIFEST_READERS).
     manifest: ["no-restricted-syntax", "no-restricted-syntax"],
     "manifest-json.d": [],
     // A URL's pathname in an error's text, in a template, a sum and alone, in an error named
@@ -279,10 +279,16 @@ test("refuses each member of the raw HTML family in its fixtures, one report eac
       "SrcDoc={text}",
       "dangerouslySetInnerHTML: { __html: text }",
       '"srcDoc": text',
+      "SrcDoc: text",
+      '"srcdoc": text',
     ].toSorted(),
   );
-  // Every member of the family is written by one of them at least.
-  expect(RAW_HTML_SINKS.filter(({ name }) => !reported.some((code) => code.toLowerCase().includes(name.toLowerCase())))).toStrictEqual([]);
+  // Every member of the family is written by one of them at least, as a whole name (a handler's
+  // as the start of one), so that "on" is not found inside another member's name.
+  const written = ({ name, kind }: (typeof RAW_HTML_SINKS)[number]): RegExp => new RegExp(`(^|[^A-Za-z])${name}${kind === "handler attribute set" ? "[a-z]" : "([^A-Za-z]|$)"}`, "iu");
+  expect(RAW_HTML_SINKS.filter((sink) => !reported.some((code) => written(sink).test(code)))).toStrictEqual([]);
+  // A member written only inside another name is not found: the anchor holds.
+  expect(written({ name: "on", kind: "handler attribute set" }).test("element.createContextualFragment")).toBe(false);
 });
 
 test("lets a test match part of an error's text only by a pattern reviewed once, with why", () => {
