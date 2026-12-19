@@ -710,8 +710,8 @@ pub fn untested_targets_gate(metadata: &str, sources: &[RustSource]) -> Result<(
     step_verdict(problems)
 }
 
-/// Whether `source`, of the crate in `dir`, reads [`SAFE_VECTORS`], or its copy the WGSL tools hold, in a form
-/// [`test_data_gate`] follows ([`test_data_read`]).
+/// Whether `source`, of the crate in `dir`, reads [`SAFE_VECTORS`], or its copy the WGSL tools
+/// hold, in a form [`test_data_gate`] follows ([`test_data_read`]).
 fn reads_safe_vectors(source: &RustSource, dir: &str) -> bool {
     let file_dir = source
         .path

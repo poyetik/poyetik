@@ -850,7 +850,8 @@ fn holds_a_matrix_built_by_elements_to_its_counts() {
     // counts gave (4 past 3, and 7 past 6 nested in a determinant).
     for source in [
         "fn f() { var v = 1.0; let m = mat2x2(v, v, v, v); }",
-        "fn f(x: f32) -> f32 { return determinant(mat2x2(determinant(mat2x2(x, x, x, x)), x, x, x)); }",
+        "fn f(x: f32) -> f32 { return determinant(mat2x2(determinant(mat2x2(x, x, x, x)), x, x, \
+         x)); }",
     ] {
         assert_eq!(
             super::naga_held_within(source, Depth::MOST, Breadth::DEFAULT).map(|(_, held)| held),

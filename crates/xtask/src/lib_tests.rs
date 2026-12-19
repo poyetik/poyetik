@@ -1842,10 +1842,10 @@ pub(crate) const FAKE_UNPACKED: &str = "target/xtask/vendored/wgpu-hal-30.0.2/un
 pub(crate) const DENY_SUMMARY: &str =
     r#"{"fields":{"advisories":{"errors":0,"helps":0,"notes":0,"warnings":0}},"type":"summary"}"#;
 
-/// The fake's answers to the vendored gate, which passes: the GPU lock, [`GPU_LOCKED`], and
-/// the WGSL tools' lock, [`WGSL_LOCKED`], each hold its copy as a path package; cargo's metadata finds the published crate in a cargo home, whose digest is
-/// the pin; the crate unpacked holds the removed lock file alone, and each copy the pinned
-/// files alone, each with its pinned digest.
+/// The fake's answers to the vendored gate, which passes: the GPU lock, [`GPU_LOCKED`], and the
+/// WGSL tools' lock, [`WGSL_LOCKED`], each hold its copy as a path package; cargo's metadata finds
+/// the published crate in a cargo home, whose digest is the pin; the crate unpacked holds the
+/// removed lock file alone, and each copy the pinned files alone, each with its pinned digest.
 pub(crate) fn vendored_answers(fake: &mut Fake) {
     let [vendored, _] = crate::vendored::VENDORED_CRATES;
     let mut answers = vec![
@@ -2640,8 +2640,8 @@ fn apart_workspaces_files() -> impl Iterator<Item = (String, &'static str)> {
         .chain(wgsl_files())
 }
 
-/// The shaders of a passing run, and what `wgsl-test` answers for them: a valid shader of a
-/// crate's `src/`, and each invalid fixture, refused with its problem line and its summary; then the copies
+/// The shaders of a passing run, and what `wgsl-test` answers for them: a valid shader of a crate's
+/// `src/`, and each invalid fixture, refused with its problem line and its summary; then the copies
 /// the WGSL tools hold of files of the project, and their originals, identical (the test of
 /// `wgsl-test` reading the copy, its declared test data, is among [`test_data_reader_sources`]).
 pub(crate) fn wgsl_files() -> [(String, &'static str); 14] {

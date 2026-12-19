@@ -1117,7 +1117,8 @@ pub const UNVIABLE_REPORT: &str = "mutants.out/unviable.txt";
 /// ([`Part::VisualMutation`](crate::parts::Part::VisualMutation)).
 pub const GPU_UNVIABLE_REPORT: &str = "mutants.out/unviable-gpu.txt";
 
-/// The unviable mutants of the WGSL tools workspace's last run, each path from the repository's root.
+/// The unviable mutants of the WGSL tools workspace's last run, each path from the repository's
+/// root.
 ///
 /// Written by `actions::apart_mutants`, a report of its own beside [`UNVIABLE_REPORT`], as
 /// [`GPU_UNVIABLE_REPORT`] is, so that the WGSL tools' mutants are a part of their own in CI
@@ -1126,9 +1127,9 @@ pub const WGSL_UNVIABLE_REPORT: &str = "mutants.out/unviable-wgsl.txt";
 
 /// What each CI job uploads of the unviable mutants it found.
 ///
-/// [`UNVIABLE_REPORT`], [`GPU_UNVIABLE_REPORT`] and [`WGSL_UNVIABLE_REPORT`], by one pattern, so that the artifact holds
-/// each at its name, from [`MUTANTS_OUT`] (upload-artifact keeps the path after the first
-/// wildcard).
+/// [`UNVIABLE_REPORT`], [`GPU_UNVIABLE_REPORT`] and [`WGSL_UNVIABLE_REPORT`], by one pattern, so
+/// that the artifact holds each at its name, from [`MUTANTS_OUT`] (upload-artifact keeps the path
+/// after the first wildcard).
 pub const UNVIABLE_UPLOAD: &str = "mutants.out/unviable*.txt";
 
 /// Where the changes whose Rust mutants are tested are written, for `cargo mutants --in-diff`.

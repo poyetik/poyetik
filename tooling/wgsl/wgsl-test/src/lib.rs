@@ -15,15 +15,15 @@
 //! as a building block of the suite: its harness (below) validates a shader through it
 //! before it runs it.
 //!
-//! A source deeper than naga can read without exhausting its stack, or broader than naga
-//! parses in a bounded time, is refused before naga reads it ([`Stage::Depth`],
-//! [`Stage::Breadth`]): at most [`Depth::DEFAULT`] and [`Breadth::DEFAULT`] by default, up to
-//! [`Depth::MOST`] and [`Breadth::MOST`] where a test asks ([`validate_within`], and
-//! [`Gpu::reading_at_most`] and [`Gpu::reading_broad_at_most`] for a device's kernels), naga
-//! then reading it on a stack sized from the levels the source reaches, at least 2 MiB.
-//! How tall naga's own tree of a valid shader is, its tallest expression in each of its arenas
-//! and its longest chain of `if` along `else` branches, is measured after, without recursion, and held to the
-//! scan's counts of the source by this crate's tests and the `validate` fuzz target.
+//! A source deeper than naga can read without exhausting its stack, or broader than naga parses in
+//! a bounded time, is refused before naga reads it ([`Stage::Depth`], [`Stage::Breadth`]): at most
+//! [`Depth::DEFAULT`] and [`Breadth::DEFAULT`] by default, up to [`Depth::MOST`] and
+//! [`Breadth::MOST`] where a test asks ([`validate_within`], and [`Gpu::reading_at_most`] and
+//! [`Gpu::reading_broad_at_most`] for a device's kernels), naga then reading it on a stack sized
+//! from the levels the source reaches, at least 2 MiB. How tall naga's own tree of a valid shader
+//! is, its tallest expression in each of its arenas and its longest chain of `if` along `else`
+//! branches, is measured after, without recursion, and held to the scan's counts of the source by
+//! this crate's tests and the `validate` fuzz target.
 //!
 //! Every shader declares how far its results are proven, in its own file ([`Tier`]: one line
 //! of its opening comments, `// tier: exact`, `measured` or `not-guaranteed`): the command

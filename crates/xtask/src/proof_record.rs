@@ -58,21 +58,20 @@ pub(crate) fn mutation_rule(path: &str) -> bool {
 /// since `base`, widened as the default check widens, was killed in that state.
 ///
 /// A later default check of the same base and host skips a crate whose inputs are all
-/// byte-identical to `commit`'s: its files, those of every crate of the workspace it
-/// depends on (from `cargo metadata`, normal, build and development dependencies, at any
-/// depth) and its declared test data ([`RustCrate::test_data`](crate::workspace::RustCrate::test_data)); a crate's mutants are
-/// tested by its own tests (cargo-mutants' default), so their outcome depends on nothing
-/// else but what every test depends on, the mutation rules and the tools it names, a change
-/// to which voids the record. The shell xtask's tests run (`sh`), which has no portable
-/// version to name, is not: an update of it that changed a test's outcome would fail that
-/// test unmutated too (reviewed). Nor are the GPU's adapter and its driver, which the tests
-/// of the workspaces apart run their kernels on (the machine's GPU, or a software one, as the
-/// system's driver chooses: the preflight refuses wgpu's variables, `WGPU_BACKEND` among
-/// them): another adapter, or an update of the
-/// driver, that changed a test's outcome would fail that test unmutated too, every default
-/// check running the tests of every workspace (reviewed). Every other crate is mutated exactly as without a record, so the
-/// record never changes what the default check proves. `cargo xtask check --full` and CI
-/// never read a record.
+/// byte-identical to `commit`'s: its files, those of every crate of the workspace it depends on
+/// (from `cargo metadata`, normal, build and development dependencies, at any depth) and its
+/// declared test data ([`RustCrate::test_data`](crate::workspace::RustCrate::test_data)); a crate's
+/// mutants are tested by its own tests (cargo-mutants' default), so their outcome depends on
+/// nothing else but what every test depends on, the mutation rules and the tools it names, a change
+/// to which voids the record. The shell xtask's tests run (`sh`), which has no portable version to
+/// name, is not: an update of it that changed a test's outcome would fail that test unmutated too
+/// (reviewed). Nor are the GPU's adapter and its driver, which the tests of the workspaces apart
+/// run their kernels on (the machine's GPU, or a software one, as the system's driver chooses: the
+/// preflight refuses wgpu's variables, `WGPU_BACKEND` among them): another adapter, or an update of
+/// the driver, that changed a test's outcome would fail that test unmutated too, every default
+/// check running the tests of every workspace (reviewed). Every other crate is mutated exactly as
+/// without a record, so the record never changes what the default check proves. `cargo xtask check
+/// --full` and CI never read a record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProofRecord {
     /// The commit proven.

@@ -104,8 +104,9 @@ fn requires_each_invalid_fixture_tracked_and_refused() {
 
 #[test]
 fn defers_to_wgsl_test_s_remedy_for_an_invalid_fixture_refused_for_its_tier() {
-    // Finding T7 of the review of the WGSL proof suite's proof tier (#46 step 46): a fixture refused for its tier, which
-    // naga's validator never reached, is told to declare it, not to be made invalid again.
+    // Finding T7 of the review of the WGSL proof suite's proof tier (#46 step 46): a fixture
+    // refused for its tier, which naga's validator never reached, is told to declare it, not to be
+    // made invalid again.
     let [_, (invalid, _)] = INVALID_SHADERS;
     let answer = |line: String| {
         let mut fake = passing();

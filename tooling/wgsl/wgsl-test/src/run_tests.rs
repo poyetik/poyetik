@@ -2116,8 +2116,8 @@ fn holds_a_kernel_s_exact_outputs_to_bit_for_bit() {
 
 #[test]
 fn refuses_a_kernel_whose_tier_is_malformed() {
-    // Finding T5 of the review of the WGSL proof suite's proof tier (#46 step 46): the refusal asserted whole, its message
-    // included, as the validation gives it.
+    // Finding T5 of the review of the WGSL proof suite's proof tier (#46 step 46): the refusal
+    // asserted whole, its message included, as the validation gives it.
     let source = format!("// tier: exactly\n{ADD}");
     assert_eq!(
         Kernel::new(gpu(), &source, "main")

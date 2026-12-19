@@ -421,12 +421,12 @@ fn refuses_a_source_too_broad_for_naga_before_naga_reads_it() {
 /// kernel at the depth limit may meet, after naga's writer has run.
 const METAL_REFUSES: &str = "fatal error: bracket nesting level exceeded maximum of 256";
 
-/// The tests that compile a kernel at the depth limit, each holding 6.8 to 8.0 GiB through
-/// lavapipe on CI's runner (crates/xtask/README.md, "What the WGSL tests at the depth limit
-/// take in memory on CI's Linux runner, dated"): one at a time in a process, whatever its test threads, so that their
-/// peaks never add up where `cargo test` or the coverage runs them on threads of one process.
-/// A mutation run already runs them one at a time: one cargo-mutants job, each test its own
-/// nextest process, one test thread.
+/// The tests that compile a kernel at the depth limit, each holding 6.8 to 8.0 GiB through lavapipe
+/// on CI's runner (crates/xtask/README.md, "What the WGSL tests at the depth limit take in memory
+/// on CI's Linux runner, dated"): one at a time in a process, whatever its test threads, so that
+/// their peaks never add up where `cargo test` or the coverage runs them on threads of one process.
+/// A mutation run already runs them one at a time: one cargo-mutants job, each test its own nextest
+/// process, one test thread.
 static DEEP: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Holds [`DEEP`] until the guard is dropped, whatever a test that held it before did: one

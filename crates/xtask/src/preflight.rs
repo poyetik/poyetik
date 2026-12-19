@@ -750,7 +750,8 @@ impl core::fmt::Display for Install {
 /// A tool the checks run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tool {
-    /// Which tool it is, as the steps that run it name it ([`Action::tools`](crate::Action::tools)).
+    /// Which tool it is, as the steps that run it name it
+    /// ([`Action::tools`](crate::Action::tools)).
     pub id: ToolId,
     /// The program.
     pub program: &'static str,
@@ -1643,7 +1644,8 @@ pub struct Environment {
 /// starts in a CI job that installs no driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GpuDriver {
-    /// One of its steps runs code on a GPU, which renders through Vulkan on Linux ([`Action::runs_gpu_code`](crate::Action::runs_gpu_code)).
+    /// One of its steps runs code on a GPU, which renders through Vulkan on Linux
+    /// ([`Action::runs_gpu_code`](crate::Action::runs_gpu_code)).
     Required,
     /// None of its steps does.
     Unneeded,
@@ -2009,21 +2011,21 @@ const OFF_PLATFORM: &str = "this command runs on macOS and Linux: on Windows, ru
 /// Checks the platform and the tools the checks need.
 ///
 /// `ask` asks one tool of [`TOOLS`] for its version, and the gate asks each tool `preflight`
-/// requires ([`Preflight::tools`]), in that order, and no other, so that no answer can be
-/// missing or another tool's: it answers the version line, or why asking failed (a missing
-/// program, a missing cargo subcommand or toolchain, a broken install). Every
-/// one must answer (`prlimit` on Linux only, [`Need::PresentOnLinux`]), the Cargo tools at
-/// their pinned version and Node.js at exactly the release of `node_version` (the text of
-/// [`NODE_VERSION_FILE`], which CI installs, so that the local Node.js is CI's), and the Rust
-/// compiler at exactly the release of `toolchain` (the text of
-/// [`RUST_TOOLCHAIN_FILE`]: an override, a `+toolchain` or `RUSTUP_TOOLCHAIN` would replace
-/// it), pnpm at exactly the release `manifest` (the text of [`ROOT_PACKAGE_JSON`]) names
-/// ([`package_manager_release`]), on a platform the checks support (`environment.os`: macOS or Linux; Windows through
-/// WSL2, or natively when `preflight` accepts it, [`Preflight::windows`]), in an `environment` that sets none of the variables of [`refused_variable`] and has no Cargo
-/// configuration outside the repository's own, nor an npm or pnpm configuration file of the
-/// user's or the machine's ([`node_config_candidates`]); on Linux when `preflight` requires it
-/// ([`Preflight::driver`]), with a Vulkan driver declared to the loader; and, when `mutation`
-/// is [`MutationRun::Starts`], with no `CARGO_TARGET_DIR`, which only that refuses
+/// requires ([`Preflight::tools`]), in that order, and no other, so that no answer can be missing
+/// or another tool's: it answers the version line, or why asking failed (a missing program, a
+/// missing cargo subcommand or toolchain, a broken install). Every one must answer (`prlimit` on
+/// Linux only, [`Need::PresentOnLinux`]), the Cargo tools at their pinned version and Node.js at
+/// exactly the release of `node_version` (the text of [`NODE_VERSION_FILE`], which CI installs, so
+/// that the local Node.js is CI's), and the Rust compiler at exactly the release of `toolchain`
+/// (the text of [`RUST_TOOLCHAIN_FILE`]: an override, a `+toolchain` or `RUSTUP_TOOLCHAIN` would
+/// replace it), pnpm at exactly the release `manifest` (the text of [`ROOT_PACKAGE_JSON`]) names
+/// ([`package_manager_release`]), on a platform the checks support (`environment.os`: macOS or
+/// Linux; Windows through WSL2, or natively when `preflight` accepts it, [`Preflight::windows`]),
+/// in an `environment` that sets none of the variables of [`refused_variable`] and has no Cargo
+/// configuration outside the repository's own, nor an npm or pnpm configuration file of the user's
+/// or the machine's ([`node_config_candidates`]); on Linux when `preflight` requires it
+/// ([`Preflight::driver`]), with a Vulkan driver declared to the loader; and, when `mutation` is
+/// [`MutationRun::Starts`], with no `CARGO_TARGET_DIR`, which only that refuses
 /// ([`TARGET_DIR_UNDER_MUTANTS`]).
 ///
 /// # Errors

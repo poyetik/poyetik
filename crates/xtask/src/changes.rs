@@ -1103,20 +1103,20 @@ pub(crate) fn untracked_changes(runner: &mut dyn Runner) -> Result<Vec<String>, 
     Ok(paths)
 }
 
-/// The diff of the tracked Rust files (`*.rs`, the only files cargo-mutants mutates) since
-/// `since`, committed or not, but those below the directories of `left_out`, of every
-/// vendored copy ([`VENDORED_CRATES`](crate::vendored::VENDORED_CRATES), third-party code no
-/// crate of the root builds, wherever it lies) and the files `whole`, which git leaves out
-/// (`:(exclude)` pathspecs, literal for the files, whose names git would otherwise read as
-/// patterns): so that the diff holds no section of a crate or a file tested whole or of a
-/// crate proven, rather than a second one, none of a copy, and none of a file that is not
-/// Rust, whose bytes may not be text. Each copy is excluded whatever `left_out` holds, so
-/// that none reaches the root's diff even when the crate of its workspace is not left out;
-/// where that crate is, the copy's pathspec repeats its own, on purpose. Every file is shown as text (`--text`),
-/// whatever its `diff` or `binary` attribute says, which no gate reads ([`incomplete_diff`]), and every option of
-/// git's that changes which lines it writes or how is given, whatever the user's
-/// configuration or environment says (the context, the algorithm, the prefixes, an empty
-/// context line; [`DIFF_GIT_VARIABLES`](crate::runner::DIFF_GIT_VARIABLES)).
+/// The diff of the tracked Rust files (`*.rs`, the only files cargo-mutants mutates) since `since`,
+/// committed or not, but those below the directories of `left_out`, of every vendored copy
+/// ([`VENDORED_CRATES`](crate::vendored::VENDORED_CRATES), third-party code no crate of the root
+/// builds, wherever it lies) and the files `whole`, which git leaves out (`:(exclude)` pathspecs,
+/// literal for the files, whose names git would otherwise read as patterns): so that the diff holds
+/// no section of a crate or a file tested whole or of a crate proven, rather than a second one,
+/// none of a copy, and none of a file that is not Rust, whose bytes may not be text. Each copy is
+/// excluded whatever `left_out` holds, so that none reaches the root's diff even when the crate of
+/// its workspace is not left out; where that crate is, the copy's pathspec repeats its own, on
+/// purpose. Every file is shown as text (`--text`), whatever its `diff` or `binary` attribute says,
+/// which no gate reads ([`incomplete_diff`]), and every option of git's that changes which lines it
+/// writes or how is given, whatever the user's configuration or environment says (the context, the
+/// algorithm, the prefixes, an empty context line;
+/// [`DIFF_GIT_VARIABLES`](crate::runner::DIFF_GIT_VARIABLES)).
 ///
 /// # Errors
 ///

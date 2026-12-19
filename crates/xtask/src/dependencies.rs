@@ -270,15 +270,15 @@ pub fn shared_versions_gate(
 }
 
 /// How to bring the versions `other` of the crate `name` the workspace apart `workspace` resolves
-/// to those of the leading workspace's, `held` (`held_lines` by release line): one exact
-/// command per version apart, the leading one's first. A version of a release line the leading
-/// workspace resolves meets its version in it, the newer of the two: the workspace apart's
-/// updated when the leading one's is newer, the leading one's when it is older. Each runs `cargo update` with the version it changes and the one it
-/// sets, never a placeholder. With no line in common, no command: `cargo update --precise`
-/// refuses a version outside a requirement's line, so the workspace resolving the older of
-/// the two newest is told to bring it to the newer's line: by raising its requirement on the
-/// crate, or, for a crate it resolves only through another, by updating the crate requiring
-/// it.
+/// to those of the leading workspace's, `held` (`held_lines` by release line): one exact command
+/// per version apart, the leading one's first. A version of a release line the leading workspace
+/// resolves meets its version in it, the newer of the two: the workspace apart's updated when the
+/// leading one's is newer, the leading one's when it is older. Each runs `cargo update` with the
+/// version it changes and the one it sets, never a placeholder. With no line in common, no command:
+/// `cargo update --precise` refuses a version outside a requirement's line, so the workspace
+/// resolving the older of the two newest is told to bring it to the newer's line: by raising its
+/// requirement on the crate, or, for a crate it resolves only through another, by updating the
+/// crate requiring it.
 fn alignment_remedy(
     name: &str,
     (leading, workspace): (CargoWorkspace, ApartWorkspace),

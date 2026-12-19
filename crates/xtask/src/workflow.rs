@@ -326,14 +326,13 @@ pub const MIRI_TIMEOUT: u32 = 30;
 /// The components of the [`NIGHTLY_TOOLCHAIN`]: branch coverage and Miri.
 pub const NIGHTLY_COMPONENTS: [&str; 3] = ["llvm-tools-preview", "miri", "rust-src"];
 
-/// The steps that install the tools of a job: the checkout (the whole history, for the
-/// history gate, and no credential kept), the model of the runner's processor (`lscpu`, so
-/// that a slow run is explained by its log: hosted runners differ), the pinned toolchains,
-/// the Rust cache (`keyed`
-/// by the part, for the check's matrix, and saved even when the run fails, the tools Cargo
-/// installs with it: Swatinem/rust-cache's README, `cache-bin`, read 2026-11-26), the Cargo tools of [`PINNED_TOOLS`] (those of [`BUILT_FROM_SOURCE`]
-/// built by `cargo install --locked`, which keeps a version already installed), pnpm and
-/// Node.js (its packages cached, for the check's matrix).
+/// The steps that install the tools of a job: the checkout (the whole history, for the history
+/// gate, and no credential kept), the model of the runner's processor (`lscpu`, so that a slow run
+/// is explained by its log: hosted runners differ), the pinned toolchains, the Rust cache (`keyed`
+/// by the part, for the check's matrix, and saved even when the run fails, the tools Cargo installs
+/// with it: Swatinem/rust-cache's README, `cache-bin`, read 2026-11-26), the Cargo tools of
+/// [`PINNED_TOOLS`] (those of [`BUILT_FROM_SOURCE`] built by `cargo install --locked`, which keeps
+/// a version already installed), pnpm and Node.js (its packages cached, for the check's matrix).
 pub(crate) fn tool_steps(keyed: bool) -> Vec<String> {
     let nightly = NIGHTLY_TOOLCHAIN.trim_start_matches('+');
     let (built, installed): (Vec<_>, Vec<_>) = PINNED_TOOLS

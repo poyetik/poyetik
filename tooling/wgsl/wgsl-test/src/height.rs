@@ -139,17 +139,16 @@ impl fmt::Display for Past {
     }
 }
 
-/// Whether naga's tree `height` of a source is within the bound the scan's `counted` of it
-/// give: its value trees at most its declarations and [`UNPAID`] (a value's tree follows its
-/// type's nesting, each level of which a declaration or an `array` pays for, but a matrix of
-/// vectors composed of vectors), the module's own
-/// expressions at most its deepest expression and the larger of 1 and its values' height (an
-/// override read is a leaf, and naga's constant evaluator sees through a constant to its
-/// value's tree), and its functions' expressions at most its deepest expression and the
-/// larger of 2 and its values' height. Every level naga builds above a leaf is a level the scan counts (an
-/// operator, `+ - / %` and an assignment by an operator two, an index two, a bracket); the
-/// leaves the scan counts none of are a variable's load (2: a load of the variable) and a
-/// constant's value, copied whole into the function that reads it.
+/// Whether naga's tree `height` of a source is within the bound the scan's `counted` of it give:
+/// its value trees at most its declarations and [`UNPAID`] (a value's tree follows its type's
+/// nesting, each level of which a declaration or an `array` pays for, but a matrix of vectors
+/// composed of vectors), the module's own expressions at most its deepest expression and the larger
+/// of 1 and its values' height (an override read is a leaf, and naga's constant evaluator sees
+/// through a constant to its value's tree), and its functions' expressions at most its deepest
+/// expression and the larger of 2 and its values' height. Every level naga builds above a leaf is a
+/// level the scan counts (an operator, `+ - / %` and an assignment by an operator two, an index
+/// two, a bracket); the leaves the scan counts none of are a variable's load (2: a load of the
+/// variable) and a constant's value, copied whole into the function that reads it.
 ///
 /// # Errors
 ///

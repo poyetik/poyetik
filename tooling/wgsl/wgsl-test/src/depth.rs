@@ -14,8 +14,8 @@
 //! name a `let` gives read as a leaf; every chain of `else if` is at most the chain count long and
 //! every walk of declarations at most the declaration count deep, whatever follows: a source within
 //! them may be refused for less, never accepted for more. The scan reads WGSL's tokens as naga
-//! 30.0.2 reads them (its blanks, its line breaks, its nested block comments, its words, `_` or
-//! an `XID_Start` character then `XID_Continue` ones, read with the `unicode-ident` naga uses, numbers
+//! 30.0.2 reads them (its blanks, its line breaks, its nested block comments, its words, `_` or an
+//! `XID_Start` character then `XID_Continue` ones, read with the `unicode-ident` naga uses, numbers
 //! never past naga's), and a count goes down only where naga's tree returns. Two laws over
 //! generated sources hold it: to a model of naga's recursion
 //! (`never_counts_less_than_naga_recurses_whatever_the_source`), and to naga's own lowered tree

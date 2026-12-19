@@ -1,7 +1,7 @@
-//! The pins more than one file states, each held to its one source: the targets the
-//! toolchain installs to [`PORTABILITY_TARGETS`] and [`WINDOWS_TARGET`], the Node.js types to [`NODE_FLOOR`], and
-//! the install command the README gives to [`PINNED_TOOLS`]. pnpm's own release is held to
-//! the root manifest's `packageManager` by the preflight
+//! The pins more than one file states, each held to its one source: the targets the toolchain
+//! installs to [`PORTABILITY_TARGETS`] and [`WINDOWS_TARGET`], the Node.js types to [`NODE_FLOOR`],
+//! and the install command the README gives to [`PINNED_TOOLS`]. pnpm's own release is held to the
+//! root manifest's `packageManager` by the preflight
 //! ([`package_manager_release`](crate::package_manager_release)), since it is a fact of the
 //! machine, not of the tree.
 

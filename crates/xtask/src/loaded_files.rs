@@ -620,25 +620,27 @@ pub(crate) fn loaded_files_of_the_workspace(runner: &mut dyn Runner) -> Result<(
 /// macro or an attribute brings in, which no gate reading words sees (`mod $name;` expanded
 /// in a test file), is told by the compiler's own record.
 ///
-/// The record is that of every build of [`loaded_files_commands`]: the host's, the fused
-/// math layer's, and each target's the check builds. What only a build the check makes in
-/// another configuration would read is refused at its source: Miri's own `cfg` and the
-/// coverage instrumentation's by [`bypass_gate`](crate::reviews::bypass_gate) and the compiler (an unexpected `cfg`);
-/// debug assertions off (the release build of the engine package's WebAssembly), the `cfg`
-/// of doc tests and of documentation, and a crate's features by [`bypass_gate`](crate::reviews::bypass_gate), unless
-/// reviewed in [`BYPASSES_REVIEWED`](crate::reviews::BYPASSES_REVIEWED); an example or a benchmark target by
-/// [`untested_targets_gate`](crate::test_code::untested_targets_gate) ([`TARGET_KINDS`](crate::test_code::TARGET_KINDS)). **Not seen**: code under a `cfg` of a
-/// target the check does not build (`windows` in the root workspace, which is built for
-/// Windows by no check; another operating system), which no check compiles at all. **Review only**: what a doc test loads, a crate rustdoc
-/// compiles apart that writes no dep-info (the compiler refuses unsafe code there:
-/// [`DOC_TESTS_FORBID_UNSAFE_CODE`](crate::unsafety::DOC_TESTS_FORBID_UNSAFE_CODE)). **Not
-/// read**: the fuzzing workspace's builds ([`FUZZ_WORKSPACE`](crate::FUZZ_WORKSPACE)). What
-/// cargo-fuzz's build loads beyond the WGSL tools' own builds is code under its `fuzzing`
-/// `cfg`, an unexpected `cfg` in every build the checks lint (the workspace lints, the same
-/// in that workspace), whose lifting [`bypass_gate`](crate::reviews::bypass_gate) refuses;
-/// the rest is its targets' own files, which ship nothing and compute no bits, and which the
-/// gates over the tracked Rust sources read. To read them as well, should that workspace gain
-/// code beyond its targets (a library, another crate), or a `cfg` its lints accept.
+/// The record is that of every build of [`loaded_files_commands`]: the host's, the fused math
+/// layer's, and each target's the check builds. What only a build the check makes in another
+/// configuration would read is refused at its source: Miri's own `cfg` and the coverage
+/// instrumentation's by [`bypass_gate`](crate::reviews::bypass_gate) and the compiler (an
+/// unexpected `cfg`); debug assertions off (the release build of the engine package's WebAssembly),
+/// the `cfg` of doc tests and of documentation, and a crate's features by
+/// [`bypass_gate`](crate::reviews::bypass_gate), unless reviewed in
+/// [`BYPASSES_REVIEWED`](crate::reviews::BYPASSES_REVIEWED); an example or a benchmark target by
+/// [`untested_targets_gate`](crate::test_code::untested_targets_gate)
+/// ([`TARGET_KINDS`](crate::test_code::TARGET_KINDS)). **Not seen**: code under a `cfg` of a target
+/// the check does not build (`windows` in the root workspace, which is built for Windows by no
+/// check; another operating system), which no check compiles at all. **Review only**: what a doc
+/// test loads, a crate rustdoc compiles apart that writes no dep-info (the compiler refuses unsafe
+/// code there: [`DOC_TESTS_FORBID_UNSAFE_CODE`](crate::unsafety::DOC_TESTS_FORBID_UNSAFE_CODE)).
+/// **Not read**: the fuzzing workspace's builds ([`FUZZ_WORKSPACE`](crate::FUZZ_WORKSPACE)). What
+/// cargo-fuzz's build loads beyond the WGSL tools' own builds is code under its `fuzzing` `cfg`, an
+/// unexpected `cfg` in every build the checks lint (the workspace lints, the same in that
+/// workspace), whose lifting [`bypass_gate`](crate::reviews::bypass_gate) refuses; the rest is its
+/// targets' own files, which ship nothing and compute no bits, and which the gates over the tracked
+/// Rust sources read. To read them as well, should that workspace gain code beyond its targets (a
+/// library, another crate), or a `cfg` its lints accept.
 ///
 /// # Errors
 ///

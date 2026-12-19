@@ -422,16 +422,16 @@ fn a_depth_is_from_one_level_to_the_most() {
 }
 
 /// The mixes whose stack was measured (2026-11-30, the same build and machine as
-/// [`MEASURED`](crate::tests::MEASURED); the WGSL tools workspace's README, "Stack a level, by construct", cites this
-/// table): their braces, operators and links of `else if`, nested in one source, and the
-/// stack `Kernel::new` read them on, in bytes.
+/// [`MEASURED`](crate::tests::MEASURED); the WGSL tools workspace's README, "Stack a level, by
+/// construct", cites this table): their braces, operators and links of `else if`, nested in one
+/// source, and the stack `Kernel::new` read them on, in bytes.
 const MIXES: [(u64, u64, u64, u64); 2] = [(125, 127, 31, 6_430_000), (32, 32, 8, 1_750_000)];
 
 #[test]
 fn derives_each_weight_and_the_floor_from_the_measured_table() {
-    // Finding S3 of the review of the WGSL proof suite's stack sizing (#46 step 35): a construct counts as many levels
-    // as keep it within half of each, ⌈2·bytes / 64 KiB⌉, a link's per one of its four
-    // levels; the floor is at least twice the most fixed cost measured, on the Mac and on
+    // Finding S3 of the review of the WGSL proof suite's stack sizing (#46 step 35): a construct
+    // counts as many levels as keep it within half of each, ⌈2·bytes / 64 KiB⌉, a link's per one of
+    // its four levels; the floor is at least twice the most fixed cost measured, on the Mac and on
     // Linux.
     let level = u64::try_from(super::STACK_PER_LEVEL).expect("a size");
     let weight = |bytes: u64, levels: u64| (2 * bytes).div_ceil(level * levels);
@@ -551,10 +551,10 @@ fn gives_no_accepted_source_more_than_its_depth_s_ceiling() {
 
 #[test]
 fn gives_a_depth_the_stack_of_every_limit_at_once() {
-    // Findings S1 and S2 of the review of the WGSL proof suite's stack sizing (#46 step 35): the ceiling computed here
-    // from the limits and the weights, apart from `Stack::ceiling`, and the figures the docs
-    // state. An expression and declarations at the depth, a chain of a quarter of it at four
-    // levels a link, and naga's 127 braces at two levels each.
+    // Findings S1 and S2 of the review of the WGSL proof suite's stack sizing (#46 step 35): the
+    // ceiling computed here from the limits and the weights, apart from `Stack::ceiling`, and the
+    // figures the docs state. An expression and declarations at the depth, a chain of a quarter of
+    // it at four levels a link, and naga's 127 braces at two levels each.
     let ceiling = |depth: u32| {
         depth * super::WEIGHT_EXPRESSION
             + depth / 4 * 4 * super::WEIGHT_LINK_LEVEL
@@ -2336,10 +2336,11 @@ fn drawn_chain(choices: &mut Choices) -> Drawn {
 
 #[test]
 fn counts_a_matrix_built_by_elements_as_the_column_level_naga_builds() {
-    // The targeted review of the fixes of the fourth deep review of the WGSL proof suite found
-    // that naga 30.0.2 lowers a matrix built from its elements to a matrix of column vectors
-    // (its `front/wgsl/lower/construction.rs`), a level no token pays for. The scan counts a matrix type's word as one level more, its bracket on top;
-    // every other word, and a word that only starts like a matrix type, counts none.
+    // The targeted review of the fixes of the fourth deep review of the WGSL proof suite found that
+    // naga 30.0.2 lowers a matrix built from its elements to a matrix of column vectors (its
+    // `front/wgsl/lower/construction.rs`), a level no token pays for. The scan counts a matrix
+    // type's word as one level more, its bracket on top; every other word, and a word that only
+    // starts like a matrix type, counts none.
     let expression = |written: &str| {
         counted(
             &format!("fn f(x: f32) {{ let m = {written}; }}"),

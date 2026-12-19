@@ -1,17 +1,17 @@
 //! The light check (`cargo xtask check --light`), which the pre-push hook runs: the checks of
 //! what a change reaches, its mutants left to CI.
 //!
-//! It runs the static gates of the checks ([`gates_steps`]) and the formatting and lints of
-//! each workspace; then, for the Rust crates the changes since `main` reach
-//! ([`reached_crates`]), their builds for the targets the full check builds them for (the
-//! libraries' portability, the native code of each architecture), their tests, their doc
-//! tests with each `compile_fail` code checked, and their coverage; and, for the TypeScript
-//! packages they reach ([`reached_packages`]), every setup they need (the builds they read,
-//! the conformance export), their checks, and their coverage with every source measured or
-//! reviewed; and the WGSL gate when a shader, the gate's own module or the WGSL tools
-//! changed. It runs no mutation testing, Rust or TypeScript, no Miri, no conformance, no
-//! fused build, no GPU time benchmark and no fuzzing of the WGSL tools: a pull request's full CI run proves them before `main`. So a green light check proves the changed parts' static checks, builds, tests and
-//! coverage, and **no mutant**.
+//! It runs the static gates of the checks ([`gates_steps`]) and the formatting and lints of each
+//! workspace; then, for the Rust crates the changes since `main` reach ([`reached_crates`]), their
+//! builds for the targets the full check builds them for (the libraries' portability, the native
+//! code of each architecture), their tests, their doc tests with each `compile_fail` code checked,
+//! and their coverage; and, for the TypeScript packages they reach ([`reached_packages`]), every
+//! setup they need (the builds they read, the conformance export), their checks, and their coverage
+//! with every source measured or reviewed; and the WGSL gate when a shader, the gate's own module
+//! or the WGSL tools changed. It runs no mutation testing, Rust or TypeScript, no Miri, no
+//! conformance, no fused build, no GPU time benchmark and no fuzzing of the WGSL tools: a pull
+//! request's full CI run proves them before `main`. So a green light check proves the changed
+//! parts' static checks, builds, tests and coverage, and **no mutant**.
 //!
 //! It selects crates by `--package`, so cargo unifies their features over the selection,
 //! neither over the workspace (the full check's tests) nor over each crate alone (its
@@ -277,13 +277,13 @@ pub(crate) fn package_uses(
         .collect()
 }
 
-/// The crates and packages the changes since the merge base with `main` reach
-/// ([`reached_crates`], [`reached_packages`]), each said on `out` with the path that reaches
-/// it, or that none is; and whether the WGSL gate runs: a tracked `.wgsl` file or the gate's
-/// own module ([`GATE_SOURCE`](crate::wgsl::GATE_SOURCE)) changed, each said, or a crate of
-/// the WGSL tools workspace is reached, whose reader can refuse a shader unchanged. The changes are those of the working tree against the base,
-/// committed or not, of tracked files (`changes::changed_since`): the pre-push hook checks
-/// committed work only, refusing anything else first.
+/// The crates and packages the changes since the merge base with `main` reach ([`reached_crates`],
+/// [`reached_packages`]), each said on `out` with the path that reaches it, or that none is; and
+/// whether the WGSL gate runs: a tracked `.wgsl` file or the gate's own module
+/// ([`GATE_SOURCE`](crate::wgsl::GATE_SOURCE)) changed, each said, or a crate of the WGSL tools
+/// workspace is reached, whose reader can refuse a shader unchanged. The changes are those of the
+/// working tree against the base, committed or not, of tracked files (`changes::changed_since`):
+/// the pre-push hook checks committed work only, refusing anything else first.
 ///
 /// # Errors
 ///
