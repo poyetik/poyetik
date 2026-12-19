@@ -4,7 +4,7 @@ import { MAX_CASE_BYTES } from "../src/cli.ts";
 import { InputError, MAX_CABLES, MAX_RATE, MIN_RATE, parseCase, parseExpectations, parseReferences } from "../src/inputs.ts";
 import { sineErrorBound, type Sine } from "../src/signal.ts";
 import type { ChannelExpectation } from "../src/inputs.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /** The sine of a channel expectation that holds one. */
 function sineOf(expectation: ChannelExpectation | undefined): Sine | undefined {
@@ -158,7 +158,7 @@ const INVALID_CASES: readonly (readonly [string, string])[] = [
 ];
 
 test("refuses every case of the shared invalid corpus for its own reason", () => {
-  const dir = upTo("conformance/invalid/cases/");
+  const dir = inCheckout("conformance/invalid/cases/", new URL(import.meta.url));
   expect(readdirSync(dir).sort()).toStrictEqual(INVALID_CASES.map(([name]) => `${name}.json`));
   for (const [name, refusal] of INVALID_CASES) {
     const text = readFileSync(new URL(`${name}.json`, dir), "utf8");

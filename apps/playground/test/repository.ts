@@ -1,19 +1,13 @@
-// Files of the repository outside the package, read by the tests.
-import { existsSync } from "node:fs";
+// Files of the checkout outside the package, read by the tests.
 import { pathToFileURL } from "node:url";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /**
- * The file at `path` (relative to the repository root), found by walking up from the
- * package directory: under jsdom, module URLs are not file URLs, and the tests also run
- * from a copy of the package (the mutation testing sandbox), deeper in the repository.
- * @throws {Error} when no directory above holds `path`.
+ * The file at `path` (relative to the checkout's root), in the checkout holding the folder the
+ * tests run in: under jsdom, module URLs are not file URLs, and the tests also run from a copy
+ * of the package (the mutation testing sandbox), deeper in the checkout.
+ * @throws {Error} when no checkout holds that folder, or its root lacks `path` ({@link inCheckout}).
  */
 export function findUp(path: string): URL {
-  for (let directory = pathToFileURL(`${process.cwd()}/`); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const file = new URL(path, directory);
-    if (existsSync(file)) {
-      return file;
-    }
-  }
-  throw new Error(`${path} not found above ${process.cwd()}`);
+  return inCheckout(path, pathToFileURL(`${process.cwd()}/`));
 }

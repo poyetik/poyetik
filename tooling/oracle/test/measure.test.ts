@@ -35,7 +35,7 @@ import { RENDER_FORMATS } from "../src/format.ts";
 import { controlRounding } from "../src/limited.ts";
 import { sineErrorBound } from "../src/signal.ts";
 import { splitMix } from "./split-mix.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /**
  * The known-answer vectors of the specification, found by walking up from this file: the
@@ -43,7 +43,7 @@ import { upTo } from "./repository.ts";
  * repository.
  */
 function vectorsFile(): URL {
-  return upTo("spec/measurement-vectors.json");
+  return inCheckout("spec/measurement-vectors.json", new URL(import.meta.url));
 }
 
 /** The vectors, as parsed JSON. */

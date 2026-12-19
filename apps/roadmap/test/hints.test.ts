@@ -4,10 +4,11 @@
 // holds the workspace's own `roadmap` script, so that a hint that runs only from apps/roadmap,
 // or names a path a shell would read otherwise, fails.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkoutRoot } from "@poyetik/config/checkout";
 import { MANIFEST, manifestScripts } from "@poyetik/config/manifest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { serializeBoard, type Board } from "../src/lib/board.ts";
@@ -50,24 +51,8 @@ const LOCAL_GIT_VARIABLES: readonly string[] = [
 /** The roadmap's package, whose CLI the scratch repository's `apps/roadmap` links to. */
 const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 
-/**
- * The workspace's root: the nearest folder above the package that holds pnpm-workspace.yaml,
- * found from wherever the package runs (Stryker's sandbox sits deeper inside it).
- */
-function workspaceRoot(): string {
-  let folder = dirname(PACKAGE);
-  while (!existsSync(join(folder, "pnpm-workspace.yaml"))) {
-    const parent = dirname(folder);
-    if (parent === folder) {
-      throw new Error(`no pnpm-workspace.yaml above ${PACKAGE}`);
-    }
-    folder = parent;
-  }
-  return folder;
-}
-
 /** The root's `roadmap` script, read from the workspace's own package.json: the script the hints run. */
-const ROOT_SCRIPT = manifestScripts(pathToFileURL(`${workspaceRoot()}/`))["roadmap"];
+const ROOT_SCRIPT = manifestScripts(checkoutRoot(new URL(import.meta.url)))["roadmap"];
 
 /** A board of one card whose only step is in block 3, below which blocks 1 and 2 hold none: a gap. */
 const GAPPED: Board = {

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `@poyetik/config` shares the two readers every package's tests copied: `@poyetik/config/checkout` finds the root of the checkout holding a file (`checkoutRoot`, the nearest folder holding `pnpm-workspace.yaml`, never an outer checkout's) and a file of it (`inCheckout`), and `@poyetik/config/matrix` reads the shared test matrix once, typed and checked key by key (`testMatrix`, `parseTestMatrix`: exactly its keys, UTF-8 only, a non-empty list where one is required), so that no package retypes or rechecks it; the oracle keeps its own `inTurn`, held equal to the shared one by a test, since it has the configuration as a development dependency only.
+
 ### Changed
 - The browser projects of every end-to-end configuration are numbered by one shared `projects` of `@poyetik/config/playwright` (its `BROWSERS` the four rows and their devices), so that no index is typed twice and every zone and locale of the matrix is visited; the unemulated time zone, which no project takes and the tests' control compares with, is the machine's own (`unemulated()`, with Playwright's documented defaults cited, in place of `UNEMULATED`'s fixed UTC), so that a host in a zone of the matrix cannot pass a project whose emulation did nothing; and `freePort` refuses a port the listener gives in words naming the host, never the variable nobody set, -0 named as such.
 

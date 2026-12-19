@@ -7,11 +7,11 @@ import { MAX_CASE_BYTES, MAX_EXPECTATIONS_BYTES, MAX_REFERENCES_BYTES, MAX_VISUA
 import { FULL_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_IMAGES_PER_SECOND, MAX_RENDERED_PIXELS, MAX_VISUAL_CASE_BYTES } from "../src/visual-inputs.ts";
 import { MAX_RATE, MIN_RATE } from "../src/inputs.ts";
 import { ADAPTIVITY, CEILING_DBTP, FAST_RELEASE_DIVISOR, RELEASE_MS } from "../src/limited.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /** A file of the repository, found by walking up: the tests also run from a copy of the package, deeper in the repository. */
 function repositoryText(path: string): string {
-  return readFileSync(upTo(path), "utf8");
+  return readFileSync(inCheckout(path, new URL(import.meta.url)), "utf8");
 }
 
 /**

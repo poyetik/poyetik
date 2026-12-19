@@ -1,39 +1,16 @@
 // The shared test matrix (conformance/test-matrix.json), read by the roadmap's tests and its
-// Playwright configuration: the time zones and locales are never retyped.
-import { existsSync, readFileSync } from "node:fs";
+// Playwright configuration through its one reader, `@poyetik/config`'s: the time zones and
+// locales are never retyped.
+import { testMatrix } from "@poyetik/config/matrix";
 
-/**
- * The matrix, parsed but not yet trusted. It is found by walking up from this file, since mutation
- * testing runs the tests from a copy of the package nested deeper in it.
- */
-const MATRIX = ((): unknown => {
-  for (let directory = new URL("./", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const file = new URL("conformance/test-matrix.json", directory);
-    if (existsSync(file)) {
-      return JSON.parse(readFileSync(file, "utf8"));
-    }
-  }
-  throw new Error("conformance/test-matrix.json not found");
-})();
-
-/** The non-empty list of strings under `key` in the matrix; throws if it is missing or of another shape. */
-function strings(key: string): readonly [string, ...string[]] {
-  const values: unknown = Reflect.get(Object(MATRIX), key);
-  if (!Array.isArray(values) || !values.every((value) => typeof value === "string")) {
-    throw new Error(`invalid test matrix: ${key} must be a list of strings`);
-  }
-  const [first, ...rest] = values;
-  if (first === undefined) {
-    throw new Error(`invalid test matrix: ${key} is empty`);
-  }
-  return [first, ...rest];
-}
+/** The matrix of the checkout holding this file. */
+const MATRIX = testMatrix(new URL(import.meta.url));
 
 /** Every IANA time zone of the matrix. */
-export const TIME_ZONES = strings("time_zones");
+export const TIME_ZONES = MATRIX.timeZones;
 
 /** Every locale of the matrix (BCP 47 tags). */
-export const LOCALES = strings("locales");
+export const LOCALES = MATRIX.locales;
 
 /**
  * The offset `Date#getTimezoneOffset` gives in `timeZone` at the instant `time` (minutes behind UTC;

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { chosen, readVectors } from "../src/settling.ts";
 import { parseVisualCase } from "../src/visual-inputs.ts";
 import { blessedReferences, exportedImages, imageHashOf, renders } from "./fixtures.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 // Runs the real entry point (disk, process) on a corpus in a temporary directory.
 /** The temporary directory of the current test, created before and removed after each one. */
@@ -67,7 +67,7 @@ function writeCorpus(): void {
 
 /** The shared rejection corpus of case files, found by walking up: the tests also run from a copy of the package, deeper in the repository. */
 function invalidCases(): string {
-  return upTo("conformance/invalid/cases/").pathname;
+  return inCheckout("conformance/invalid/cases/", new URL(import.meta.url)).pathname;
 }
 
 test("judges a corpus on disk", async () => {

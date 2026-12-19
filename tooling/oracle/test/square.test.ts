@@ -3,14 +3,14 @@ import { expect, test } from "vitest";
 import { placement, SUBPIXELS, writeExpectedRow, type Placement } from "../src/square.ts";
 import { parseVisualCase, type VisualCase } from "../src/visual-inputs.ts";
 import { expectedRow, imageHashOf } from "./fixtures.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /**
  * The visual conformance corpus, found by walking up from this file: the tests also run from
  * a copy of the package (mutation testing sandbox), deeper in the repository.
  */
 function corpus(): URL {
-  return new URL("./", upTo("conformance/visual/references.json"));
+  return new URL("./", inCheckout("conformance/visual/references.json", new URL(import.meta.url)));
 }
 
 /** The most pixels a case of the corpus may render to be checked here: the larger ones are the oracle's run on exported files. */

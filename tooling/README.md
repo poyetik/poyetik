@@ -4,7 +4,7 @@ Shared development tooling of the monorepo.
 
 | Package | Contents |
 |---|---|
-| `config/` (`@poyetik/config`) | The TypeScript policy of every package: strict settings (`tsconfig.base.json`), the ESLint configuration (`eslint.ts`) with its own rules and gates, the modules packages share (`one-line.ts`, `playwright.ts`, `manifest.ts`); each fixture refused by exactly the rules it breaks, near misses by none |
+| `config/` (`@poyetik/config`) | The TypeScript policy of every package: strict settings, the ESLint configuration (`eslint.ts`) with its own rules and gates, the modules packages share (`one-line.ts`, `playwright.ts`, `manifest.ts`, `checkout.ts`, `matrix.ts`); each fixture refused by exactly the rules it breaks, near misses by none |
 | `oracle/` (`@poyetik/oracle`) | The independent conformance oracle, sharing no code with the engine: rereads the WAV files and images the native renderers wrote, recomputes their hashes and checks each against its definition; reads the visual cases as `visual-cli` does, refusing the shared invalid corpus; writes the settling vectors |
 | `wasm-build/` (`@poyetik/wasm-build`) | Builds a WebAssembly module of the project reproducibly and proves it, for the engine's and the visual library's packages alike: each names its module and wires two entry points to it; holds the instrumenter and the command of the cost benchmarks |
 

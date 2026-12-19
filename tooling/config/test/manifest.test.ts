@@ -72,7 +72,7 @@ test("decodes a manifest as UTF-8", () => {
 });
 
 test("reads this package's own exports, in its manifest's order", () => {
-  expect(manifestExports(new URL("../", import.meta.url))).toStrictEqual(["./tsconfig.base.json", "./eslint", "./manifest", "./one-line", "./playwright"]);
+  expect(manifestExports(new URL("../", import.meta.url))).toStrictEqual(["./tsconfig.base.json", "./checkout", "./eslint", "./manifest", "./matrix", "./one-line", "./playwright"]);
 });
 
 test("hands out the names of a package's exports, in order, never what they point at, whatever its version", () => {

@@ -127,8 +127,12 @@ export function asRecord(value: unknown): object | undefined {
   return typeof value === "object" && value !== null ? value : undefined;
 }
 
-/** The `index`-th of `values`, taken in turn. */
-function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
+/**
+ * The `index`-th of `values`, taken in turn (index modulo their count). The oracle's own copy of
+ * `@poyetik/config`'s `inTurn`, which it cannot import, holding that package as a development
+ * dependency only: a test holds the two equal (settling.test.ts).
+ */
+export function inTurn<T>(values: readonly [T, ...T[]], index: number): T {
   const at = index % values.length;
   return values.reduce((picked, value, place) => (place === at ? value : picked), values[0]);
 }

@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import { DETECTORS, LOOKAHEAD_MS } from "../src/inputs.ts";
 import { REFUSALS, asRecord, chosen, isFewest, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
 import { isCables } from "../src/signal.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /**
  * The shared limited-settling vectors (`spec/limited-settling-vectors.json`, whose layout
@@ -12,10 +12,10 @@ import { upTo } from "./repository.ts";
  * `crates/audio-testkit/tests/limited_settling.rs` to the real limiter, sample by sample from
  * each start on.
  */
-const TEXT = readFileSync(upTo("spec/limited-settling-vectors.json"), "utf8");
+const TEXT = readFileSync(inCheckout("spec/limited-settling-vectors.json", new URL(import.meta.url)), "utf8");
 
 /** The shared test matrix, whose rates the vectors sweep. */
-const MATRIX: unknown = JSON.parse(readFileSync(upTo("conformance/test-matrix.json"), "utf8"));
+const MATRIX: unknown = JSON.parse(readFileSync(inCheckout("conformance/test-matrix.json", new URL(import.meta.url)), "utf8"));
 
 /**
  * The relative spread allowed between a float of a plan and the vector's: V8's own sine,
@@ -129,8 +129,8 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     // The case and its expectation, as the corpus holds them: its rate, its output's lookahead
     // and detector, and each channel's limited sine, the vector's but for the frames it takes.
     const name = "sine-1000-from-4-cables-limited-precise-at-48k";
-    const conformance: unknown = JSON.parse(readFileSync(upTo(`conformance/cases/${name}.json`), "utf8"));
-    const expectation = field(JSON.parse(readFileSync(upTo("conformance/expectations.json"), "utf8")), name);
+    const conformance: unknown = JSON.parse(readFileSync(inCheckout(`conformance/cases/${name}.json`, new URL(import.meta.url)), "utf8"));
+    const expectation = field(JSON.parse(readFileSync(inCheckout("conformance/expectations.json", new URL(import.meta.url)), "utf8")), name);
     const output = field(conformance, "output");
     const channels = field(expectation, "channels");
     if (!Array.isArray(channels)) {

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { ImageHasher, imageHeader, imageTrailer, LINEAR_RGBA_F32, type ImageSequence } from "../src/image-hash.ts";
 import { once } from "./fixtures.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /**
  * The known-answer vectors of the specification, found by walking up from this file: the
@@ -11,7 +11,7 @@ import { upTo } from "./repository.ts";
  * repository.
  */
 function vectorsFile(): URL {
-  return upTo("spec/image-hash-vectors.json");
+  return inCheckout("spec/image-hash-vectors.json", new URL(import.meta.url));
 }
 
 /** Reads a field of a JSON object. */

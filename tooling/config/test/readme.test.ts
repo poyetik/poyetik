@@ -6,6 +6,8 @@ const SHARED_MODULES: readonly (readonly [string, Readonly<Record<string, unknow
   ["one-line.ts", await import("../one-line.ts")],
   ["playwright.ts", await import("../playwright.ts")],
   ["manifest.ts", await import("../manifest.ts")],
+  ["checkout.ts", await import("../checkout.ts")],
+  ["matrix.ts", await import("../matrix.ts")],
 ];
 
 /** The README's text, read as a user reads it. */

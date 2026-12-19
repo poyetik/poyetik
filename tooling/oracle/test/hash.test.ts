@@ -5,7 +5,7 @@ import { RENDER_FORMATS, sampleBits, type RenderFormat } from "../src/format.ts"
 import { KNOWN_OPTIONS, renderHash, STRICT } from "../src/hash.ts";
 import { parseWav, type Wav } from "../src/wav.ts";
 import { makeWav, once } from "./fixtures.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /**
  * The known-answer vectors of the specification, found by walking up from this file: the
@@ -13,7 +13,7 @@ import { upTo } from "./repository.ts";
  * repository.
  */
 function vectorsFile(): URL {
-  return upTo("spec/render-hash-vectors.json");
+  return inCheckout("spec/render-hash-vectors.json", new URL(import.meta.url));
 }
 
 /** Reads a field of a JSON object. */

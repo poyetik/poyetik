@@ -1,7 +1,8 @@
+import { inTurn as sharedInTurn } from "@poyetik/config/playwright";
 import { describe, expect, test } from "vitest";
 import { RENDER_FORMATS } from "../src/format.ts";
 import { limitedPlan, needMargin, type LimitedPlan } from "../src/limited.ts";
-import { PROBE, REFUSALS, REFUSAL_KINDS, SCHEME, TAIL, asRecord, chosen, isFewest, kindOf, matrixRates, planOf, readVectors, settlingVectors, vectorOf, vectorsText, type Chosen, type SettlingInput, type SettlingPlan } from "../src/settling.ts";
+import { inTurn, PROBE, REFUSALS, REFUSAL_KINDS, SCHEME, TAIL, asRecord, chosen, isFewest, kindOf, matrixRates, planOf, readVectors, settlingVectors, vectorOf, vectorsText, type Chosen, type SettlingInput, type SettlingPlan } from "../src/settling.ts";
 import { cablesOf, type Sine } from "../src/signal.ts";
 
 /** The rates of the test matrix, as literals (`conformance/test-matrix.json`, read whole by the vectors' test). */
@@ -328,4 +329,12 @@ describe("the limited-settling vectors' generator", () => {
       "refused-margin",
     ]);
   }, 60_000);
+});
+
+test("takes values in turn as @poyetik/config's inTurn does, at every length and index swept", () => {
+  const lists: readonly (readonly [string, ...string[]])[] = [["a"], ["a", "b"], ["a", "b", "c"], ["a", "b", "c", "d", "e", "f", "g"]];
+  const differing = lists.flatMap((values) => Array.from({ length: 40 }, (_unused, index) => index).filter((index) => inTurn(values, index) !== sharedInTurn(values, index)).map((index) => `${values.join("")} at ${String(index)}`));
+  expect(differing).toStrictEqual([]);
+  // The sweep reaches past each length: a copy that stopped at the end of its list would differ.
+  expect(inTurn(["a", "b", "c"], 31)).toBe("b");
 });

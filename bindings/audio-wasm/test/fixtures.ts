@@ -3,31 +3,18 @@
 // reference hash, and the shared test matrix. What no file holds is built here: small
 // patches; the hand-made modules that break the engine interface in one way each come from
 // `ts/testing/hand-made.ts`, re-exported here.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { inCheckout } from "@poyetik/config/checkout";
+import { testMatrix } from "@poyetik/config/matrix";
 import { parseCase } from "@poyetik/oracle/inputs";
 import { DEFAULT_ENGINE_BLOCK, type EngineBlock } from "../ts/blocks.ts";
 import { DEFAULT_LIMITER, DETECTORS, RAW_OUTPUT, RENDER_FORMATS, type Detector, type LimiterSettings, type Output, type ProtectedOutput, type RenderFormat } from "../ts/engine.ts";
 
-/**
- * The directory `name` of the repository, holding `file`, found by walking up from this
- * file: the tests also run from a copy of the package (mutation testing sandbox), deeper
- * in the repository.
- */
-function repositoryDirectory(name: string, file: string): URL {
-  for (let directory = new URL("../", import.meta.url); directory.pathname !== "/"; directory = new URL("../", directory)) {
-    const candidate = new URL(`${name}/`, directory);
-    if (existsSync(new URL(file, candidate))) {
-      return candidate;
-    }
-  }
-  throw new Error(`${name}/${file} not found`);
-}
-
 /** The specifications directory (spec/), resolved once when the fixtures load. */
-export const SPEC = repositoryDirectory("spec", "benchmark-thresholds.json");
+export const SPEC = inCheckout("spec/", new URL(import.meta.url));
 
 /** The conformance corpus directory, resolved once when the fixtures load. */
-const CONFORMANCE = repositoryDirectory("conformance", "references.json");
+const CONFORMANCE = inCheckout("conformance/", new URL(import.meta.url));
 
 /** The built engine module (`pnpm build` writes it). */
 export function wasmBytes(): ArrayBuffer {
@@ -104,65 +91,26 @@ export const CORPUS: readonly CorpusCase[] = jsonNames("cases/").map((name) => {
   };
 });
 
-/**
- * The keys of the shared test matrix, each read once below but where a hint runs (`hint_…`), read by
- * the tests of the tools that give hints: a key added to the file fails here until it is named.
- */
-const MATRIX_KEYS = ["hint_directories", "hint_repository", "hint_staged", "host_buffer_sizes", "locales", "precisions", "sample_rates", "time_zones"] as const;
-
-/** The shared test matrix (conformance/test-matrix.json), parsed JSON. */
-const matrix: unknown = JSON.parse(readFileSync(new URL("test-matrix.json", CONFORMANCE), "utf8"));
-if (typeof matrix !== "object" || matrix === null || Object.keys(matrix).sort().join() !== MATRIX_KEYS.join()) {
-  throw new Error(`the test matrix must have exactly the keys ${MATRIX_KEYS.join(", ")}`);
-}
-
-/** One key of the shared test matrix: a list of positive whole numbers. */
-function matrixValues(key: "host_buffer_sizes" | "precisions" | "sample_rates"): readonly number[] {
-  const values = field(matrix, key);
-  if (!Array.isArray(values) || !values.every((value): value is number => Number.isSafeInteger(value) && Number(value) > 0)) {
-    throw new Error(`invalid test matrix: ${key} is not a list of positive whole numbers`);
-  }
-  return values;
-}
+/** The shared test matrix (conformance/test-matrix.json), read and checked by its one reader. */
+const MATRIX = testMatrix(new URL(import.meta.url));
 
 /** Every sample rate of the shared test matrix, in hertz. */
-export const SAMPLE_RATES: readonly number[] = matrixValues("sample_rates");
+export const SAMPLE_RATES: readonly number[] = MATRIX.sampleRates;
 
 /** Every host buffer size of the shared test matrix, in frames: how hosts split time. */
-export const HOST_BUFFER_SIZES: readonly number[] = matrixValues("host_buffer_sizes");
+export const HOST_BUFFER_SIZES: readonly number[] = MATRIX.hostBufferSizes;
 
 /**
  * Every precision of the shared test matrix, by name: `precisions` gives their widths in
  * bits, 64 for binary64 and 32 for binary32.
  */
-export const PRECISION_NAMES: readonly ("binary64" | "binary32")[] = matrixValues("precisions").map((bits) => {
-  if (bits === 64) {
-    return "binary64";
-  }
-  if (bits === 32) {
-    return "binary32";
-  }
-  throw new Error(`invalid test matrix: no precision of ${String(bits)} bits`);
-});
-
-/** One key of the shared test matrix: a non-empty list of strings. */
-function matrixStrings(key: "locales" | "time_zones"): readonly [string, ...string[]] {
-  const values = field(matrix, key);
-  if (!Array.isArray(values) || !values.every((value): value is string => typeof value === "string")) {
-    throw new Error(`invalid test matrix: ${key} is not a list of strings`);
-  }
-  const [first, ...rest] = values;
-  if (first === undefined) {
-    throw new Error(`invalid test matrix: ${key} is empty`);
-  }
-  return [first, ...rest];
-}
+export const PRECISION_NAMES: readonly ("binary64" | "binary32")[] = MATRIX.precisions.map((bits) => (bits === 64 ? "binary64" : "binary32"));
 
 /** Every IANA time zone of the shared test matrix: the browsers of the end-to-end tests run in them. */
-export const TIME_ZONES = matrixStrings("time_zones");
+export const TIME_ZONES = MATRIX.timeZones;
 
 /** Every locale of the shared test matrix (BCP 47 tags): the browsers of the end-to-end tests run in them. */
-export const LOCALES = matrixStrings("locales");
+export const LOCALES = MATRIX.locales;
 
 /** The names of the patch files of the corpus, sorted. */
 export const PATCH_NAMES: readonly string[] = jsonNames("patches/");

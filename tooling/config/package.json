@@ -4,7 +4,7 @@
   "license": "MIT OR Apache-2.0",
   "version": "0.44.0",
   "type": "module",
-  "description": "The TypeScript policy of every package: strict settings (tsconfig.base.json), the ESLint configuration (eslint.ts) with its own rules and gates, the modules packages share (one-line.ts, playwright.ts, manifest.ts); each fixture refused by exactly the rules it breaks, near misses by none",
+  "description": "The TypeScript policy of every package: strict settings, the ESLint configuration (eslint.ts) with its own rules and gates, the modules packages share (one-line.ts, playwright.ts, manifest.ts, checkout.ts, matrix.ts); each fixture refused by exactly the rules it breaks, near misses by none",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
@@ -13,8 +13,10 @@
   },
   "exports": {
     "./tsconfig.base.json": "./tsconfig.base.json",
+    "./checkout": "./checkout.ts",
     "./eslint": "./eslint.ts",
     "./manifest": "./manifest.ts",
+    "./matrix": "./matrix.ts",
     "./one-line": "./one-line.ts",
     "./playwright": "./playwright.ts"
   },

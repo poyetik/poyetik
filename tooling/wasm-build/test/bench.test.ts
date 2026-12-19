@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
+import { testMatrix } from "@poyetik/config/matrix";
 import { describe, expect, test } from "vitest";
 import { benchMain, type BenchIo, type Benchmarks, call, counterValue, countedInstance, exact, forBenchmark, formatBaseline, isCount, type Measurement, parseBaseline, regressions } from "../src/bench.ts";
 import { instrument } from "../src/instrument.ts";
@@ -17,24 +18,12 @@ const MEASURED: readonly Measurement[] = [
 const BLESSED = '{\n  "render 64x36": 1000,\n  "module": 500\n}\n';
 
 /**
- * Where a hint runs, from the shared test matrix (`conformance/test-matrix.json`, found by walking
- * up, since mutation testing runs the tests from a copy nested deeper): every directory with the
- * damage staged or not, in a repository of that name.
+ * Where a hint runs, from the shared test matrix (read by `@poyetik/config`'s one reader): every
+ * directory with the damage staged or not, in a repository of that name.
  */
 const HINT_RUNS = ((): { readonly repository: string; readonly runs: readonly { readonly directory: string; readonly staged: boolean }[] } => {
-  for (let folder = new URL("./", import.meta.url); folder.pathname !== "/"; folder = new URL("../", folder)) {
-    const file = new URL("conformance/test-matrix.json", folder);
-    if (existsSync(file)) {
-      const matrix: unknown = JSON.parse(readFileSync(file, "utf8"));
-      const value = (key: string): unknown => Reflect.get(Object(matrix), key);
-      const [repository, directories, staged] = [value("hint_repository"), value("hint_directories"), value("hint_staged")];
-      if (typeof repository !== "string" || !Array.isArray(directories) || !directories.every((item) => typeof item === "string") || !Array.isArray(staged) || !staged.every((item) => typeof item === "boolean")) {
-        throw new Error("invalid test matrix: where a hint runs");
-      }
-      return { repository, runs: directories.flatMap((directory) => staged.map((state) => ({ directory, staged: state }))) };
-    }
-  }
-  throw new Error("conformance/test-matrix.json not found");
+  const { hintRepository, hintDirectories, hintStaged } = testMatrix(new URL(import.meta.url));
+  return { repository: hintRepository, runs: hintDirectories.flatMap((directory) => hintStaged.map((staged) => ({ directory, staged }))) };
 })();
 
 /** A fake outside world: the files by path, what was written, what was printed. */

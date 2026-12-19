@@ -1,13 +1,10 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { readdirSync, readFileSync } from "node:fs";
+import { inCheckout } from "@poyetik/config/checkout";
 import { describe, expect, test } from "vitest";
 import { readBounded } from "../src/files.ts";
 import { InputError } from "../src/inputs.ts";
 import { FULL_SIDE, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE, MAX_IMAGES, MAX_RENDERED_PIXELS, MAX_IMAGES_PER_SECOND, MAX_VISUAL_CASE_BYTES, parseVisualCase } from "../src/visual-inputs.ts";
 import { splitMix } from "./split-mix.ts";
-import { upTo } from "./repository.ts";
 
 /** A valid case, the base of every malformed one below. */
 const BASE = `{"rate": [24000, 1001], "width": 17, "height": 9, "first": 3, "images": 5, "square": {"side": 40000, "cycle": [1001, 1000]}}`;
@@ -24,7 +21,7 @@ function replaced(from: string, to: string): string {
  * @throws {Error} When no checkout holds `from`, or its checkout holds no such directory.
  */
 function visualConformance(from: URL = new URL(import.meta.url)): string {
-  return upTo("conformance/visual/", from).pathname;
+  return inCheckout("conformance/visual/", from).pathname;
 }
 
 /** The text of the file at `path`, read as `visual-cli` reads it: at most a case's bytes, UTF-8 only. */
@@ -267,27 +264,4 @@ test("reads any text to a case within its limits or refuses it as an input error
   }
   // Measured with this seed: 761 of the 4096 texts are valid cases.
   expect(accepted, "enough valid cases among them to check the limits").toBeGreaterThan(400);
-});
-
-test("stops looking for the conformance directory at the root, a Windows drive's included", () => {
-  for (const root of ["file:///", "file:///C:/", "file:///C:/Users/nobody/"]) {
-    expect(() => visualConformance(new URL(root)), root).toThrow(new Error(`conformance/visual/ not found: no checkout (pnpm-workspace.yaml) holds ${fileURLToPath(new URL(root))}`));
-  }
-});
-
-test("reads the conformance directory in the nearest checkout only, never in one around it", () => {
-  const outer = mkdtempSync(join(tmpdir(), "oracle-checkouts-"));
-  try {
-    const inner = join(outer, "worktrees", "in ner é");
-    mkdirSync(join(outer, "conformance", "visual"), { recursive: true });
-    mkdirSync(join(inner, "tooling"), { recursive: true });
-    writeFileSync(join(outer, "pnpm-workspace.yaml"), "");
-    writeFileSync(join(inner, "pnpm-workspace.yaml"), "");
-    const from = pathToFileURL(join(outer, "tooling", "oracle.ts"));
-    expect(visualConformance(from)).toBe(`${pathToFileURL(join(outer, "conformance", "visual")).pathname}/`);
-    const inside = pathToFileURL(join(inner, "tooling", "oracle.ts"));
-    expect(() => visualConformance(inside)).toThrow(new Error(`conformance/visual/ not found in the checkout at ${inner}/`));
-  } finally {
-    rmSync(outer, { recursive: true, force: true });
-  }
 });

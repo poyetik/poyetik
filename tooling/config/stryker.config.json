@@ -5,11 +5,13 @@
     "configFile": "vitest.config.ts"
   },
   "mutate": [
+    "checkout.ts",
     "eslint.ts",
     "gates.ts",
     "imports.ts",
     "inferred.ts",
     "manifest.ts",
+    "matrix.ts",
     "one-line.ts",
     "playwright.ts"
   ],

@@ -51,7 +51,7 @@ import { MAX_FRAMES, measure, sineBounds } from "../src/measure.ts";
 import { cablesOf, ideal, type Sine } from "../src/signal.ts";
 import { limit } from "./limiter-model.ts";
 import { LOOKAHEADS, matrixRates } from "../src/settling.ts";
-import { upTo } from "./repository.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 
 /** The protected output of the oracle's cases: the standard detector, 1.5 ms. */
 const OUTPUT = { mode: "protected", lookahead: 1.5, detector: "standard" } as const;
@@ -483,7 +483,7 @@ describe("the release from the onset", () => {
 
 describe("the release at every rate of the test matrix", () => {
   /** The rates of the test matrix. */
-  const RATES = matrixRates(JSON.parse(readFileSync(upTo("conformance/test-matrix.json"), "utf8")));
+  const RATES = matrixRates(JSON.parse(readFileSync(inCheckout("conformance/test-matrix.json", new URL(import.meta.url)), "utf8")));
   /**
    * At each rate, computed apart in decimal arithmetic of 60 digits and rounded once to the
    * nearest binary64: the keeps `exp(-1000/(55·rate))` (the fast release, 55 ms) and
@@ -1045,7 +1045,7 @@ describe("the zero held need", () => {
 
 describe("both release stages, planted at their worst held need", () => {
   /** The rates of the test matrix. */
-  const RATES = matrixRates(JSON.parse(readFileSync(upTo("conformance/test-matrix.json"), "utf8")));
+  const RATES = matrixRates(JSON.parse(readFileSync(inCheckout("conformance/test-matrix.json", new URL(import.meta.url)), "utf8")));
 
   test.each(RATES.flatMap((rate) => [0.5, 1.5, 5].flatMap((ms) => [true, false].map((zero) => [rate, ms, zero] as const))))(
     "at %i Hz and %f ms, the held need zero: %s, hold the released reduction within the steady need and the error from released's frame, and 2 frames at most after the first that holds",
