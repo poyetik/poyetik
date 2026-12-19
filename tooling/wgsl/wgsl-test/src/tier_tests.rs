@@ -296,6 +296,19 @@ fn refuses_a_tier_inside_any_comment_of_any_line() {
         Ok(Tier::Exact),
         "prose in a block"
     );
+    // A line with no comment at all is none: no line left one open, and it opens none.
+    assert_eq!(
+        read("// tier: exact\ntier: measured\nfn f() {}\n"),
+        Ok(Tier::Exact),
+        "no comment open at the line's end"
+    );
+    // Nor does a `*/` outside every comment close one: the text before it is no comment, and
+    // names no tier there (naga refuses the line; the tier is read before naga parses).
+    assert_eq!(
+        read("// tier: exact\ntier: measured */\nfn f() {}\n"),
+        Ok(Tier::Exact),
+        "a closing marker with no comment open"
+    );
 }
 
 #[test]
