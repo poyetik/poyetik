@@ -2889,7 +2889,7 @@
         },
         {
           "title": "Check that every fix the full deep review of step 42 decided landed, each named with its commit",
-          "done": false,
+          "done": true,
           "block": 1
         },
         {
@@ -2926,6 +2926,11 @@
           "title": "#46 step 7's coverage measure settled, a gap found while working on the WGSL proof suite: the root's coverage gate counts lines, functions and branches, not regions, while #46 step 7 asks for 100% region coverage under the same gate as the root's, and no decision says which of the two it means; regions come to the root's gate with #45 step 3; the decision on #46 step 7 is the maintainer's, and #46 step 7 stays open with its text until it is made",
           "done": false,
           "block": 1
+        },
+        {
+          "title": "Fix, each test first, the findings of the fifth deep review of the WGSL proof suite set aside after its blocking fixes (D1-n1, D2-n1, D6-n2, D7-n1, D10-n1, D12-n1, D13-n1, D14-n3, D17-n1, H2-1, H2-2, H3-1, H5-4, H5-7, H6-3, H7-1, H7-2, H7-3, H7-4, H7-6, H10-1, H10-2, H10-4, H10-5, H12-1 to H12-6, H12-8 to H12-11, H13-1, H13-2, H13-3, H13-5, H14-1 to H14-5, H16-2, H16-3, H17-1, H17-2, H17-3; H13-1's choice, between measuring a seed the small limits refuse again at the default limits and running naga once at them, taken first), and the remarks of the first light review of its fixes on the height law's floors, its cheats' failure kinds, its records and a filter's name, two citations of a review, and the alias names that spell a declaration's word; then check by content that each landed, and review the fixes in a light review before block 2 merges",
+          "done": false,
+          "block": 2
         }
       ]
     },
