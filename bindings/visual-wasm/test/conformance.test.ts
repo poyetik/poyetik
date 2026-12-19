@@ -6,7 +6,7 @@ import { Buffer } from "node:buffer";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 import { VISUAL_MODULE } from "../scripts/module.ts";
 import { MAX_INDEX } from "../ts/driver.ts";
@@ -387,9 +387,9 @@ test("refuses references after a byte order mark, which visual-cli bless never w
   }
 });
 
-test("stops looking for the conformance directory at the root, a Windows drive's included", () => {
+test("finds no conformance directory outside a checkout, up to the root, a Windows drive's included", () => {
   for (const root of ["file:///", "file:///C:/", "file:///C:/Users/nobody/"]) {
-    expect(() => visualConformance(new URL(root)), root).toThrow(new Error("conformance/visual not found"));
+    expect(() => visualConformance(new URL(root)), root).toThrow(new Error(`no checkout (pnpm-workspace.yaml) holds ${fileURLToPath(root)}`));
   }
 });
 

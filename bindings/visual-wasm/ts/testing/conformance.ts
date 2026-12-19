@@ -5,7 +5,8 @@
 // a module the product ships is held to the corpus as its sibling is. Test code, never
 // built into dist/ (it reads files): measured and mutated as the package's sources are.
 import { Buffer } from "node:buffer";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { inCheckout } from "@poyetik/config/checkout";
 import { parseVisualCase } from "@poyetik/oracle/visual-inputs";
 import type { Exports, SquareSetup, VisualDriver } from "../driver.ts";
 import { type DisplayCorpus, displayCorpus, notAsBlessWrites } from "./display-corpus.ts";
@@ -15,20 +16,10 @@ import { type DisplayCorpus, displayCorpus, notAsBlessWrites } from "./display-c
  * from a copy of a package, deeper in the repository (Stryker's sandbox).
  * @param from Where to start: a test file's URL.
  * @returns The directory, as a URL ending with `/`.
- * @throws {Error} When no directory up to the root holds it.
+ * @throws {Error} When no checkout holds `from`, or its root holds no such directory (`inCheckout`).
  */
 export function visualConformance(from: URL): URL {
-  // From the file itself: a path resolved against it is resolved against its directory.
-  for (let directory = from; ; directory = new URL("../", directory)) {
-    const candidate = new URL("conformance/visual/", directory);
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-    // The root, where going up changes nothing: `/` here, `/C:/` on Windows.
-    if (new URL("../", directory).href === directory.href) {
-      throw new Error("conformance/visual not found");
-    }
-  }
+  return inCheckout("conformance/visual/", from);
 }
 
 /**

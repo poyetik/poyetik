@@ -18,9 +18,12 @@
 // run from there, as the visual differential test runs visual-cli; the check's conformance
 // export builds it unoptimized before this package's checks, so that the build is already done.
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkoutRoot } from "@poyetik/config/checkout";
+import { testMatrix } from "@poyetik/config/matrix";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { main } from "../src/cli.ts";
 import { listNames, readBounded, withFile } from "../src/files.ts";
@@ -29,25 +32,13 @@ import { makeWav } from "./fixtures.ts";
 /** The case every row damages: the smallest of the corpus, a silent sine of two channels. */
 const CASE = "sine-0-hz";
 
-/** The root of the repository, found by walking up, since mutation testing runs the tests from a copy nested deeper. */
-const REPOSITORY = ((): string => {
-  for (let folder = new URL("./", import.meta.url); folder.pathname !== "/"; folder = new URL("../", folder)) {
-    if (existsSync(new URL("conformance/test-matrix.json", folder))) {
-      return folder.pathname;
-    }
-  }
-  throw new Error("conformance/test-matrix.json not found");
-})();
+/** The root of the checkout, found by the shared walk, since mutation testing runs the tests from a copy nested deeper. */
+const REPOSITORY = fileURLToPath(checkoutRoot(new URL(import.meta.url)));
 
 /** Where a hint runs, from the shared test matrix: every directory with the damage staged or not, in a repository of that name. */
 const HINT_RUNS = ((): { readonly repository: string; readonly runs: readonly { readonly directory: string; readonly staged: boolean }[] } => {
-  const matrix: unknown = JSON.parse(readFileSync(join(REPOSITORY, "conformance", "test-matrix.json"), "utf8"));
-  const value = (key: string): unknown => Reflect.get(Object(matrix), key);
-  const [repository, directories, staged] = [value("hint_repository"), value("hint_directories"), value("hint_staged")];
-  if (typeof repository !== "string" || !Array.isArray(directories) || !directories.every((item) => typeof item === "string") || !Array.isArray(staged) || !staged.every((item) => typeof item === "boolean")) {
-    throw new Error("invalid test matrix: where a hint runs");
-  }
-  return { repository, runs: directories.flatMap((directory) => staged.map((state) => ({ directory, staged: state }))) };
+  const { hintRepository, hintDirectories, hintStaged } = testMatrix(new URL(import.meta.url));
+  return { repository: hintRepository, runs: hintDirectories.flatMap((directory) => hintStaged.map((state) => ({ directory, staged: state }))) };
 })();
 
 /**

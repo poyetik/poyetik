@@ -4,6 +4,7 @@ import { DETECTORS, LOOKAHEAD_MS } from "../src/inputs.ts";
 import { REFUSALS, asRecord, chosen, isFewest, matrixRates, planOf, readVectors, type SettlingInput } from "../src/settling.ts";
 import { isCables } from "../src/signal.ts";
 import { inCheckout } from "@poyetik/config/checkout";
+import { testMatrix } from "@poyetik/config/matrix";
 
 /**
  * The shared limited-settling vectors (`spec/limited-settling-vectors.json`, whose layout
@@ -17,6 +18,10 @@ const TEXT = readFileSync(inCheckout("spec/limited-settling-vectors.json", new U
 /** The shared test matrix, whose rates the vectors sweep. */
 const MATRIX: unknown = JSON.parse(readFileSync(inCheckout("conformance/test-matrix.json", new URL(import.meta.url)), "utf8"));
 
+
+test("reads the rates of the test matrix as the shared reader does, its twin", () => {
+  expect(matrixRates(MATRIX)).toStrictEqual(testMatrix(new URL(import.meta.url)).sampleRates);
+});
 /**
  * The relative spread allowed between a float of a plan and the vector's: V8's own sine,
  * cosine and exponential differ by an ulp between processor architectures (fused
