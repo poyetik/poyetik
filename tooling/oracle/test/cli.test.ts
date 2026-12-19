@@ -516,8 +516,8 @@ describe("untrusted text in its output", () => {
     const io = memory(corpus({ tone: hashes(), [key]: "x" }));
     expect(main(["conf", "wav"], io)).toBe(1);
     expect(io.lines).toStrictEqual([]);
-    // "invalid conformance input: references.json: " and the key, cut at 1,000 characters.
-    expect(io.errors).toStrictEqual([`error: invalid conformance input: references.json: ${"k".repeat(955)}…`]);
+    // "error: invalid conformance input: references.json: " and the key, the line cut at 1,000 characters.
+    expect(io.errors).toStrictEqual([`error: invalid conformance input: references.json: ${"k".repeat(948)}…`]);
   });
 
   test("escapes the excerpt of a file the JSON parser quotes", () => {

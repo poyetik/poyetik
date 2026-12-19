@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { firstUnsafe, oneLine, shellWord } from "@poyetik/config/one-line";
+import { boundedLine, firstUnsafe, shellWord } from "@poyetik/config/one-line";
 import { failure } from "../lib/failure.ts";
 import {
   ArgumentError,
@@ -574,7 +574,7 @@ function execute(args: readonly string[], io: Io): void {
 /**
  * Testable entry point: returns the exit code: 0 on success, 1 when the command failed,
  * 2 for a usage error. Every error is one `error:` line, never a stack trace, made safe by
- * `oneLine`: what it quotes (an argument, a field of the board file, the JSON parser's
+ * `boundedLine`: what it quotes (an argument, a field of the board file, the JSON parser's
  * excerpt of it) can neither drive the terminal nor forge a second line, and is bounded.
  */
 export function run(args: readonly string[], io: Io): number {
@@ -584,13 +584,13 @@ export function run(args: readonly string[], io: Io): number {
   } catch (error) {
     // parseArgs reports unknown or malformed options as TypeErrors with a code.
     if (error instanceof UsageError || error instanceof ArgumentError || (error instanceof TypeError && "code" in error)) {
-      // The reason alone is bounded, so that where to read the usage is always said.
-      io.err(`error: ${oneLine(error.message)} (see: pnpm -w roadmap help)`);
+      // The reason is cut to the room its hint leaves, so that where to read the usage is always said.
+      io.err(boundedLine("error: ", error.message, " (see: pnpm -w roadmap help)"));
       return 2;
     }
     if (error instanceof BoardError) {
-      // The reason alone is bounded, then the remedy is added whole.
-      io.err(`error: ${oneLine(error.message)}${error instanceof DamageError ? remedyOf(error) : ""}`);
+      // The reason is cut to the room its remedy leaves, the remedy kept whole.
+      io.err(boundedLine("error: ", error.message, error instanceof DamageError ? remedyOf(error) : ""));
       return 1;
     }
     throw error;

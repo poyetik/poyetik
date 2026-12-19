@@ -1,7 +1,7 @@
 /** The `oracle` command, with its file access injected. */
 
 import { join } from "node:path";
-import { oneLine, shellWord } from "@poyetik/config/one-line";
+import { boundedLine, oneLine, shellWord } from "@poyetik/config/one-line";
 import { judge } from "./oracle.ts";
 import { settlingVectors } from "./settling.ts";
 import type { Verdict } from "./verdict.ts";
@@ -180,7 +180,7 @@ export function main(args: readonly string[], io: Io): number {
       }
       return 0;
     } catch (error) {
-      io.err(`error: ${oneLine(`settling vectors not written from ${matrix}: ${error instanceof Error ? error.message : String(error)}`)}`);
+      io.err(boundedLine("error: ", `settling vectors not written from ${matrix}: ${error instanceof Error ? error.message : String(error)}`));
       return 1;
     }
   }
@@ -243,12 +243,12 @@ function report(io: Io, failed: string, judgement: () => Verdict): number {
       io.out(oneLine(line));
     }
     if (verdict.failures > 0) {
-      io.err(`error: ${oneLine(`${failed}: ${String(verdict.failures)} problem(s)`)}`);
+      io.err(boundedLine("error: ", `${failed}: ${String(verdict.failures)} problem(s)`));
       return 1;
     }
     return 0;
   } catch (error) {
-    io.err(`error: ${oneLine(error instanceof Error ? error.message : String(error))}`);
+    io.err(boundedLine("error: ", error instanceof Error ? error.message : String(error)));
     return 1;
   }
 }

@@ -4,7 +4,7 @@
 // splits one benchmark's count by function, so that a count that moved is explained the day
 // it moves (spec/benchmarks.md, "Explaining a count"). Everything
 // it touches is injected, so that it is tested; the entry point wires the real process.
-import { oneLine } from "@poyetik/config/one-line";
+import { boundedLine, oneLine } from "@poyetik/config/one-line";
 import { filteredCommand } from "@poyetik/wasm-build/cli";
 import { profile, type FunctionCount, type Profile } from "@poyetik/wasm-build/profile";
 import { PACKAGE_NAME } from "../scripts/module.ts";
@@ -248,7 +248,7 @@ function byShare(first: Share, second: Share): number {
 function profiled(io: BenchIo, suite: Suite, name: string, profiler: Profiler): number {
   const runs = runsOf(name, suite.boxes, suite.mixes, suite.patches, suite.sizes);
   if (runs === undefined) {
-    io.err(`error: ${oneLine(`no benchmark is named "${name}"`)}: name one as check prints it (see: ${COMMAND} help)`);
+    io.err(boundedLine("error: ", `no benchmark is named "${name}"`, `: name one as check prints it (see: ${COMMAND} help)`));
     return 2;
   }
   const wasm = builtModule(io);
@@ -289,12 +289,12 @@ export function benchMain(io: BenchIo, args: readonly string[], suite: Suite = S
     try {
       return profiled(io, suite, name, profiler);
     } catch (error) {
-      io.err(`error: ${oneLine(words(error))}`);
+      io.err(boundedLine("error: ", words(error)));
       return 1;
     }
   }
   if (command !== "check" && command !== "bless" && command !== "help") {
-    io.err(`error: ${command === undefined ? "no command given" : oneLine(`unknown command "${command}"`)} (see: ${COMMAND} help)`);
+    io.err(boundedLine("error: ", command === undefined ? "no command given" : `unknown command "${command}"`, ` (see: ${COMMAND} help)`));
     return 2;
   }
   if (rest.length > 0) {
@@ -312,7 +312,7 @@ export function benchMain(io: BenchIo, args: readonly string[], suite: Suite = S
         return bless(io, suite);
     }
   } catch (error) {
-    io.err(`error: ${oneLine(words(error))}`);
+    io.err(boundedLine("error: ", words(error)));
     return 1;
   }
 }

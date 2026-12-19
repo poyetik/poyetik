@@ -5,7 +5,7 @@
 // measurements and laws (`Benchmarks`); the comparison and the command are written once,
 // here, for the visual library's benchmarks so far: the engine's are to come here at roadmap
 // #24 step 165.
-import { oneLine } from "@poyetik/config/one-line";
+import { boundedLine, oneLine } from "@poyetik/config/one-line";
 import { filteredCommand } from "./cli.ts";
 import { COUNTER } from "./instrument.ts";
 
@@ -254,7 +254,7 @@ function verdict(io: BenchIo, problems: readonly string[], what: string): number
   for (const problem of problems) {
     io.out(oneLine(problem));
   }
-  io.err(`error: ${oneLine(what)} (${String(problems.length)} problem(s); see spec/benchmarks.md)`);
+  io.err(boundedLine("error: ", what, ` (${String(problems.length)} problem(s); see spec/benchmarks.md)`));
   return 1;
 }
 
@@ -370,7 +370,7 @@ function bless(io: BenchIo, benchmarks: Benchmarks): number {
 export function benchMain(io: BenchIo, args: readonly string[], benchmarks: Benchmarks): number {
   const [command, ...rest] = args;
   if (command !== "check" && command !== "bless" && command !== "help") {
-    io.err(`error: ${command === undefined ? "no command given" : oneLine(`unknown command "${command}"`)} (see: ${scriptCommand(benchmarks)} help)`);
+    io.err(boundedLine("error: ", command === undefined ? "no command given" : `unknown command "${command}"`, ` (see: ${scriptCommand(benchmarks)} help)`));
     return 2;
   }
   if (rest.length > 0) {
@@ -390,7 +390,7 @@ export function benchMain(io: BenchIo, args: readonly string[], benchmarks: Benc
         return bless(io, benchmarks);
     }
   } catch (error) {
-    io.err(`error: ${oneLine(words(error))}${error instanceof BenchFailure ? error.remedy : ""}`);
+    io.err(boundedLine("error: ", words(error), error instanceof BenchFailure ? error.remedy : ""));
     return 1;
   }
 }

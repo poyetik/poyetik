@@ -5,7 +5,7 @@
 // each package (its scripts/build-wasm.ts, scripts/reproducible.ts and scripts/ir.ts) only
 // wire them to the real process, files and cargo, with the package's modules.
 import { createHash } from "node:crypto";
-import { oneLine } from "@poyetik/config/one-line";
+import { boundedLine } from "@poyetik/config/one-line";
 import { join, resolve } from "node:path";
 import { artifactPath, BuildError, cargoArgs, cargoHomeOf, commandFailure, commitHashOf, EMIT_IR, encodedRustflags, filesOf, irFilesOf, irProblem, privatePaths, reproducibilityProblems, sysrootOf, type Toolchain, type WasmModule } from "./wasm.ts";
 
@@ -117,7 +117,7 @@ function reported(io: Io, action: () => number): number {
   try {
     return action();
   } catch (error) {
-    io.err(`error: ${oneLine(error instanceof BuildError ? error.message : `unexpected failure: ${String(error)}`)}`);
+    io.err(boundedLine("error: ", error instanceof BuildError ? error.message : `unexpected failure: ${String(error)}`));
     return 1;
   }
 }
@@ -144,7 +144,7 @@ function usage(io: Io, command: string, packageName: string, args: readonly stri
   }
   const takes = alone.length === 0 ? "no argument but help" : `no argument but help or one of ${alone.join(", ")}`;
   const refuse = (refused: string): number => {
-    io.err(`error: ${oneLine(`${command} takes ${takes}, not "${refused}"`)} (see: ${filteredCommand(packageName, command)} help)`);
+    io.err(boundedLine("error: ", `${command} takes ${takes}, not "${refused}"`, ` (see: ${filteredCommand(packageName, command)} help)`));
     return 2;
   };
   if (first !== "help" && !alone.includes(first)) {

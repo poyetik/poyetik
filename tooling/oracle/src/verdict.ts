@@ -3,7 +3,7 @@
 // per problem, each naming its remedy, and one line for a corpus that holds no case. Kept in
 // one module, so that the two verdicts cannot drift apart in form.
 
-import { MAX_LINE_CHARS, oneLine } from "@poyetik/config/one-line";
+import { boundedLine, oneLine } from "@poyetik/config/one-line";
 
 /** What a judge found: one line per render or problem, and the number of problems. */
 export interface Verdict {
@@ -60,7 +60,7 @@ export class Lines {
   fail(subject: string, problem: string, remedy: string): void {
     const remedied = oneLine(`: ${remedy}`);
     // In code points, as `oneLine` counts them: its escapes are ASCII.
-    this.#lines.push(`${oneLine(`${FAILED}${subject}: ${problem}`, MAX_LINE_CHARS - Array.from(remedied).length)}${remedied}`);
+    this.#lines.push(boundedLine("", `${FAILED}${subject}: ${problem}`, remedied));
     this.#failures += 1;
   }
 

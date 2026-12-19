@@ -204,10 +204,11 @@ describe("benchMain", () => {
 
   test("cuts no remedy by a long reason, drops no byte order mark, and builds only a missing module", () => {
     // Finding K13-2 of the sixth deep review of visual block 2 (#34): the line was bounded whole,
-    // so a damaged file's long name hid the command that helps.
+    // so a damaged file's long name hid the command that helps. The line is bounded whole at
+    // 1,000 characters, its remedy kept whole: the reason holds what is left.
     const long = fakeIo(files(`{"${"x".repeat(2000)}": 0}`));
     expect(benchMain(long.io, ["check"], benchmarks())).toBe(1);
-    expect(long.err).toStrictEqual([`error: spec/b.json: ${"x".repeat(986)}…: restore it (see: git checkout HEAD -- :/spec/b.json), or rewrite it only when the counts are meant to change (see: cargo xtask bless-benchmarks)`]);
+    expect(long.err).toStrictEqual([`error: spec/b.json: ${"x".repeat(833)}…: restore it (see: git checkout HEAD -- :/spec/b.json), or rewrite it only when the counts are meant to change (see: cargo xtask bless-benchmarks)`]);
     // K2-2: a byte order mark was dropped, and the file read as bless writes it.
     const marked = fakeIo(files(`\u{feff}${BLESSED}`));
     expect(benchMain(marked.io, ["check"], benchmarks())).toBe(1);

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
-import { firstUnsafe, MAX_LINE_CHARS, oneLine, shellWord } from "../one-line.ts";
+import { boundedLine, firstUnsafe, MAX_LINE_CHARS, oneLine, shellWord } from "../one-line.ts";
 
 /** Reads a field of a JSON object. */
 function field(value: unknown, name: string): unknown {
@@ -98,4 +98,28 @@ test("refuses a bound that is not a positive integer, which no line could keep",
   }
   // Its edges and one past the documented length are kept.
   expect([oneLine("ab", 1), oneLine("x".repeat(MAX_LINE_CHARS + 1), MAX_LINE_CHARS + 1)]).toStrictEqual(["…", "x".repeat(MAX_LINE_CHARS + 1)]);
+});
+
+/** The length of `line` in characters (code points), as `MAX_LINE_CHARS` counts them. */
+function chars(line: string): number {
+  return Array.from(line).length;
+}
+
+test("bounds the whole printed line, its prefix and its remedy included, at MAX_LINE_CHARS", () => {
+  const remedy = " (see: pnpm -w roadmap help)";
+  const room = MAX_LINE_CHARS - "error: ".length - remedy.length;
+  // At the limit, the reason is kept whole; one character past it, it is cut to its mark.
+  expect(boundedLine("error: ", "x".repeat(room), remedy)).toBe(`error: ${"x".repeat(room)}${remedy}`);
+  expect(boundedLine("error: ", "x".repeat(room + 1), remedy)).toBe(`error: ${"x".repeat(room - 1)}…${remedy}`);
+  expect(chars(boundedLine("error: ", "é".repeat(3 * MAX_LINE_CHARS), remedy))).toBe(MAX_LINE_CHARS);
+  // An escape counts whole, as `oneLine` counts it, and no remedy means none.
+  expect([boundedLine("error: ", "a\nb"), boundedLine("error: ", "a\nb", "")]).toStrictEqual(["error: a\\u{a}b", "error: a\\u{a}b"]);
+  // Escapes of 5 characters: 198 of them and the mark fit the 993 left after "error: " (991).
+  expect(boundedLine("error: ", "\n".repeat(MAX_LINE_CHARS))).toBe(`error: ${"\\u{a}".repeat(198)}…`);
+});
+
+test("keeps a remedy whole that leaves no room for the reason, which is cut to its mark", () => {
+  const remedy = ` (see: ${"p".repeat(MAX_LINE_CHARS)})`;
+  expect(boundedLine("error: ", "the reason", remedy)).toBe(`error: …${remedy}`);
+  expect(boundedLine("error: ", "", remedy)).toBe(`error: ${remedy}`);
 });

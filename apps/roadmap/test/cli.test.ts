@@ -749,8 +749,8 @@ describe("untrusted text in errors", () => {
   it("bounds a huge argument, and still says where the usage is", () => {
     const cli = seeded();
     expect(run(["show", "9".repeat(100_000)], cli.io)).toBe(2);
-    // The reason, "invalid id: " and the digits, is cut at 1,000 characters, the last one `…`.
-    expect(cli.err).toEqual([`error: invalid id: ${"9".repeat(987)}… (see: pnpm -w roadmap help)`]);
+    // The whole line is cut at 1,000 characters, the reason's last one `…`, its hint kept whole.
+    expect(cli.err).toEqual([`error: invalid id: ${"9".repeat(952)}… (see: pnpm -w roadmap help)`]);
   });
 
   it("escapes what a board file holds, field or JSON excerpt, in one line", () => {

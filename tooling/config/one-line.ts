@@ -4,7 +4,11 @@
 // written in a hint, as one word of a shell.
 import { resolve } from "node:path";
 
-/** Longest line {@link oneLine} returns, in characters (code points) after escaping. */
+/**
+ * Longest line a command-line tool prints, in characters (code points) after escaping: the
+ * whole printed line, its prefix and its remedy included ({@link boundedLine}), and the
+ * longest text {@link oneLine} returns by default.
+ */
 export const MAX_LINE_CHARS = 1000;
 
 /**
@@ -54,8 +58,8 @@ export function firstUnsafe(text: string): string | undefined {
  * the line or drive a terminal is escaped as `\u{..}` (lowercase hexadecimal, as Rust's
  * `char::escape_unicode` writes it); past `max` characters, {@link MAX_LINE_CHARS} unless
  * given (an escape counted whole, never split), the text is cut and marked with `…`, which
- * counts in `max`. A smaller `max` bounds a reason before a remedy is added to it, so that
- * the line stays within {@link MAX_LINE_CHARS} with its remedy whole.
+ * counts in `max`. A smaller `max` bounds a reason before a prefix or a remedy is added to
+ * it ({@link boundedLine}, which every tool's line quoting text goes through).
  * @throws {RangeError} when `max` is not a positive integer: no line keeps a bound of 0 or
  * less, since the mark alone takes one character, and NaN or a fraction is no count.
  */
@@ -83,6 +87,19 @@ export function oneLine(text: string, max: number = MAX_LINE_CHARS): string {
     }
   }
   return safe;
+}
+
+/**
+ * The printed line `prefix`, `reason`, `remedy`, bounded as a whole: at most
+ * {@link MAX_LINE_CHARS} characters (code points), `reason` made one line by {@link oneLine}
+ * and cut to the room `prefix` and `remedy` leave, so that every tool's line keeps one
+ * bound. `prefix` (such as `error: `) and `remedy` (a hint naming the command to run) are the
+ * tool's own text, kept whole: a cut command no longer runs. A remedy that leaves no room
+ * for the reason keeps its line past the bound, the reason cut to its mark.
+ */
+export function boundedLine(prefix: string, reason: string, remedy = ""): string {
+  const room = MAX_LINE_CHARS - Array.from(prefix).length - Array.from(remedy).length;
+  return `${prefix}${oneLine(reason, Math.max(1, room))}${remedy}`;
 }
 
 /**

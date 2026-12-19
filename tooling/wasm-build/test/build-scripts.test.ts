@@ -1,3 +1,4 @@
+import { MAX_LINE_CHARS } from "@poyetik/config/one-line";
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import { buildMain, guardStdout, ignoreClosedReader, type Io, irMain, reproducibleMain, runEntryPoint } from "../src/cli.ts";
@@ -134,7 +135,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
     const long = fakeIo(() => reported(artifact, module));
     expect(buildMain(long.io, ["x".repeat(3000)], "/pkg/dist", [module], PACKAGE)).toBe(2);
     expect(long.err[0]?.endsWith("… (see: pnpm --filter @poyetik/m build:wasm help)"), "cut short, its pointer kept").toBe(true);
-    expect(long.err[0]?.length).toBe("error: ".length + 1000 + " (see: pnpm --filter @poyetik/m build:wasm help)".length);
+    expect(long.err[0]?.length, "the whole line at MAX_LINE_CHARS, its hint included").toBe(MAX_LINE_CHARS);
   });
 
   test("prints its usage for help, and builds nothing", () => {
