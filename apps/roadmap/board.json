@@ -434,7 +434,7 @@
     {
       "id": 14,
       "title": "Visual regression tests for the web interfaces",
-      "description": "Screenshots of the playground, the roadmap and later the editor, compared on every browser in a pinned rendering environment, so that a visual change is always seen and approved.",
+      "description": "Screenshots of the playground, the roadmap and later the editor, compared on every browser in a pinned rendering environment, so that a visual change is always seen and approved; and the playground's performance budgets, held in CI, so that a regression beyond its budget fails the check.",
       "column": "later",
       "milestone": "M2 Editor",
       "createdAt": "2026-11-08",
@@ -445,7 +445,7 @@
           "done": false
         },
         {
-          "title": "The playground's load time, CPU per render quantum and memory, measured in CI beside step 1's repaint budgets: each held as an upper bound with a derived margin (spec/benchmarks.md), so that a regression beyond its budget fails the check",
+          "title": "The playground's load time, audio output latency, CPU per render quantum and memory, measured in CI beside step 1's repaint budgets: each held as an upper bound with a derived margin (spec/benchmarks.md), so that a regression beyond its budget fails the check",
           "done": false
         }
       ]
