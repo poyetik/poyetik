@@ -148,15 +148,30 @@ fn asks_every_tool_the_preflight_requires_and_no_other() {
     // C4b-23: the gate zipped answers asked elsewhere with the tools it requires, so that
     // answers one short passed, the last tool never checked. It asks each itself, in the
     // order of the tools, and no other, every command's and one part's alike.
-    use crate::ToolId::{Cargo, Git, Pnpm};
+    use crate::ToolId::{
+        Cargo, Deny, Fuzz, Git, Grep, LlvmCov, Miri, Mutants, Nextest, Nightly, Node, Pnpm,
+        Prlimit, Rustc, Tar,
+    };
+    // The orders written as facts, never read from the preflight under test (the targeted
+    // review of the fixes of the fourth deep review of the WGSL proof suite): every tool in
+    // the order of the tools, and a part's three with what they need, Node for pnpm and the
+    // compiler for cargo, in that same order.
+    let every = [
+        Git, Grep, Cargo, Nightly, Miri, LlvmCov, Mutants, Deny, Nextest, Fuzz, Node, Pnpm,
+        Prlimit, Rustc, Tar,
+    ];
     let part = crate::Preflight::of(
         &[Git, Pnpm, Cargo],
         crate::GpuDriver::Unneeded,
         crate::Windows::Refused,
     );
-    for (preflight, what) in [
-        (crate::Preflight::every(), "every command's"),
-        (part, "a part's"),
+    for (preflight, expected, what) in [
+        (
+            crate::Preflight::every(),
+            every.as_slice(),
+            "every command's",
+        ),
+        (part, [Git, Cargo, Node, Pnpm, Rustc].as_slice(), "a part's"),
     ] {
         let mut asked = Vec::new();
         let result = preflight_gate(
@@ -174,11 +189,7 @@ fn asks_every_tool_the_preflight_requires_and_no_other() {
             &preflight,
             crate::MutationRun::Absent,
         );
-        assert_eq!(
-            (result, asked.as_slice()),
-            (Ok(()), preflight.tools()),
-            "{what}"
-        );
+        assert_eq!((result, asked.as_slice()), (Ok(()), expected), "{what}");
     }
 }
 
