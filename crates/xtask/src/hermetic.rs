@@ -79,7 +79,12 @@ pub const PROCESS_STARTS: [(&str, &str, StartKind, &str); 8] = [
 
 /// The TypeScript and JavaScript files that start a process, each with what it may start
 /// and why.
-pub const SCRIPT_STARTS: [(&str, StartKind, &str); 12] = [
+pub const SCRIPT_STARTS: [(&str, StartKind, &str); 13] = [
+    (
+        "apps/playground/test/allocation-hint.test.ts",
+        StartKind::NotGit,
+        "the shell that runs the collection counter's hint, through pnpm: every package's allocation tests",
+    ),
     (
         "apps/roadmap/test/bin.test.ts",
         StartKind::NotGit,
