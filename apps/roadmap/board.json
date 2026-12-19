@@ -1853,6 +1853,10 @@
         {
           "title": "The names gate resolves each path a reason of the zero tests register quotes (math::kept, libm::round) to an item of the tracked code or of a dependency, instead of passing a path every name of which is a word of the code, so that the key of a review since removed (libm::math::floor::floor), whose words the code still holds, is refused",
           "done": false
+        },
+        {
+          "title": "poyetik/inferred-type-parameters reads the type parameters of a callable it must resolve by name: a variable whose declared type is a named type (export const load: Loader = …), a call signature of an interface or alias it names, and a local alias of an imported function, so that each such form names its type parameters as the rule requires, beside #24 steps 208 to 210.",
+          "done": false
         }
       ]
     },

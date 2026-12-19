@@ -8,7 +8,11 @@
 // refuses neither form (measured 2026-11-29, #24 step 150), so the policy holds its own.
 //
 // It reads the functions a file exports by their declaration, by a list of its own or as its
-// default, and the public methods of the classes it exports so. It does not read yet a
+// default, and the public methods of the classes it exports so; a variable by its declared
+// function type or call signatures, else by its initializer, a function or an alias of a
+// function or variable the file declares. It does not resolve a type or a function by a name
+// the file does not declare as one (a variable typed `Loader`, an alias of an import: #24
+// step 306). It does not read yet a
 // class's own type parameters, which its constructor's arguments carry, its properties
 // holding a function, or a class a constant holds (#24 step 208); and it finds a parameter by
 // its name, through a nested signature or a mapped type that declares the same name, counts
@@ -88,36 +92,49 @@ interface Callable {
   readonly signature: ts.SignatureDeclarationBase;
 }
 
+/** Whether `declaration` is a static method, whose overloads are apart from the instance's of the same name. */
+function isStatic(declaration: ts.FunctionDeclaration | ts.MethodDeclaration): boolean {
+  return ts.isMethodDeclaration(declaration) && has(declaration, ts.SyntaxKind.StaticKeyword);
+}
+
 /**
- * Whether `declaration` is the implementation behind overloads: it has a body, and another
- * declaration among `siblings` of the same name has none. A caller never calls it.
+ * Whether a declaration among `siblings` is the implementation behind overloads: it has a
+ * body, and another declaration of the same name, static or not as it is, has none (an unnamed
+ * default export's overloads share the absent name). A caller never calls it. The names of the
+ * bodiless declarations are gathered once per scope.
  */
-function implementation(declaration: ts.FunctionDeclaration | ts.MethodDeclaration, siblings: readonly ts.Node[]): boolean {
-  const key = declaration.name?.getText();
-  return (
-    declaration.body !== undefined &&
-    siblings.some(
-      (sibling) =>
-        (ts.isFunctionDeclaration(sibling) || ts.isMethodDeclaration(sibling)) &&
-        sibling.body === undefined &&
-        sibling.name?.getText() === key &&
-        (!ts.isMethodDeclaration(sibling) || has(sibling, ts.SyntaxKind.StaticKeyword) === has(declaration, ts.SyntaxKind.StaticKeyword)),
-    )
-  );
+function implementations(siblings: readonly ts.Node[]): (declaration: ts.FunctionDeclaration | ts.MethodDeclaration) => boolean {
+  const statics = new Set<string | undefined>();
+  const owns = new Set<string | undefined>();
+  for (const sibling of siblings) {
+    if ((ts.isFunctionDeclaration(sibling) || ts.isMethodDeclaration(sibling)) && sibling.body === undefined) {
+      (isStatic(sibling) ? statics : owns).add(sibling.name?.getText());
+    }
+  }
+  return (declaration) => declaration.body !== undefined && (isStatic(declaration) ? statics : owns).has(declaration.name?.getText());
 }
 
 /** The public methods, static and instance, of the exported class `declaration`, named `<class>.<method>`. */
 function methods(declaration: ts.ClassDeclaration): Callable[] {
   const owner = declaration.name?.text ?? "default";
+  const implementation = implementations(declaration.members);
   return declaration.members.filter(ts.isMethodDeclaration).flatMap((method) => {
     const hidden = has(method, ts.SyntaxKind.PrivateKeyword) || has(method, ts.SyntaxKind.ProtectedKeyword) || ts.isPrivateIdentifier(method.name);
-    return hidden || implementation(method, declaration.members) ? [] : [{ name: `${owner}.${method.name.getText()}`, signature: method }];
+    return hidden || implementation(method) ? [] : [{ name: `${owner}.${method.name.getText()}`, signature: method }];
   });
 }
 
+/** What {@link declared} reads a statement against: the file's statements, and its implementations behind overloads. */
+interface Scope {
+  /** The file's statements, where an alias's name is resolved. */
+  readonly statements: readonly ts.Statement[];
+  /** Whether a function declaration of the file is an implementation behind overloads. */
+  readonly implementation: (declaration: ts.FunctionDeclaration) => boolean;
+}
+
 /**
- * The callables `statement`, a statement among `statements`, declares under a name `wanted`
- * keeps (`default` for a default export without one).
+ * The callables `statement`, a statement of `scope`, declares under a name `wanted` keeps
+ * (`default` for a default export without one).
  *
  * One chain of `else if`, never an early `return` in an `if` without `else`: the form whose
  * branches a merge of two copies of this file counted right, where it gave the implicit
@@ -125,10 +142,10 @@ function methods(declaration: ts.ClassDeclaration): Callable[] {
  * tests load one copy (`vitest.config.ts`), so either form is measured; the chain costs
  * nothing and stays measured should a second copy return.
  */
-function declared(statement: ts.Statement, statements: readonly ts.Statement[], wanted: (name: string) => boolean): Callable[] {
+function declared(statement: ts.Statement, scope: Scope, wanted: (name: string) => boolean): Callable[] {
   if (ts.isFunctionDeclaration(statement)) {
     const name = statement.name?.text ?? "default";
-    return !wanted(name) || implementation(statement, statements) ? [] : [{ name, signature: statement }];
+    return !wanted(name) || scope.implementation(statement) ? [] : [{ name, signature: statement }];
   } else if (ts.isClassDeclaration(statement)) {
     // A class without a name is a default export, the one form that declares one, so it is
     // always read.
@@ -136,7 +153,7 @@ function declared(statement: ts.Statement, statements: readonly ts.Statement[], 
   } else if (ts.isVariableStatement(statement)) {
     return statement.declarationList.declarations.flatMap((variable) => {
       const name = variable.name.getText();
-      return wanted(name) ? valued(name, variable.initializer) : [];
+      return wanted(name) ? held(name, variable, scope, new Set()) : [];
     });
   } else {
     return [];
@@ -148,10 +165,58 @@ function unwrapped(expression: ts.Expression): ts.Expression {
   return ts.isParenthesizedExpression(expression) || ts.isSatisfiesExpression(expression) ? unwrapped(expression.expression) : expression;
 }
 
-/** The callable `name` holds when `value`, its initializer or its default export, is a function. */
-function valued(name: string, value: ts.Expression | undefined): Callable[] {
+/**
+ * The callables a caller calls through `variable`, named `name`: the signatures of its declared
+ * type when it has one written as a function type or a type literal's call signatures, what a
+ * caller calls whatever the initializer declares; else those of its initializer ({@link valued}).
+ * A declared type of another form (a named type) is not resolved (#24 step 306).
+ */
+function held(name: string, variable: ts.VariableDeclaration, scope: Scope, seen: ReadonlySet<ts.Node>): Callable[] {
+  const type = variable.type;
+  if (type === undefined) {
+    return valued(name, variable.initializer, scope, seen);
+  } else if (ts.isFunctionTypeNode(type)) {
+    return [{ name, signature: type }];
+  } else if (ts.isTypeLiteralNode(type)) {
+    return type.members.filter(ts.isCallSignatureDeclaration).map((signature) => ({ name, signature }));
+  } else {
+    return [];
+  }
+}
+
+/**
+ * The callables `name` holds when `value`, its initializer or its default export, is a function,
+ * or the name of a function or a variable the file declares (an alias), read as that one is
+ * read: a function's overloads, never its implementation. A name `seen` already holds (an alias
+ * of itself, two aliases of each other) and a name the file does not declare (an import) give
+ * none (#24 step 306).
+ */
+function valued(name: string, value: ts.Expression | undefined, scope: Scope, seen: ReadonlySet<ts.Node>): Callable[] {
   const inner = value === undefined ? undefined : unwrapped(value);
-  return inner !== undefined && (ts.isArrowFunction(inner) || ts.isFunctionExpression(inner)) ? [{ name, signature: inner }] : [];
+  if (inner === undefined) {
+    return [];
+  } else if (ts.isArrowFunction(inner) || ts.isFunctionExpression(inner)) {
+    return [{ name, signature: inner }];
+  } else if (ts.isIdentifier(inner)) {
+    return aliased(name, inner.text, scope, seen);
+  } else {
+    return [];
+  }
+}
+
+/** The callables an alias `name` of the file's own `target` holds, `seen` the declarations already followed. */
+function aliased(name: string, target: string, scope: Scope, seen: ReadonlySet<ts.Node>): Callable[] {
+  return scope.statements.flatMap((statement) => {
+    if (ts.isFunctionDeclaration(statement)) {
+      return statement.name?.text === target && !scope.implementation(statement) ? [{ name, signature: statement }] : [];
+    } else if (ts.isVariableStatement(statement)) {
+      return statement.declarationList.declarations
+        .filter((variable) => variable.name.getText() === target && !seen.has(variable))
+        .flatMap((variable) => held(name, variable, scope, new Set([...seen, variable])));
+    } else {
+      return [];
+    }
+  });
 }
 
 /**
@@ -183,15 +248,24 @@ function children(node: ts.Node): ts.Node[] {
   return found;
 }
 
+/** Whether `statement` carries the `export` keyword. */
+function exportedHere(statement: ts.Statement): boolean {
+  return ts.canHaveModifiers(statement) && has(statement, ts.SyntaxKind.ExportKeyword);
+}
+
 /** Every type parameter of an exported callable of `source` no required argument carries, with its callable. */
 function uninferred(source: ts.SourceFile): { readonly parameter: ts.TypeParameterDeclaration; readonly callable: string }[] {
   const names = listed(source);
+  const scope: Scope = { statements: source.statements, implementation: implementations(source.statements) };
   return source.statements
-    .flatMap((statement) => {
-      const exported = ts.canHaveModifiers(statement) && has(statement, ts.SyntaxKind.ExportKeyword);
-      const declaredHere = declared(statement, source.statements, (name) => exported || names.has(name));
-      return ts.isExportAssignment(statement) ? valued("default", statement.expression) : declaredHere;
-    })
+    .flatMap((statement) =>
+      // A default export of a bare name is read under that name, by the list `names` holds.
+      ts.isExportAssignment(statement)
+        ? ts.isIdentifier(statement.expression)
+          ? []
+          : valued("default", statement.expression, scope, new Set())
+        : declared(statement, scope, (name) => exportedHere(statement) || names.has(name)),
+    )
     .flatMap(({ name, signature }) =>
       (signature.typeParameters ?? [])
         .filter((parameter) => !signature.parameters.some((argument) => required(argument) && argument.type !== undefined && carries(argument.type, parameter.name.text)))

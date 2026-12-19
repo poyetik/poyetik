@@ -170,6 +170,41 @@ test("reads a default exported expression and an initializer wrapped in parenthe
   expect(found('function kept<T>(text?: T): string { return String(text); }\nexport default "kept";')).toStrictEqual([]);
 });
 
+test("reads a variable's declared function type and an alias of a local function, as a caller calls them", () => {
+  expect(
+    found(`
+      export let later: <T>(text?: T) => string;
+      export const loadPatch: <O>(rate: number, output?: O) => O | number = (rate, output) => output ?? rate;
+      export const typed: { <S>(rate: number, stage?: S): S | number } = (rate) => rate;
+      function load<A>(rate: number, output?: A): A | number { return output ?? rate; }
+      export const alias = load;
+      const arrow = <B>(text?: B): string => String(text);
+      export const again = (arrow);
+      export const twice = again;
+    `),
+  ).toStrictEqual(["later: T", "loadPatch: O", "typed: S", "alias: A", "again: B", "twice: B"]);
+  // The declared type is what a caller calls, whatever the initializer declares; an alias of
+  // overloads reads the overloads, never the implementation; an alias of a name the file does
+  // not declare as a callable, or that names itself, reads nothing.
+  expect(
+    found(`
+      export const carried: <T>(value: T) => T = <U>(value?: U) => value as U;
+      export const members: { <T>(value: T): T; size: number; make<U>(value?: U): U } = Object.assign(<T>(value: T) => value, { size: 1, make: <U>(value?: U) => value as U });
+      function open(rate: number): number;
+      function open<O>(rate: number, output: O): O;
+      function open<O>(rate: number, output?: O): O | number { return output ?? rate; }
+      export const opened = open;
+      interface Shape { size: number }
+      export const counted = value;
+      const value: Shape = { size: 1 };
+      export const imported = parse;
+      export default function (rate: number): number { return rate; }
+      export const self = self;
+      export const one = two, two = one;
+    `),
+  ).toStrictEqual([]);
+});
+
 test("reads a file of JSX as the compiler does, by its name", () => {
   // Read as plain TypeScript, the apostrophe of the text opens a string that swallows the
   // next function: the file's name decides how it parses.
@@ -257,7 +292,6 @@ test("reads no callable that is not exported, nor a method that is not public or
       export interface Shape { take<T>(text?: T): string }
       export const value = 1, missing;
       export const Made = class <T> { take(): T | undefined { return undefined; } };
-      export let later: <T>(text?: T) => string;
     `),
   ).toStrictEqual([]);
 });
