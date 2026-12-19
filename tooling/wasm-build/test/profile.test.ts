@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest";
-import { COUNTER, InstrumentError } from "../src/instrument.ts";
+import { countedInstance } from "../src/bench.ts";
+import { InstrumentError } from "../src/instrument.ts";
 import { profile, ProfileError } from "../src/profile.ts";
-import { assemble, leb, name, type Func } from "../src/testing/assemble.ts";
+import { assemble, nameMap, nameSubsection, type Func } from "../src/testing/assemble.ts";
 
 /**
  * Four functions, each counted by hand: `pick(c)` runs `local.get`, `if`, then `i32.const`
@@ -18,27 +19,21 @@ const FUNCTIONS: readonly Func[] = [
 
 /** Runs `calls` in order on a fresh instance of `instrumented` and returns the instructions counted. */
 function counted(instrumented: Uint8Array<ArrayBuffer>, calls: readonly (readonly [string, ...number[]])[]): bigint {
-  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(instrumented), {});
-  const counter = exports[COUNTER];
-  if (!(counter instanceof WebAssembly.Global)) {
-    throw new Error("not instrumented");
-  }
-  for (const [called, ...args] of calls) {
-    const func = exports[called];
-    if (typeof func !== "function") {
-      throw new Error(`no function ${called}`);
+  const { exports, counted: count } = countedInstance(new WebAssembly.Module(instrumented));
+  return count(() => {
+    for (const [called, ...args] of calls) {
+      const func = exports[called];
+      if (typeof func !== "function") {
+        throw new Error(`no function ${called}`);
+      }
+      Reflect.apply(func, undefined, args);
     }
-    Reflect.apply(func, undefined, args);
-  }
-  const value: unknown = counter.value;
-  return typeof value === "bigint" ? value : -1n;
+  });
 }
 
 /** The module, with a name section naming the functions of `names` by index. */
 function withNames(names: readonly (readonly [number, string])[]): Uint8Array<ArrayBuffer> {
-  const entries = names.flatMap(([index, text]) => [...leb(index), ...name(text)]);
-  const subsection = [...leb(names.length), ...entries];
-  return assemble({ functions: FUNCTIONS, custom: ["name", [0x01, ...leb(subsection.length), ...subsection]] });
+  return assemble({ functions: FUNCTIONS, custom: ["name", nameSubsection(1, nameMap(names))] });
 }
 
 describe("profile", () => {

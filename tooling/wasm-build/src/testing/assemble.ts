@@ -85,6 +85,16 @@ export function bump(index: number, count: number): number[] {
   return [0x23, index, 0x42, count, 0x7c, 0x24, index];
 }
 
+/** A subsection of the name section: its id, the size of `contents`, then `contents`, written as a section is. */
+export function nameSubsection(id: number, contents: readonly number[]): number[] {
+  return section(id, contents);
+}
+
+/** A name map, as the name section's function names hold it: the count of `names`, then each index and its name, in the order given. */
+export function nameMap(names: readonly (readonly [number, string])[]): number[] {
+  return [...leb(names.length), ...names.flatMap(([index, text]) => [...leb(index), ...name(text)])];
+}
+
 /** Assembles a module: types, imports, functions, a memory, globals, exports, code, custom. */
 export function assemble(assembly: Assembly): Uint8Array<ArrayBuffer> {
   const { functions } = assembly;

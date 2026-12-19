@@ -7,10 +7,20 @@ import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MANIFEST } from "@poyetik/config/manifest";
 import { afterAll, describe, expect, test } from "vitest";
-import { assemble, bump, charge, COUNTER_ENTRY, I32_GLOBAL, leb, name, SCRATCH_ENTRY, section } from "../src/testing/assemble.ts";
+import { assemble, bump, charge, COUNTER_ENTRY, I32_GLOBAL, leb, name, nameMap, nameSubsection, SCRATCH_ENTRY, section } from "../src/testing/assemble.ts";
 import { LIMIT_MS, scriptsOf } from "../src/testing/scripts.ts";
 
 describe("assemble", () => {
+  test("encodes a subsection of the name section and a name map byte for byte, its entries in the order given", () => {
+    expect(nameSubsection(1, [0x07, 0x08])).toStrictEqual([0x01, 0x02, 0x07, 0x08]);
+    expect(nameSubsection(0, [])).toStrictEqual([0x00, 0x00]);
+    expect(nameMap([])).toStrictEqual([0x00]);
+    expect(nameMap([
+      [129, "é"],
+      [0, "a"],
+    ])).toStrictEqual([0x02, 0x81, 0x01, 0x02, 0xc3, 0xa9, 0x00, 0x01, 0x61]);
+  });
+
   test("encodes LEB128 numbers, names and sections byte for byte", () => {
     expect([leb(0), leb(127), leb(128), leb(624_485)]).toStrictEqual([[0], [127], [0x80, 1], [0xe5, 0x8e, 0x26]]);
     expect(name("ab")).toStrictEqual([2, 0x61, 0x62]);

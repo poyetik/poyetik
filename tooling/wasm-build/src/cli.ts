@@ -217,7 +217,8 @@ export function buildMain(io: Io, args: readonly string[], dist: string, modules
       io.makeDirectory(dist);
     });
     const chosen = args[0] === "--default" ? [modules[0]] : modules.filter((module) => module.file === args[0]);
-    for (const module of chosen.length === 0 ? modules : chosen) {
+    // No argument builds every module; an argument names one (usage refused any other).
+    for (const module of args[0] === undefined ? modules : chosen) {
       const artifact = build(io, module, toolchain, targetDirOf(io, module));
       for (const file of filesOf(module)) {
         const target = join(dist, file);

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { countedInstance } from "../src/bench.ts";
 import { COUNTER, definedFunctions, functionNames, InstrumentError, instrument, signedLeb, unsignedLeb } from "../src/instrument.ts";
-import { assemble, bump, charge, COUNTER_ENTRY, I32_GLOBAL, leb, name as encoded, SCRATCH_ENTRY, type Func } from "../src/testing/assemble.ts";
+import { assemble, bump, charge, COUNTER_ENTRY, I32_GLOBAL, leb, name as encoded, nameSubsection, SCRATCH_ENTRY, type Func } from "../src/testing/assemble.ts";
 
 /** A function of no parameter and no result, exported as `f`, with `code`. */
 function plain(code: readonly number[]): Func {
@@ -196,19 +197,16 @@ describe("counting", () => {
   ];
   /** The instructions `name(...args)` executes, and its result, in a fresh instance. */
   function run(name: string, ...args: number[]): [bigint, unknown] {
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(instrument(assemble({ functions }))), {});
-    const counter = exports[COUNTER];
+    const { exports, counted } = countedInstance(new WebAssembly.Module(instrument(assemble({ functions }))));
     const func = exports[name];
-    if (!(counter instanceof WebAssembly.Global) || typeof func !== "function") {
-      throw new Error("not instrumented");
+    if (typeof func !== "function") {
+      throw new Error(`no function ${name}`);
     }
-    const before: unknown = counter.value;
-    const result: unknown = Reflect.apply(func, undefined, args);
-    const after: unknown = counter.value;
-    if (typeof before !== "bigint" || typeof after !== "bigint") {
-      throw new Error("the counter is not an i64");
-    }
-    return [after - before, result];
+    let result: unknown;
+    const instructions = counted(() => {
+      result = Reflect.apply(func, undefined, args);
+    });
+    return [instructions, result];
   }
 
   test.each([0, 1, 2, 10, 1000])("counts 12n + 4 instructions for a loop of n = %i passes, and computes what it did", (passes) => {
@@ -243,15 +241,14 @@ describe("counting", () => {
 
   /** The instructions of `twice()` (`i32.const`, `call`, then `pick(0)`'s five) counted with only function `only` instrumented. */
   function twiceCountingOnly(only: number): bigint {
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(instrument(assemble({ functions }), only)), {});
-    const counter = exports[COUNTER];
+    const { exports, counted } = countedInstance(new WebAssembly.Module(instrument(assemble({ functions }), only)));
     const twice = exports["twice"];
-    if (!(counter instanceof WebAssembly.Global) || typeof twice !== "function") {
-      throw new Error("not instrumented");
+    if (typeof twice !== "function") {
+      throw new Error("no function twice");
     }
-    expect(Reflect.apply(twice, undefined, [])).toBe(21);
-    const counted: unknown = counter.value;
-    return typeof counted === "bigint" ? counted : -1n;
+    return counted(() => {
+      expect(Reflect.apply(twice, undefined, [])).toBe(21);
+    });
   }
 
   test("counts one function alone when given its index, each function its own instructions, none of its callees'", () => {
@@ -273,17 +270,17 @@ describe("counting", () => {
   });
 
   test("charges a length of 2^32 - 1 bytes in 64 bits, unsigned, before the module traps", () => {
-    const { exports } = new WebAssembly.Instance(new WebAssembly.Module(instrument(assemble({ functions }))), {});
-    const counter = exports[COUNTER];
+    const { exports, counted } = countedInstance(new WebAssembly.Module(instrument(assemble({ functions }))));
     const fill = exports["fill"];
-    if (!(counter instanceof WebAssembly.Global) || typeof fill !== "function") {
-      throw new Error("not instrumented");
+    if (typeof fill !== "function") {
+      throw new Error("no function fill");
     }
-    expect(() => {
-      Reflect.apply(fill, undefined, [-1]);
-    }).toThrow(new WebAssembly.RuntimeError("memory access out of bounds"));
-    const counted: unknown = counter.value;
-    expect(counted).toBe(4n + 2n ** 29n);
+    const charged = counted(() => {
+      expect(() => {
+        Reflect.apply(fill, undefined, [-1]);
+      }).toThrow(new WebAssembly.RuntimeError("memory access out of bounds"));
+    });
+    expect(charged).toBe(4n + 2n ** 29n);
   });
 });
 
@@ -448,59 +445,55 @@ describe("functionNames", () => {
   function titled(title: string, contents: readonly number[]): Uint8Array {
     return assemble({ functions: [plain([0x0b]), plain([0x0b])], custom: [title, contents] });
   }
-  /** A subsection of the name section. */
-  function subsection(id: number, contents: readonly number[]): number[] {
-    return [id, ...leb(contents.length), ...contents];
-  }
   test("reads the function names by index, skipping the module's name and the local names", () => {
-    const module = titled("name", [...subsection(0, encoded("engine")), ...subsection(1, [0x02, 0x00, ...encoded("first"), 0x81, 0x01, ...encoded("é_R1")]), ...subsection(2, [0x00])]);
+    const module = titled("name", [...nameSubsection(0, encoded("engine")), ...nameSubsection(1, [0x02, 0x00, ...encoded("first"), 0x81, 0x01, ...encoded("é_R1")]), ...nameSubsection(2, [0x00])]);
     expect([...functionNames(module)]).toStrictEqual([
       [0, "first"],
       [129, "é_R1"],
     ]);
   });
   test("reads a name as written, a byte order mark kept", () => {
-    expect([...functionNames(titled("name", subsection(1, [0x01, 0x00, ...encoded("\uFEFFx")])))]).toStrictEqual([[0, "\uFEFFx"]]);
+    expect([...functionNames(titled("name", nameSubsection(1, [0x01, 0x00, ...encoded("\uFEFFx")])))]).toStrictEqual([[0, "\uFEFFx"]]);
   });
   test("reads names from the name section only, whatever the other sections hold", () => {
     // 130 functions: read as a name, the function section, whose indices past 127 are not UTF-8, would be refused.
     const many = Array.from({ length: 130 }, () => plain([0x0b]));
-    const module = assemble({ functions: many, custom: ["name", subsection(1, [0x01, 0x81, 0x01, ...encoded("last")])] });
+    const module = assemble({ functions: many, custom: ["name", nameSubsection(1, [0x01, 0x81, 0x01, ...encoded("last")])] });
     expect([...functionNames(module)]).toStrictEqual([[129, "last"]]);
   });
   test("reads no name without a name section, from another custom section, or from a name section naming no function", () => {
     expect(functionNames(assemble({ functions: [plain([0x0b])] })).size).toBe(0);
-    expect(functionNames(titled("producers", [...subsection(1, [0x01, 0x00, ...encoded("x")])])).size).toBe(0);
-    expect(functionNames(titled("name", subsection(0, encoded("engine")))).size).toBe(0);
+    expect(functionNames(titled("producers", [...nameSubsection(1, [0x01, 0x00, ...encoded("x")])])).size).toBe(0);
+    expect(functionNames(titled("name", nameSubsection(0, encoded("engine")))).size).toBe(0);
     expect(functionNames(titled("name", [])).size).toBe(0);
   });
   test("refuses a second name section, naming its byte", () => {
-    const module = titled("name", subsection(1, [0x01, 0x00, ...encoded("a")]));
-    const second = [...encoded("name"), ...subsection(1, [0x01, 0x01, ...encoded("b")])];
+    const module = titled("name", nameSubsection(1, [0x01, 0x00, ...encoded("a")]));
+    const second = [...encoded("name"), ...nameSubsection(1, [0x01, 0x01, ...encoded("b")])];
     const bad = new Uint8Array([...module, 0x00, ...leb(second.length), ...second]);
     // Its contents start after its id and its one-byte size.
     expect(() => functionNames(bad)).toThrow(new InstrumentError(`a second name section at byte ${String(module.length + 2)}`));
   });
   test("refuses a subsection repeated or out of increasing order, naming its byte", () => {
-    const names = subsection(1, [0x01, 0x00, ...encoded("a")]);
-    for (const [later, id] of [[subsection(1, [0x01, 0x01, ...encoded("b")]), 1], [subsection(0, encoded("m")), 0]] as const) {
+    const names = nameSubsection(1, [0x01, 0x00, ...encoded("a")]);
+    for (const [later, id] of [[nameSubsection(1, [0x01, 0x01, ...encoded("b")]), 1], [nameSubsection(0, encoded("m")), 0]] as const) {
       const module = titled("name", [...names, ...later]);
       const at = Buffer.from(module).lastIndexOf(Buffer.from(later));
       expect(() => functionNames(module), String(id)).toThrow(new InstrumentError(`the name subsection ${String(id)} at byte ${String(at)} is repeated or out of increasing order`));
     }
     // In increasing order, gaps allowed: read.
-    expect([...functionNames(titled("name", [...subsection(0, encoded("m")), ...names, ...subsection(7, [])]))]).toStrictEqual([[0, "a"]]);
+    expect([...functionNames(titled("name", [...nameSubsection(0, encoded("m")), ...names, ...nameSubsection(7, [])]))]).toStrictEqual([[0, "a"]]);
   });
   test("refuses a function's name not after the names of lower indices, a repeated index included, naming its byte", () => {
     for (const [first, second] of [[1, 0], [1, 1]] as const) {
       const later = [second, ...encoded("b")];
-      const module = titled("name", subsection(1, [0x02, first, ...encoded("a"), ...later]));
+      const module = titled("name", nameSubsection(1, [0x02, first, ...encoded("a"), ...later]));
       const at = Buffer.from(module).lastIndexOf(Buffer.from(later));
       expect(() => functionNames(module), `${String(first)} then ${String(second)}`).toThrow(new InstrumentError(`the name of function ${String(second)} at byte ${String(at)} is not after the names of lower indices`));
     }
   });
   test("refuses a name that is not UTF-8, naming its byte", () => {
-    const module = titled("name", subsection(1, [0x01, 0x00, 0x01, 0xff]));
+    const module = titled("name", nameSubsection(1, [0x01, 0x00, 0x01, 0xff]));
     const at = Buffer.from(module).lastIndexOf(Buffer.from([0x01, 0xff]));
     expect(() => functionNames(module)).toThrow(new InstrumentError(`the name at byte ${String(at)} is not UTF-8`));
   });
@@ -510,11 +503,11 @@ describe("functionNames", () => {
     expect(() => functionNames(bad)).toThrow(new InstrumentError(`the name at byte ${String(module.length + 2)} is not UTF-8`));
   });
   test("refuses bytes after the function names, and a truncated subsection", () => {
-    const after = titled("name", subsection(1, [0x01, 0x00, ...encoded("x"), 0x07]));
+    const after = titled("name", nameSubsection(1, [0x01, 0x00, ...encoded("x"), 0x07]));
     expect(() => functionNames(after)).toThrow(new InstrumentError(`bytes after the function names at byte ${String(after.length - 1)}`));
     const truncated = titled("name", [0x01, 0x05, 0x01, 0x00]);
     expect(() => functionNames(truncated)).toThrow(new InstrumentError(`truncated at byte ${String(truncated.length - 2)}: 5 bytes expected`));
-    const cut = titled("name", subsection(1, [0x01, 0x00, 0x03, 0x61]));
+    const cut = titled("name", nameSubsection(1, [0x01, 0x00, 0x03, 0x61]));
     expect(() => functionNames(cut)).toThrow(new InstrumentError(`truncated at byte ${String(cut.length - 1)}: 3 bytes expected`));
   });
 });
