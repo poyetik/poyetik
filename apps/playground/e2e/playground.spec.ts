@@ -14,7 +14,7 @@ import { BUTTON_LABELS, FAILURE_DETAILS as SOUND_DETAILS, REFUSED, REPLACED } fr
 import { dashMeans, STOPPED_ANNOUNCED, STOPPED_LOGGED, stoppedMessage } from "../src/Oscilloscope.tsx";
 import { explain } from "../src/player.ts";
 import { MAX_FREQUENCY_RATIO } from "../src/scope.ts";
-import { COARSE_CLOCK_FROM, RENDER_QUANTUM, frameAt } from "../src/audio-clock.ts";
+import { COARSE_CLOCK_FROM, RENDER_QUANTUM, audioTime, frameAt } from "../src/audio-clock.ts";
 import { FADE, GAIN, SQUARE } from "../src/settings.ts";
 import { fallOn, levelAt, riseOn, type Rise } from "../src/fade.ts";
 import { CAUSE, DRAWN_BY, FAILED, FAILURE_DETAILS as SQUARE_DETAILS, LOGGED, SWEEPING, NAMES, REMEDY, STILL, UNPLAYABLE } from "../src/Square.tsx";
@@ -211,18 +211,40 @@ const SHORTFALL = 0.0094;
  */
 const LOWEST_PEAK = 1 - 2 * SHORTFALL;
 
+/** How many repaints in a row the limited sine's peak is held under the ceiling, once it reached the lowest peak allowed. */
+const REPAINTS = 30;
+
 /**
- * Waits until the page shows the sample peak of the limited sine: its exact linear value
- * (the oscilloscope canvas's `data-peak`) within the ceiling and the lowest peak allowed, never the shown level,
- * whose tenth of a decibel would let a peak 0.05 dB above the ceiling pass; and that level
- * shown in its form.
+ * Waits until the page shows the sample peak of the limited sine at the lowest peak allowed
+ * at least, then holds it at or under the ceiling at each of {@link REPAINTS} repaints in a row:
+ * its exact linear value (the oscilloscope canvas's `data-peak`), never the shown level, whose
+ * tenth of a decibel would let a peak 0.05 dB above the ceiling pass, and never one read alone,
+ * which a history still filling or a repaint without the overshoot would let pass; and that
+ * level shown in its form.
  */
 async function expectLimitedPeak(page: Page): Promise<void> {
   const canvas = page.getByRole("img", { name: "Waveform of the engine output" });
   // Not a number until the page measured a peak, so that the poll waits for it.
   const peak = async (): Promise<number> => Number((await canvas.getAttribute("data-peak")) ?? Number.NaN);
-  await expect.poll(peak).toBeLessThanOrEqual(CEILING_32);
   await expect.poll(peak).toBeGreaterThanOrEqual(LOWEST_PEAK * CEILING);
+  // Read at each of the next repaints, the page's own repaint writing the attribute first.
+  const peaks = await canvas.evaluate(
+    (element, repaints) =>
+      new Promise<number[]>((resolve) => {
+        const seen: number[] = [];
+        const read = (): void => {
+          seen.push(Number(element.getAttribute("data-peak") ?? Number.NaN));
+          if (seen.length === repaints) {
+            resolve(seen);
+          } else {
+            requestAnimationFrame(read);
+          }
+        };
+        requestAnimationFrame(read);
+      }),
+    REPAINTS,
+  );
+  expect([peaks.length, peaks.filter((value) => !(value <= CEILING_32))]).toStrictEqual([REPAINTS, []]);
   await expect(page.getByTestId("peak")).toHaveText(/^-\d+\.\d dBFS$/u);
 }
 
@@ -737,6 +759,8 @@ test("explains, accessibly, that a browser without AudioWorklet cannot play", as
   } else {
     await button.hover();
   }
+  // The control: the button is hovered, the tap reported as one, so that an unlit border shows the rule.
+  expect(await button.evaluate((element) => element.matches(":hover"))).toBe(true);
   await expect(button).toHaveCSS("border-color", await computedColor(page, "var(--border)"));
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
 });
@@ -765,6 +789,8 @@ test("lights a button that can act under a hovering pointer, never on a touch sc
   await expect(page.getByRole("status")).toHaveText("Playing");
   await page.getByRole("button", { name: "Stop" }).tap();
   await expect(page.getByRole("status")).toHaveText("Stopped");
+  // The control: the last tap is reported as a hover, so that an unlit border shows the rule.
+  expect(await button.evaluate((element) => element.matches(":hover"))).toBe(true);
   await expect(button).toHaveCSS("border-color", border);
 });
 
@@ -2154,25 +2180,33 @@ interface Faded {
   readonly last: number;
   /** The level the stop falls from. */
   readonly stopLevel: number;
+  /**
+   * The clock where the fade in and the stop were scheduled, read in the callbacks of the
+   * suspended rendering; none without `suspend`, where both are scheduled before rendering.
+   */
+  readonly scheduledAt: readonly [number, number] | null;
 }
 
 /**
  * Renders, on a blank page, a constant 1 through a gain the player's own fades drive
- * (`rise`, `fall`, `at`: riseOn, fallOn and levelAt, their source given to the page), on an
+ * (`rise`, `fall`, `at`: riseOn, fallOn and levelAt, their source given to the page, and the
+ * page's reader of the clock, `clock`: audioTime), on an
  * OfflineAudioContext at each of `rates`: the fade in at the start of the third render
  * quantum, then the stop of each schedule, each scheduled where the clock is, at a render
  * quantum the rendering is suspended at, as the player schedules it live. Without `suspend`,
- * only the stop after the fade in, scheduled before rendering, where it schedules the same.
+ * both scheduled before rendering: the stop after the fade in, where the player schedules the
+ * same, and the cheat, which steps there too, so that the measure is shown to see a step.
  */
 async function renderFades(
   args: { readonly rates: readonly number[]; readonly level: number; readonly fade: number; readonly quantum: number },
   rise: (gain: AudioParam, rise: Rise) => void,
   fall: (gain: AudioParam, start: number, from: number, end: number) => void,
   at: (rise: Rise, time: number) => number,
+  clock: (context: BaseAudioContext) => number | undefined,
 ): Promise<Faded[]> {
   const { rates, level, fade, quantum } = args;
   const suspends = typeof OfflineAudioContext.prototype.suspend === "function";
-  const schedules: FadeSchedule[] = suspends ? ["stop after the fade in", "stop during the fade in", "stop during the fade in, from the full level"] : ["stop after the fade in"];
+  const schedules: FadeSchedule[] = suspends ? ["stop after the fade in", "stop during the fade in", "stop during the fade in, from the full level"] : ["stop after the fade in", "stop during the fade in, from the full level"];
   const results: Faded[] = [];
   for (const rate of rates) {
     for (const schedule of schedules) {
@@ -2186,12 +2220,15 @@ async function renderFades(
       source.start();
       const faded: Rise = { start, end: start + fade, level };
       const stopLevel = schedule === "stop during the fade in, from the full level" ? level : at(faded, stop);
+      const clocks: number[] = [];
       if (suspends) {
         void context.suspend(start).then(async () => {
+          clocks.push(clock(context) ?? Number.NaN);
           rise(gain.gain, faded);
           await context.resume();
         });
         void context.suspend(stop).then(async () => {
+          clocks.push(clock(context) ?? Number.NaN);
           fall(gain.gain, stop, stopLevel, stop + fade);
           await context.resume();
         });
@@ -2208,7 +2245,8 @@ async function renderFades(
         peak = Math.max(peak, sample);
         previous = sample;
       }
-      results.push({ rate, schedule, largest, peak, last: previous, stopLevel });
+      const [risen = Number.NaN, stopped = Number.NaN] = clocks;
+      results.push({ rate, schedule, largest, peak, last: previous, stopLevel, scheduledAt: suspends ? [risen, stopped] : null });
     }
   }
   return results;
@@ -2225,22 +2263,30 @@ const SUSPENDS: Readonly<Record<Engine, boolean>> = { chromium: true, firefox: f
 test("fades in and out without a step, at every sample rate, as the player schedules its fades", async ({ page, browserName }) => {
   const rates = [...SAMPLE_RATES];
   const results = await page.evaluate<Faded[]>(
-    `(${Function.prototype.toString.call(renderFades)})(${JSON.stringify({ rates, level: GAIN, fade: FADE, quantum: RENDER_QUANTUM })}, ${Function.prototype.toString.call(riseOn)}, ${Function.prototype.toString.call(fallOn)}, ${Function.prototype.toString.call(levelAt)})`,
+    `(${Function.prototype.toString.call(renderFades)})(${JSON.stringify({ rates, level: GAIN, fade: FADE, quantum: RENDER_QUANTUM })}, ${Function.prototype.toString.call(riseOn)}, ${Function.prototype.toString.call(fallOn)}, ${Function.prototype.toString.call(levelAt)}, ${Function.prototype.toString.call(audioTime)})`,
   );
-  const schedules: FadeSchedule[] = SUSPENDS[browserName] ? ["stop after the fade in", "stop during the fade in", "stop during the fade in, from the full level"] : ["stop after the fade in"];
+  const schedules: FadeSchedule[] = SUSPENDS[browserName] ? ["stop after the fade in", "stop during the fade in", "stop during the fade in, from the full level"] : ["stop after the fade in", "stop during the fade in, from the full level"];
   expect(results.map(({ rate, schedule }) => `${String(rate)} ${schedule}`)).toStrictEqual(rates.flatMap((rate) => schedules.map((schedule) => `${String(rate)} ${schedule}`)));
-  for (const { rate, schedule, largest, peak, last, stopLevel } of results) {
+  for (const { rate, schedule, largest, peak, last, stopLevel, scheduledAt } of results) {
     // A linear ramp to GAIN over FADE moves GAIN / (FADE × rate) a sample, and a fall from a
     // lower level less. A browser evaluates a ramp in binary32: at worst incrementally, one
     // rounding per sample accumulated over a render quantum and started afresh at the next
     // (WebKit's steps pass one ramp step only at quantum boundaries, by up to 1.55e-7 at
     // 22.05 kHz; Chromium's by up to 1.3e-8; measured 2026-12-19), each rounding at most half
     // an ulp of a level at most GAIN, itself at most GAIN × 2^-24: RENDER_QUANTUM × GAIN ×
-    // 2^-24 a sample, twice that between two samples (3.8e-6). A step is any change past that
-    // bound: the cheat, a stop from the full level during the fade in, steps by the difference
-    // of the levels, at least 0.05 at every rate.
+    // 2^-24 a sample, twice that between two samples. A step is any change past that bound:
+    // the cheat, a stop from the full level during the fade in, steps by the difference of the
+    // levels, as its assertion computes.
     const bound = GAIN / (FADE * rate) + 2 * RENDER_QUANTUM * GAIN * 2 ** -24;
     const at = `${String(rate)} Hz, ${schedule}`;
+    // Each was scheduled where the clock was, exactly at the render quantum the player's
+    // schedule names (the third, then the stop's), as the player schedules it live.
+    if (SUSPENDS[browserName]) {
+      const stopFrames = schedule === "stop after the fade in" ? Math.ceil(((2 * RENDER_QUANTUM) / rate + FADE) * rate / RENDER_QUANTUM) * RENDER_QUANTUM + 2 * RENDER_QUANTUM : 2 * RENDER_QUANTUM + Math.max(1, Math.floor((0.4 * FADE * rate) / RENDER_QUANTUM)) * RENDER_QUANTUM;
+      expect(scheduledAt, at).toStrictEqual([(2 * RENDER_QUANTUM) / rate, stopFrames / rate]);
+    } else {
+      expect(scheduledAt, at).toBeNull();
+    }
     if (schedule === "stop during the fade in, from the full level") {
       expect(largest, at).toBeGreaterThanOrEqual(GAIN - levelAt({ start: 0, end: FADE, level: GAIN }, Math.max(1, Math.floor((0.4 * FADE * rate) / RENDER_QUANTUM)) * (RENDER_QUANTUM / rate)) - bound);
     } else {
