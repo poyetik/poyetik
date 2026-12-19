@@ -188,7 +188,11 @@ export class FakeGainNode extends FakeNode {
   /** The gain parameter, logged under the name "gain". */
   readonly gain: FakeParam;
 
+  /** Creates the gain, unless the fake browser refuses to (short of resources). */
   constructor(context: FakeContext, options: { gain: number }) {
+    if (FakeContext.refuses.has("gain")) {
+      throw new DOMException("no gain", "NotSupportedError");
+    }
     super(`gain ${String(options.gain)}`);
     this.gain = new FakeParam("gain", options.gain, () => context.time());
     FakeGainNode.created.push(this);
@@ -294,7 +298,7 @@ export class FakeContext extends EventTarget {
   }
 
   /** What the fake browser refuses, to check that the player never rejects nor throws. */
-  static readonly refuses = new Set<"create" | "resume" | "close" | "fade">();
+  static readonly refuses = new Set<"create" | "resume" | "close" | "fade" | "gain">();
   /** What the handlers of every context threw, in order: a browser reports it on the window; emptied before each test. */
   static readonly reported: unknown[] = [];
   /** When set, `resume` answers only once the test resolves it. */

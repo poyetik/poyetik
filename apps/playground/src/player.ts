@@ -244,6 +244,29 @@ export const CLOCK_READS = 50;
 export const CLOSE_WAIT_MS = 1000;
 
 /**
+ * The most samples a history keeps at the highest rate a session runs at
+ * ({@link ENGINE_RATES}): 2^24, a ring of 64 MiB, a bound of the page's own far above what the
+ * oscilloscope shows, so that a history the player is given never asks the browser for a ring
+ * it may not allocate, nor for a length that is no safe integer.
+ */
+export const HISTORY_LIMIT = 2 ** 24;
+
+/** The longest delay a browser's timer waits as asked, in milliseconds: browsers store it as a signed 32-bit integer, and a longer one overflows, the timer then firing at once (MDN, `setTimeout`, "Maximum delay value"; not observed here). */
+const LONGEST_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * How long, in milliseconds, a fade out of `fade` seconds may wait for the audio clock: the
+ * fade, the render quantum its end marker runs past it, at the lowest rate (the longest), and
+ * the time the player grants the browser to act ({@link CLOSE_WAIT_MS}), at most the longest
+ * a timer waits. A running clock follows real time, so only a clock that stalls while its
+ * context reports running reaches it.
+ */
+function fadeWaitMs(fade: number): number {
+  const quantumMs = Math.ceil((RENDER_QUANTUM * 1000) / ENGINE_RATES.min);
+  return Math.min(Math.ceil(Math.max(0, finiteOr(fade, 0)) * 1000) + quantumMs + CLOSE_WAIT_MS, LONGEST_TIMER_MS);
+}
+
+/**
  * `value` when it is a number (finite), else `fallback`: every value the player gives a Web
  * Audio scheduling call that the clock's one reader ({@link audioTime}) has not already
  * checked passes here, since each call throws a `TypeError` ("non-finite") on one that is no
@@ -334,15 +357,22 @@ class Session {
   constructor(historySeconds: number) {
     const device = new AudioContext();
     const { sampleRate } = device;
-    if (sampleRate < ENGINE_RATES.min || sampleRate > ENGINE_RATES.max) {
+    // Negated, so that a rate that is no number falls back too.
+    if (!(sampleRate >= ENGINE_RATES.min && sampleRate <= ENGINE_RATES.max)) {
       // Never used: released at once, whether or not the browser manages to.
       void device.close().catch((_unclosable: unknown) => undefined);
       this.context = new AudioContext({ sampleRate: FALLBACK_RATE });
     } else {
       this.context = device;
     }
-    this.history = new SampleHistory(Math.round(historySeconds * this.context.sampleRate));
-    this.gain = new GainNode(this.context, { gain: 0 });
+    try {
+      this.history = new SampleHistory(Math.round(historySeconds * this.context.sampleRate));
+      this.gain = new GainNode(this.context, { gain: 0 });
+    } catch (error) {
+      // No session holds the context: released here, whether or not the browser manages to.
+      void this.context.close().catch((_unclosable: unknown) => undefined);
+      throw error;
+    }
     const { signal } = this.#abort;
     this.#ended = new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => {
@@ -416,15 +446,22 @@ class Session {
     return time >= end ? level : level * ((time - start) / (end - start));
   }
 
-  /** Resolves once the context leaves the running state: its clock stops, and no scheduled end comes. */
-  halted(): Promise<void> {
+  /**
+   * Resolves once the context leaves the running state: its clock stops, and no scheduled end
+   * comes. Listens until then or until `signal` aborts, whichever comes first.
+   */
+  halted(signal: AbortSignal): Promise<void> {
     const { context } = this;
     return new Promise((resolve) => {
-      context.addEventListener("statechange", () => {
-        if (context.state !== "running") {
-          resolve();
-        }
-      });
+      context.addEventListener(
+        "statechange",
+        () => {
+          if (context.state !== "running") {
+            resolve();
+          }
+        },
+        { signal },
+      );
     });
   }
 
@@ -527,12 +564,16 @@ export class EnginePlayer implements Player {
    * Sets the player up; nothing is loaded before the first start. A browser lacking what
    * the player needs is known at once: the player is then unsupported, for good.
    * @throws {RangeError} when `options.historySeconds` keeps no sample at the lowest rate a
-   * session runs at ({@link ENGINE_RATES}): the oscilloscope would have nothing to show.
+   * session runs at ({@link ENGINE_RATES}): the oscilloscope would have nothing to show; or
+   * more than {@link HISTORY_LIMIT} samples at the highest.
    */
   constructor(options: PlayerOptions) {
     // Negated, so that NaN is refused too.
     if (!(Math.round(options.historySeconds * ENGINE_RATES.min) >= 1)) {
       throw new RangeError(`a history of ${String(options.historySeconds)} s keeps no sample at ${String(ENGINE_RATES.min)} Hz`);
+    }
+    if (Math.round(options.historySeconds * ENGINE_RATES.max) > HISTORY_LIMIT) {
+      throw new RangeError(`a history of ${String(options.historySeconds)} s keeps more than ${String(HISTORY_LIMIT)} samples at ${String(ENGINE_RATES.max)} Hz`);
     }
     this.#options = options;
     const lacking = missing(options.environment);
@@ -773,7 +814,9 @@ export class EnginePlayer implements Player {
   /**
    * Ends `session` on a failure caused by `cause`, unless it is no longer live: the page says
    * so at once, and the tone fades out before the context closes, as a stop does, so that a
-   * failure while it plays never cuts a wave mid-cycle (a click); during a stop, the stop's
+   * failure that leaves the engine rendering (a refusal, the tap, the device, the clock) never
+   * cuts a wave mid-cycle (a click). A failure of the engine's processor is already a cut: the
+   * processor is silent from it on, and the fade fades silence. During a stop, the stop's
    * fade out goes on to its end, never ramped anew. A fade that cannot be scheduled is
    * dropped: the failure it follows is the one reported, and the context closes all the same.
    */
@@ -889,8 +932,10 @@ export class EnginePlayer implements Player {
    * reached silence, so that stopping never cuts a wave mid-cycle (a click). A suspended
    * context makes no sound and its clock does not run: it closes at once; so does a context
    * whose clock is no time, silent at once, untimed. The ramp starts from the level the
-   * session scheduled ({@link Session.level}). The wait ends with the session, if the browser
-   * or a failure ends it first, or when the context stops running. No fade in is due after it.
+   * session scheduled ({@link Session.level}). The wait ends when the ramp's end passes on the
+   * clock, when the context stops running, or after {@link fadeWaitMs} whatever the clock does
+   * (a context reporting running while its clock stalls): the session never ends during it,
+   * since whoever fades it out closes it only after. No fade in is due after it.
    */
   async #fadeOut(session: Session): Promise<void> {
     const { context } = session;
@@ -924,9 +969,18 @@ export class EnginePlayer implements Player {
     clock.start();
     clock.stop(end + RENDER_QUANTUM / context.sampleRate);
     // A context that stops running freezes its clock, and the end would never come: silent,
-    // it is over. The session itself never ends during the wait: whoever fades it out (a stop,
-    // a failure) closes it only once the fade has ended.
-    await Promise.race([ended, session.halted()]);
+    // it is over. A clock that stalls while the context runs is waited for no longer than the
+    // bound. The session itself never ends during the wait: whoever fades it out (a stop, a
+    // failure) closes it only once the fade has ended.
+    const done = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bounded = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, fadeWaitMs(this.#options.fade));
+    });
+    await Promise.race([ended, session.halted(done.signal), bounded]);
+    // No listener nor timer outlives the wait.
+    done.abort();
+    clearTimeout(timer);
   }
 
   /** The frame of the audio clock now, the session's last while its clock is no time; undefined while no frame was read in a session yet. */

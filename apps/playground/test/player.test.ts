@@ -1,7 +1,7 @@
 import { loadPatch } from "@poyetik/audio-wasm/web";
 import { afterEach, assert, beforeEach, describe, expect, test, vi } from "vitest";
 import { SINE_440 } from "../src/sine.ts";
-import { CLOCK_POLL_MS, CLOCK_READS, CLOSE_WAIT_MS, ENGINE_RATES, EnginePlayer, explain, missing, type Environment, type Failure, type Missing, type PlayerState } from "../src/player.ts";
+import { CLOCK_POLL_MS, CLOCK_READS, CLOSE_WAIT_MS, ENGINE_RATES, HISTORY_LIMIT, EnginePlayer, explain, missing, type Environment, type Failure, type Missing, type PlayerState } from "../src/player.ts";
 import { CAPABLE, FakeContext, FakeGainNode, READY, WASM, flush, lastContext, log, playerOptions, processor, holdFetch, paramReads, resetFakes, signals, stopPlaying, stubFetch, workletNode } from "./fakes.ts";
 import { SAMPLE_RATES } from "./matrix.ts";
 
@@ -629,6 +629,61 @@ describe("EnginePlayer", () => {
     lastContext()?.advance(1);
     await vi.advanceTimersByTimeAsync(0);
     expect([await settled(stopping), lastContext()?.state, vi.getTimerCount()]).toStrictEqual([true, "closed", 0]);
+  });
+
+  test.each(["stop", "failure"] as const)("ends a %s's fade out of 20 ms after 1036 ms when the context runs but its clock never advances, closes it once, and starts again", async (by) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const player = new EnginePlayer(playerOptions(SINE_440, CAPABLE, { fade: 0.02 }));
+    await player.start();
+    const context = lastContext();
+    log.length = 0;
+    // The clock never advances: neither the ramp's end nor a change of state comes. The bound,
+    // derived apart: the fade's 20 ms, a render quantum at the lowest rate (128 frames at
+    // 8 kHz, 16 ms), and the 1000 ms the player grants the browser to act.
+    let ending = Promise.resolve();
+    if (by === "stop") {
+      ending = player.stop();
+    } else {
+      // A failure fades out unawaited: its end shows in the context's close.
+      workletNode("poyetik-engine")?.onprocessorerror?.();
+    }
+    await vi.advanceTimersByTimeAsync(1035);
+    expect([log.filter((entry) => entry === "close"), context?.state]).toStrictEqual([[], "running"]);
+    await vi.advanceTimersByTimeAsync(1);
+    await ending;
+    expect([log.filter((entry) => entry === "close"), context?.state, player.state().kind]).toStrictEqual([["close"], "closed", by === "stop" ? "stopped" : "failed"]);
+    await player.start();
+    expect([player.state(), FakeContext.created.length]).toStrictEqual([{ kind: "playing" }, 2]);
+  });
+
+  test("bounds a fade out's wait at the longest a timer waits, 2^31 - 1 ms, whatever the fade", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const player = new EnginePlayer(playerOptions(SINE_440, CAPABLE, { fade: 1e9 }));
+    await player.start();
+    const stopping = player.stop();
+    // A longer delay would overflow a browser's timer, which would then fire at once.
+    await vi.advanceTimersByTimeAsync(2 ** 31 - 2);
+    expect(lastContext()?.state).toBe("running");
+    await vi.advanceTimersByTimeAsync(1);
+    await stopping;
+    expect(lastContext()?.state).toBe("closed");
+  });
+
+  test("stops listening to the context's state once a fade out ended", async () => {
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    const context = lastContext();
+    const listened: (AbortSignal | undefined)[] = [];
+    const add = context?.addEventListener.bind(context);
+    if (context === undefined || add === undefined) {
+      throw new Error("no context");
+    }
+    context.addEventListener = (type: string, listener: EventListenerOrEventListenerObject | null, options?: AddEventListenerOptions | boolean) => {
+      listened.push(typeof options === "object" ? options.signal : undefined);
+      add(type, listener, options);
+    };
+    await stopPlaying(player);
+    expect(listened.map((signal) => signal?.aborted)).toStrictEqual([true]);
   });
 
   test("reads the audio clock 50 times at most, 20 ms apart while the timers run on time", () => {
@@ -1275,7 +1330,7 @@ describe("EnginePlayer", () => {
 });
 
 describe("EnginePlayer at the rate of the device", () => {
-  test.each([3_000, ENGINE_RATES.min - 1, ENGINE_RATES.max + 1, 768_000])("plays a device at %i Hz, outside the engine's rates, at 48 kHz: the browser resamples", async (rate) => {
+  test.each([3_000, ENGINE_RATES.min - 1, ENGINE_RATES.max + 1, 768_000, Number.NaN, 0, -0, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])("plays a device at %d Hz, outside the engine's rates, at 48 kHz: the browser resamples", async (rate) => {
     FakeContext.rate = rate;
     const player = new EnginePlayer(playerOptions());
     await player.start();
@@ -1402,5 +1457,33 @@ describe("EnginePlayer's history", () => {
       );
     }
     expect(new EnginePlayer(playerOptions(SINE_440, CAPABLE, { historySeconds: 1 / 8_000 })).state()).toStrictEqual({ kind: "stopped" });
+  });
+
+  test("refuses a history of more than 2^24 samples at the highest rate of a session, infinity included", () => {
+    expect(HISTORY_LIMIT).toBe(2 ** 24);
+    // One sample past the limit at 384 kHz, then no bound at all.
+    for (const historySeconds of [(2 ** 24 + 1) / 384_000, Number.POSITIVE_INFINITY]) {
+      expect(() => new EnginePlayer(playerOptions(SINE_440, CAPABLE, { historySeconds })), String(historySeconds)).toThrow(
+        new RangeError(`a history of ${String(historySeconds)} s keeps more than 16777216 samples at 384000 Hz`),
+      );
+    }
+    expect(new EnginePlayer(playerOptions(SINE_440, CAPABLE, { historySeconds: 2 ** 24 / 384_000 })).state()).toStrictEqual({ kind: "stopped" });
+  });
+
+  test.each([false, true])("closes the context it opened when the session cannot be set up on it, failing as the device, even when the close is refused: %s", async (unclosable) => {
+    FakeContext.refuses.add("gain");
+    if (unclosable) {
+      FakeContext.refuses.add("close");
+    }
+    // Asked once; a refused close is dropped, never an unhandled rejection the runner would report.
+    const closes = vi.spyOn(FakeContext.prototype, "close");
+    const player = new EnginePlayer(playerOptions());
+    await player.start();
+    await flush();
+    expect([player.state(), closes.mock.calls.length, FakeContext.created.map((context) => context.state)]).toStrictEqual([
+      { kind: "failed", cause: "device", detail: "NotSupportedError: no gain" },
+      1,
+      [unclosable ? "suspended" : "closed"],
+    ]);
   });
 });
