@@ -31,9 +31,8 @@ fn measures_each_expression_as_naga_lowers_it() {
         3,
         "a chain, left to right"
     );
-    // Nested indices on a storage array: a load of an access each, 2n + 1 tall (finding M05
-    // of the fourth catch-up deep review of the WGSL proof suite, its probe: 8 gave 17, 32
-    // gave 65).
+    // Nested indices on a storage array: a load of an access each, 2n + 1 tall (finding M05 of the
+    // fourth deep review of the WGSL proof suite, its probe: 8 gave 17, 32 gave 65).
     for (count, tall) in [(1_usize, 3_u32), (8, 17), (32, 65)] {
         let nested = format!("{}0u{}", "o[".repeat(count), "]".repeat(count));
         assert_eq!(
@@ -92,13 +91,13 @@ fn counts_the_chains_of_if_along_their_else_branches_alone() {
 
 #[test]
 fn counts_the_levels_naga_inserts_that_no_token_writes() {
-    // Findings C4b-04 and C4b-77 of pass 4b of the fourth deep review of the WGSL proof suite's
-    // catch-up: naga lowers `x op= e` to an operation over a load of `x`, and wraps the scalar
-    // of a vector's `+ - / %` in a splat, levels no token of the source wrote, so that the
-    // scan, counting such an operator one level and an assignment by one none, accepted at a
-    // depth trees taller than it by more than the load of a variable (heights from the
-    // review's probe). Counted two levels each, the least depth accepted rises with them, and
-    // naga's tree stays within two of it, the room a load of a variable takes.
+    // Findings C4b-04 and C4b-77 of the fourth deep review of the WGSL proof suite: naga lowers `x
+    // op= e` to an operation over a load of `x`, and wraps the scalar of a vector's `+ - / %` in a
+    // splat, levels no token of the source wrote, so that the scan, counting such an operator one
+    // level and an assignment by one none, accepted at a depth trees taller than it by more than
+    // the load of a variable (heights from the review's probe). Counted two levels each, the least
+    // depth accepted rises with them, and naga's tree stays within two of it, the room a load of a
+    // variable takes.
     let least = |source: &str| {
         (1..=16_u32).find(|&depth| crate::depth::counted(source, depth, Breadth::MOST).is_ok())
     };
@@ -150,10 +149,10 @@ fn counts_the_levels_naga_inserts_that_no_token_writes() {
 
 #[test]
 fn measures_trees_taller_than_a_recursion_would_hold() {
-    // At the default depth's limit, as tall as naga builds them, the module made and dropped
-    // on a large thread and measured on one of `WALKED`, where a recursive walk of the same
-    // trees overflows (the controls of `tests/depth.rs`, `a_recursive_walk_of_naga_s_*`):
-    // pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding C4b-33.
+    // At the default depth's limit, as tall as naga builds them, the module made and dropped on a
+    // large thread and measured on one of `WALKED`, where a recursive walk of the same trees
+    // overflows (the controls of `tests/depth.rs`, `a_recursive_walk_of_naga_s_*`): finding C4b-33
+    // of the fourth deep review of the WGSL proof suite.
     let measured = |source: String| {
         std::thread::Builder::new()
             .stack_size(64 << 20_u32)
@@ -202,9 +201,9 @@ const WALKED: usize = 64 << 10_u32;
 
 #[test]
 fn reaches_a_chain_inside_each_statement_that_holds_a_block() {
-    // A chain of two `if` read inside each block naga's statements hold, through the one
-    // classifier of them (pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its
-    // finding C4b-35): a block that walk skipped leaves 1 or none.
+    // A chain of two `if` read inside each block naga's statements hold, through the one classifier
+    // of them (finding C4b-35 of the fourth deep review of the WGSL proof suite): a block that walk
+    // skipped leaves 1 or none.
     let pair = "if x == 0u { } else if x == 1u { }";
     for (what, body) in [
         ("a bare block", format!("{{ {pair} }}")),
@@ -226,12 +225,11 @@ fn reaches_a_chain_inside_each_statement_that_holds_a_block() {
 
 #[test]
 fn reads_a_let_s_name_as_naga_s_writers_read_it() {
-    // Finding L4-1 of the light review of the fourth catch-up review's fixes of the WGSL
-    // proof suite: naga's `let` keeps its initializer's handle, and each later use reads that
-    // handle again, so its arena alone makes a chain of n lets n + 1 tall; naga's writers
-    // print a name a `let` gives where it is read, a leaf, which is the height they recurse
-    // over and the one measured. A chain of lets each a product of the one before is 2 tall,
-    // accepted at a depth of 1.
+    // The light review of the fixes of the fourth deep review of the WGSL proof suite: naga's `let`
+    // keeps its initializer's handle, and each later use reads that handle again, so its arena
+    // alone makes a chain of n lets n + 1 tall; naga's writers print a name a `let` gives where it
+    // is read, a leaf, which is the height they recurse over and the one measured. A chain of lets
+    // each a product of the one before is 2 tall, accepted at a depth of 1.
     let chain = |lets: usize| {
         let mut body = String::from("let a0 = x * x;");
         for index in 1..lets {
@@ -264,9 +262,9 @@ const IMAGES: &str = "@group(0) @binding(0) var t: texture_2d<f32>;\n\
 
 #[test]
 fn measures_every_operand_an_image_expression_holds() {
-    // Finding C4b-06 of pass 4b of the fourth deep review of the WGSL proof suite's catch-up: the
-    // level of a sample and of a size query stood behind `..`, never measured. Each operand
-    // here is three operations tall, so that the image expression over it is 4.
+    // Finding C4b-06 of the fourth deep review of the WGSL proof suite: the level of a sample and
+    // of a size query stood behind `..`, never measured. Each operand here is three operations
+    // tall, so that the image expression over it is 4.
     for (what, body) in [
         (
             "a size query's level",
@@ -302,10 +300,10 @@ fn measures_every_operand_an_image_expression_holds() {
 
 #[test]
 fn measures_each_arm_as_naga_lowers_it() {
-    // Finding C4b-09 of pass 4b of the fourth deep review of the WGSL proof suite's catch-up: one
-    // row per arm of `operands` and `blocks` no other test reaches, each height derived by
-    // hand from naga's lowering (an argument or a global 1, each operation one more than its
-    // tallest operand), never read from the code.
+    // Finding C4b-09 of the fourth deep review of the WGSL proof suite: one row per arm of
+    // `operands` and `blocks` no other test reaches, each height derived by hand from naga's
+    // lowering (an argument or a global 1, each operation one more than its tallest operand), never
+    // read from the code.
     let images = "@group(0) @binding(0) var t: texture_2d<f32>;\n\
                   @group(0) @binding(1) var s: sampler;\n\
                   @group(0) @binding(2) var d: texture_depth_2d;\n\
@@ -483,15 +481,15 @@ fn holds_each_part_to_its_bound_at_its_edge() {
 
 #[test]
 fn holds_the_trees_the_old_bound_did_not() {
-    // Pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its findings C4b-04 and
-    // C4b-05: a variable's load, and a constant's value copied into the function that reads
-    // it, taller than the scan's count and one. Each is held to the scan's counts of it, and
-    // passed the old bound, the deepest count and one. Heights and counts derived by hand:
-    // `x * x * x * x` three products over loads of `x`, 2 tall, so 5, the scan's 3 levels;
-    // `c[i]` an access of a copy of `c`'s abstract value, a vector of a vector of a vector of
-    // a literal, so 5, the index's 2 levels and its bracket; `let t = e` a copy of a value of
-    // four arrays over a vector of literals, so 6, the scan's 1 level; `array(c)[x].a.a` two
-    // members of an access of an array of a copy of `S2(S1(1i))`, so 7, the scan's 5 levels.
+    // Findings C4b-04 and C4b-05 of the fourth deep review of the WGSL proof suite: a variable's
+    // load, and a constant's value copied into the function that reads it, taller than the scan's
+    // count and one. Each is held to the scan's counts of it, and passed the old bound, the deepest
+    // count and one. Heights and counts derived by hand: `x * x * x * x` three products over loads
+    // of `x`, 2 tall, so 5, the scan's 3 levels; `c[i]` an access of a copy of `c`'s abstract
+    // value, a vector of a vector of a vector of a literal, so 5, the index's 2 levels and its
+    // bracket; `let t = e` a copy of a value of four arrays over a vector of literals, so 6, the
+    // scan's 1 level; `array(c)[x].a.a` two members of an access of an array of a copy of
+    // `S2(S1(1i))`, so 7, the scan's 5 levels.
     for (what, source, tall, value, deepest) in [
         (
             "a variable's loads",
@@ -636,10 +634,10 @@ fn bounds_an_operand_not_yet_measured_by_the_arena_s_length() {
 
 #[test]
 fn passes_on_what_validation_refuses() {
-    // Each refusal whole, as validation gives it (pass 4b of the fourth deep review of the
-    // WGSL proof suite's catch-up, its finding C4b-41): equal to `validate_within`'s for the same
-    // source and bounds, the documented promise, and its line as the user reads it, so that
-    // a wrapper re-wrapping, truncating or re-staging it fails.
+    // Each refusal whole, as validation gives it (finding C4b-41 of the fourth deep review of the
+    // WGSL proof suite): equal to `validate_within`'s for the same source and bounds, the
+    // documented promise, and its line as the user reads it, so that a wrapper re-wrapping,
+    // truncating or re-staging it fails.
     let eight = Depth::at_most(8).expect("a depth");
     let narrow = Breadth::at_most(8).expect("a breadth");
     let products = |count: usize| returning(&chain(count));
@@ -703,11 +701,11 @@ fn passes_on_what_validation_refuses() {
 
 #[test]
 fn reaches_the_longest_chain_a_depth_allows() {
-    // Pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding C4b-07: the
-    // longest chain naga's tree of a source within a depth holds is the depth's links, its
-    // quarter, then 127: the first `if` in the function's body (a brace open), 125 `else`
-    // blocks nested in turn (naga nests 127 braces, the body's and the innermost's apart),
-    // and in the innermost a short-circuit `&&`, which naga lowers to one `if` more.
+    // Finding C4b-07 of the fourth deep review of the WGSL proof suite: the longest chain naga's
+    // tree of a source within a depth holds is the depth's links, its quarter, then 127: the first
+    // `if` in the function's body (a brace open), 125 `else` blocks nested in turn (naga nests 127
+    // braces, the body's and the innermost's apart), and in the innermost a short-circuit `&&`,
+    // which naga lowers to one `if` more.
     let chain = |blocks: usize, links: usize| {
         let mut inner = format!(
             "if p {{ }} {}else {{ let t = p && q; }}",
@@ -780,10 +778,10 @@ fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
             "at {levels} levels"
         );
     }
-    // Why the braces count (finding D16-n4 of the fourth catch-up deep review of the WGSL
-    // proof suite, its bound widened): naga's tree cannot tell `else { if … }` from `else if`,
-    // and the scan bounds the first by its braces, not its links. A chain of 10 written so is
-    // accepted within a depth of 16, whose quarter alone would allow 5 `if`.
+    // Why the braces count (finding D16-n4 of the fourth deep review of the WGSL proof suite, its
+    // bound widened): naga's tree cannot tell `else { if … }` from `else if`, and the scan bounds
+    // the first by its braces, not its links. A chain of 10 written so is accepted within a depth
+    // of 16, whose quarter alone would allow 5 `if`.
     let sixteen = Depth::at_most(16).expect("a depth");
     let mut chain = String::from("x = 0u;");
     for link in 0..10_u32 {

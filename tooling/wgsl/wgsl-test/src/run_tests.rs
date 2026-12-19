@@ -2184,13 +2184,13 @@ const STACK_CHILD: &str = "WGSL_TEST_STACK_CHILD";
 
 #[test]
 fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
-    // #46 step 35's failing version (finding C9 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35 and 46)): a kernel of one expression of 250 operators, under Metal's bracket
-    // nesting of 256, compiles on the stack its levels give it, and on 90% of the stack the
-    // record measured for it (a level of an expression and the most at depth 0, read from
-    // `MEASURED`, so that a measurement the record takes resizes it; pass 4b of the fourth
-    // deep review of the WGSL proof suite's catch-up, its finding C4b-43) naga's thread
-    // overflows: the need is real, and the bound,
-    // at least twice it a construct, is not loose past what the record says. Each run in a
+    // #46 step 35's failing version (finding C9 of the deep review of the WGSL proof suite's tier
+    // and stack sizing (#46 steps 35 and 46)): a kernel of one expression of 250 operators, under
+    // Metal's bracket nesting of 256, compiles on the stack its levels give it, and on 90% of the
+    // stack the record measured for it (a level of an expression and the most at depth 0, read from
+    // `MEASURED`, so that a measurement the record takes resizes it; finding C4b-43 of the fourth
+    // deep review of the WGSL proof suite) naga's thread overflows: the need is real, and the
+    // bound, at least twice it a construct, is not loose past what the record says. Each run in a
     // child of its own, since an overflow aborts the process.
     let levels = 250_u64;
     let source = format!(
@@ -2229,9 +2229,9 @@ fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
             .env(STACK_CHILD, run)
             .output()
             .expect("the child runs");
-        // The child ran this test, not none: a renamed test would leave it running nothing
-        // and passing (the light review of the fixes of the fourth deep review of the WGSL
-        // proof suite's catch-up, its nit R1-7, a sibling of `tests/depth.rs`'s).
+        // The child ran this test, not none: a renamed test would leave it running nothing and
+        // passing (the light review of the fixes of the fourth deep review of the WGSL proof suite,
+        // a sibling of `tests/depth.rs`'s).
         let said = String::from_utf8_lossy(&output.stdout);
         assert!(
             said.contains("\nrunning 1 test\n"),
@@ -2247,7 +2247,8 @@ fn holds_a_planted_kernel_on_its_stack_and_overflows_under_its_measured_need() {
     );
     // The record was measured on an Apple M2 Pro through Metal, in a debug build: the run
     // under it holds there only, in the debug builds the checks test in (no check tests a
-    // release build, which needs less: its nit R3-12); on Linux and Windows, #46 step 48
+    // release build, which needs less, as the light review of the fixes of the fourth deep
+    // review of the WGSL proof suite found); on Linux and Windows, #46 step 48
     // measures it.
     if gpu().adapter().ends_with("(metal)") && cfg!(target_arch = "aarch64") {
         let under = child("under");

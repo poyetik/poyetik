@@ -197,10 +197,10 @@ mod tests {
 
     #[test]
     fn validates_every_fixture_its_tier_declared_but_the_two_invalid_on_purpose() {
-        // Finding L4-2 of the light review of the fixes of the fourth catch-up deep review
-        // of the WGSL proof suite: two seeds of the fuzz corpus declared no tier, which only the
-        // full check's shader step refused. Every fixture is read here, so that a file added
-        // without its tier fails the crate's own tests.
+        // The light review of the fixes of the fourth deep review of the WGSL proof suite: two
+        // seeds of the fuzz corpus declared no tier, which only the full check's shader step
+        // refused. Every fixture is read here, so that a file added without its tier fails the
+        // crate's own tests.
         let mut names: Vec<String> = std::fs::read_dir(fixtures())
             .expect("the fixtures")
             .map(|entry| {

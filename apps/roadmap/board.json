@@ -2858,12 +2858,12 @@
           "block": 1
         },
         {
-          "title": "Rewrite the WGSL proof suite's history before the merge, once no branch is built on it, as one pass: reword the commit messages its fourth catch-up review found wrong (steps cited by numbers that now name other steps, reviews and their findings cited by labels the citations gate cannot read, a test named for a finding it does not hold), fold each later commit's repair of an earlier one into the commit it repairs so that every commit passes the checks, split the commit that holds two logical changes and scope each commit by the part it changes, land each unviable mutant's review in the commit that creates the mutant, and restore the text of a ticked step a commit rewrote, or file the difference as a step",
+          "title": "Rewrite the WGSL proof suite's history before the merge, once no branch is built on it, as one pass: reword the commit messages its fourth deep review found wrong (steps cited by numbers that now name other steps, reviews and their findings cited by labels the citations gate cannot read, a test named for a finding it does not hold), fold each later commit's repair of an earlier one into the commit it repairs so that every commit passes the checks, split the commit that holds two logical changes and scope each commit by the part it changes, land each unviable mutant's review in the commit that creates the mutant, and restore the text of a ticked step a commit rewrote, or file the difference as a step",
           "done": false,
           "block": 1
         },
         {
-          "title": "Apply the code fixes the fourth catch-up review of the WGSL proof suite decided, each with its test first",
+          "title": "Apply the code fixes the fourth deep review of the WGSL proof suite decided, each with its test first",
           "done": false,
           "block": 1
         },
@@ -2878,12 +2878,12 @@
           "block": 1
         },
         {
-          "title": "Review the WGSL proof suite's work since its fourth catch-up review, the naga_height test-support measure included, in a full deep review",
+          "title": "Review the WGSL proof suite's work since the first pass of its fourth deep review, the naga_height test-support measure included, in that review's second pass, a full deep review",
           "done": false,
           "block": 1
         },
         {
-          "title": "Review the fixes of the fourth catch-up review of the WGSL proof suite in a light review by fresh readers",
+          "title": "Review the fixes of the fourth deep review of the WGSL proof suite in a light review by fresh readers",
           "done": false,
           "block": 1
         },
@@ -2908,7 +2908,7 @@
           "block": 1
         },
         {
-          "title": "The stack measured on Linux and Windows: Kernel::new's fixed cost and its stack a level, with lavapipe's compile on naga's thread (the Linux job) and DirectX 12's with FXC on WARP (the Windows job), recorded with their runs; the failing version of #46 step 35 (a planted kernel overflowing on 90% of its measured need, the overflow naga's thread's) run on each, FLOOR's margin over Kernel::new's fixed cost stated per platform; and, widened for the fourth catch-up review of the WGSL proof suite, Kernel::new measured as it ships, per construct and per stage, by a versioned tool, on the Mac too, reconciling the README's two stack records (each stage of naga alone at most 6.5 KB a level of an expression, the probe's path 25,693 bytes a level)",
+          "title": "The stack measured on Linux and Windows: Kernel::new's fixed cost and its stack a level, with lavapipe's compile on naga's thread (the Linux job) and DirectX 12's with FXC on WARP (the Windows job), recorded with their runs; the failing version of #46 step 35 (a planted kernel overflowing on 90% of its measured need, the overflow naga's thread's) run on each, FLOOR's margin over Kernel::new's fixed cost stated per platform; and, widened for the fourth deep review of the WGSL proof suite, Kernel::new measured as it ships, per construct and per stage, by a versioned tool, on the Mac too, reconciling the README's two stack records (each stage of naga alone at most 6.5 KB a level of an expression, the probe's path 25,693 bytes a level)",
           "done": false,
           "block": 1
         },

@@ -143,8 +143,8 @@ fn defers_to_wgsl_test_s_remedy_for_an_invalid_fixture_refused_for_its_tier() {
                  declared: declare one\"; fix its tier as wgsl-test's line says"
             ),
             "refused for a second tier, which no declaring would fix: wgsl-test's line alone \
-             says the remedy (pass 4b of the fourth deep review of the WGSL proof suite's \
-             catch-up, its finding C4b-53)",
+             says the remedy (finding C4b-53 of the fourth deep review of the WGSL proof \
+             suite)",
         ),
         (
             answer(format!("{invalid}:12 tier: x\n")),
@@ -398,10 +398,9 @@ fn requires_each_copy_identical_to_its_original() {
 
 #[test]
 fn reads_a_tier_refusal_at_a_place_of_two_numbers_or_none_alone() {
-    // A fixture per place form the tier refusal is read at or not (the light review of the
-    // fixes of the fourth deep review of the WGSL proof suite's catch-up, its finding L4-19):
-    // a place is a line and a column, each of at least one digit, then a colon; any other form
-    // is no tier refusal, its remedy the place's.
+    // A fixture per place form the tier refusal is read at or not (the light review of the fixes of
+    // the fourth deep review of the WGSL proof suite): a place is a line and a column, each of at
+    // least one digit, then a colon; any other form is no tier refusal, its remedy the place's.
     let shader = "tooling/wgsl/wgsl-test/tests/fixtures/invalid.wgsl";
     let read = |rest: &str| super::refused_for_its_tier(shader, &format!("{shader}{rest}\n"));
     let misread: Vec<(&str, bool)> = [

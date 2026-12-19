@@ -271,12 +271,11 @@ fn validate_spawned(
 }
 
 /// What `after` computes from the module naga makes of `source` and the scan's counts of it
-/// ([`Counted`]) once it is scanned within `depth` and `breadth`, parsed and validated on a thread whose stack the levels it reaches
-/// size, started by `spawn`: the one path of [`validate_within`] and
-/// [`naga_height_within`](crate::naga_height_within). The module never leaves that thread:
-/// it is dropped there, by a recursion as deep as its tree, so that a caller on a small
-/// stack is never asked for it (finding C4b-01 of pass 4b of the fourth deep review of the
-/// WGSL proof suite's catch-up).
+/// ([`Counted`]) once it is scanned within `depth` and `breadth`, parsed and validated on a thread
+/// whose stack the levels it reaches size, started by `spawn`: the one path of [`validate_within`]
+/// and [`naga_height_within`](crate::naga_height_within). The module never leaves that thread: it
+/// is dropped there, by a recursion as deep as its tree, so that a caller on a small stack is never
+/// asked for it (finding C4b-01 of the fourth deep review of the WGSL proof suite).
 ///
 /// # Errors
 ///

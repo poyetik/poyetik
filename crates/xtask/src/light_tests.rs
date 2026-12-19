@@ -1167,9 +1167,9 @@ fn runs_the_wgsl_gate(steps: &[Step]) -> bool {
 
 #[test]
 fn runs_the_wgsl_gate_when_a_shader_or_the_wgsl_tools_change_and_only_then() {
-    // #24 step 309 (pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its
-    // finding C4b-20): two seeds without a tier passed every gate the light check ran, and
-    // only a full check's WGSL gate would have refused them.
+    // #24 step 309 (finding C4b-20 of the fourth deep review of the WGSL proof suite): two seeds
+    // without a tier passed every gate the light check ran, and only a full check's WGSL gate would
+    // have refused them.
     assert!(
         runs_the_wgsl_gate(&light_steps(&BTreeSet::new(), &[], true)),
         "a shader changed"

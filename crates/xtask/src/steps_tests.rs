@@ -3105,9 +3105,9 @@ const RUNNER_MEMORY: u64 = 16_000_000_000;
 
 #[test]
 fn holds_one_wgsl_test_program_at_its_limit_within_the_runner_and_not_two() {
-    // Finding C4b-17 of pass 4b of the fourth deep review of the WGSL proof suite's catch-up: the
-    // limit bounds each test program, so the WGSL tools' mutants test one at a time, the one
-    // test thread a cap gives them; one program at the limit fits the runner, two would not.
+    // Finding C4b-17 of the fourth deep review of the WGSL proof suite: the limit bounds each test
+    // program, so the WGSL tools' mutants test one at a time, the one test thread a cap gives them;
+    // one program at the limit fits the runner, two would not.
     let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl);
     for cap in 1..=256_usize {
         // The programs the command's own arguments run at once, its jobs and its threads
@@ -3285,11 +3285,11 @@ fn matches_a_mutant_by_its_whole_name_every_regex_character_escaped() {
 
 #[test]
 fn gives_the_wgsl_tools_doc_tests_one_thread_as_their_harness_reads_it() {
-    // The WGSL tools' mutants run their tests one at a time through nextest's option, which
-    // `cargo test`, running the doc tests, refuses: their doc-test pass gives the harness its
-    // own, after the separator, so that its baseline runs (pass 4b of the fourth deep review
-    // of the WGSL proof suite's catch-up, its finding C4b-17's fix, whose doc-test pass failed its
-    // baseline on `--test-threads`).
+    // The WGSL tools' mutants run their tests one at a time through nextest's option, which `cargo
+    // test`, running the doc tests, refuses: their doc-test pass gives the harness its own, after
+    // the separator, so that its baseline runs (the fix of finding C4b-17 of the fourth deep
+    // review of the WGSL proof suite, whose doc-test pass failed its baseline on
+    // `--test-threads`).
     let missed =
         ["wgsl-test/src/fuzzing.rs:80:5: replace validate_holds -> Result<(), Broken> with Ok(())"];
     let first = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl);

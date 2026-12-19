@@ -42,9 +42,8 @@ mod tests {
 
     #[test]
     fn refuses_a_child_that_runs_no_test_of_its_name() {
-        // The light review of the fixes of the fourth deep review of the WGSL proof suite's
-        // catch-up, its nit R1-7: a child filtered on a name that matches no test ran nothing,
-        // ended normally, and its test passed.
+        // The light review of the fixes of the fourth deep review of the WGSL proof suite: a child
+        // filtered on a name that matches no test ran nothing, ended normally, and its test passed.
         let refused = std::panic::catch_unwind(|| in_child("tests::no_test_of_this_name", || ()));
         assert_eq!(
             refused
@@ -132,21 +131,20 @@ mod tests {
 
     #[test]
     fn refuses_templates_on_an_identifier_naga_reads_as_a_letter_in_a_child() {
-        // Finding M04 (A4-1) of the fourth catch-up deep review of the WGSL proof suite, reproduced
-        // by its probe: `℘` (U+2118) is XID_Start, a letter to naga's lexer, but no
-        // alphanumeric character, so a scan reading words as `char::is_alphanumeric` skipped
-        // it, missed `℘<y, z>` as a template, and let each comma reset its count. The probe's
-        // source: one left-associative chain of 1,800 segments, each 13 `+ x` and a
-        // `+ ℘<y, z>`, 25,200 operators for naga, accepted at the default depth, and naga's
-        // thread overflowed.
+        // Finding M04 (A4-1) of the fourth deep review of the WGSL proof suite, reproduced by its
+        // probe: `℘` (U+2118) is XID_Start, a letter to naga's lexer, but no alphanumeric
+        // character, so a scan reading words as `char::is_alphanumeric` skipped it, missed `℘<y,
+        // z>` as a template, and let each comma reset its count. The probe's source: one
+        // left-associative chain of 1,800 segments, each 13 `+ x` and a `+ ℘<y, z>`, 25,200
+        // operators for naga, accepted at the default depth, and naga's thread overflowed.
         refused_in_child(
             "tests::refuses_templates_on_an_identifier_naga_reads_as_a_letter_in_a_child",
             &letter_templates(),
         );
     }
 
-    /// The probe's source of finding M04 of the fourth catch-up deep review of the WGSL proof
-    /// suite: 1,800 segments, each 13 `* x` and a `* ℘<y, z>`.
+    /// The probe's source of finding M04 of the fourth deep review of the WGSL proof suite: 1,800
+    /// segments, each 13 `* x` and a `* ℘<y, z>`.
     fn letter_templates() -> String {
         let segment = format!("{} * \u{2118}<y, z>", " * x".repeat(13));
         format!(
@@ -157,9 +155,9 @@ mod tests {
 
     #[test]
     fn naga_alone_aborts_on_templates_on_a_letter_in_a_child() {
-        // The control of the test above (finding L4-10 of the light review of the fixes of that
-        // review): its own source, read by naga with no scan on a stack of 4 MiB, aborts the
-        // child, so that its refusal is known to protect a child at risk.
+        // The control of the test above (the light review of the fixes of that review): its own
+        // source, read by naga with no scan on a stack of 4 MiB, aborts the child, so that its
+        // refusal is known to protect a child at risk.
         naga_alone_aborts(
             "tests::naga_alone_aborts_on_templates_on_a_letter_in_a_child",
             letter_templates(),
@@ -167,9 +165,9 @@ mod tests {
         );
     }
 
-    /// A thread far smaller than any naga needs for a deep source, its size explicit so that
-    /// no `RUST_MIN_STACK` changes it: 256 KiB, the stack on which the pass 4b review's probe
-    /// saw naga's module, dropped there, overflow.
+    /// A thread far smaller than any naga needs for a deep source, its size explicit so that no
+    /// `RUST_MIN_STACK` changes it: 256 KiB, the stack on which the probe of the fourth deep review
+    /// of the WGSL proof suite saw naga's module, dropped there, overflow.
     const SMALL: usize = 256 << 10_u32;
 
     /// The longest chain of `if` along `else` branches `Depth::MOST` accepts, 4,223: its
@@ -218,10 +216,10 @@ mod tests {
 
     #[test]
     fn validates_the_longest_chain_from_a_small_thread_in_a_child() {
-        // Finding C4b-01 of pass 4b of the fourth deep review of the WGSL proof suite's catch-up:
-        // naga's module was handed out of naga's thread and dropped on the caller's, so that a
-        // caller on a small stack aborted on a source the scan accepts. Validated here from
-        // such a thread: all of naga's work, the drop of its tree included, is on its own.
+        // Finding C4b-01 of the fourth deep review of the WGSL proof suite: naga's module was
+        // handed out of naga's thread and dropped on the caller's, so that a caller on a small
+        // stack aborted on a source the scan accepts. Validated here from such a thread: all of
+        // naga's work, the drop of its tree included, is on its own.
         let status = in_child(
             "tests::validates_the_longest_chain_from_a_small_thread_in_a_child",
             || {
@@ -377,9 +375,9 @@ mod tests {
 
     #[test]
     fn a_recursive_walk_of_naga_s_tallest_expression_overflows_a_small_thread_in_a_child() {
-        // The control of `measures_trees_taller_than_a_recursion_would_hold`'s products (pass
-        // 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding C4b-33): a
-        // walk recursing over the same tree, on the same stack, aborts.
+        // The control of `measures_trees_taller_than_a_recursion_would_hold`'s products (finding
+        // C4b-33 of the fourth deep review of the WGSL proof suite): a walk recursing over the same
+        // tree, on the same stack, aborts.
         recursion_overflows_in_child(
             "tests::a_recursive_walk_of_naga_s_tallest_expression_overflows_a_small_thread_in_a_child",
             &returning(&chain(4_096)),

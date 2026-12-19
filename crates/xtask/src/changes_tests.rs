@@ -5121,9 +5121,9 @@ fn lists_the_untracked_files_in_batches_under_half_a_message() {
         vec![vec!["a"], vec![long.as_str()], vec!["b"]],
         "a path too long for any batch, alone, the order kept"
     );
-    // Counted in bytes, as the name says (pass 4b of the fourth deep review of the WGSL
-    // proof suite's catch-up, its finding C4b-50): two paths of `é`, two bytes each, whose
-    // 314 characters with the opening fit a batch and whose 564 bytes do not.
+    // Counted in bytes, as the name says (finding C4b-50 of the fourth deep review of the WGSL
+    // proof suite): two paths of `é`, two bytes each, whose 314 characters with the opening fit a
+    // batch and whose 564 bytes do not.
     let (first, second) = ("é".repeat(150), "é".repeat(100));
     assert_eq!(
         (
@@ -5179,10 +5179,9 @@ fn runs_every_untracked_listing_within_half_a_message() {
 
 #[test]
 fn voids_a_proof_record_of_the_wgsl_tools_when_their_copy_changed_since() {
-    // Finding V7 of the light review of the WGSL proof suite's fixes up to #46 step 6: a change to the
-    // WGSL tools' vendored copy reaches their crates (`Widening::Vendored`), so that a proof
-    // record made before it no longer proves them, and their mutants run; one made after it
-    // still does.
+    // The light review of the fixes that vendored the WGSL tools' copy of `wgpu-hal`: a change to
+    // that copy reaches their crates (`Widening::Vendored`), so that a proof record made before it
+    // no longer proves them, and their mutants run; one made after it still does.
     let change = one_line_change("tooling/wgsl/vendor/wgpu-hal/src/metal/mod.rs");
     let wgsl = crate::apart_mutants_command(crate::ApartWorkspace::Wgsl).line();
     let run = |since_commit: &str| {

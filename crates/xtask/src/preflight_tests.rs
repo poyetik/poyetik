@@ -144,10 +144,10 @@ fn checks_the_tools_and_the_platform_first() {
 
 #[test]
 fn asks_every_tool_the_preflight_requires_and_no_other() {
-    // Pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding
-    // C4b-23: the gate zipped answers asked elsewhere with the tools it requires, so that
-    // answers one short passed, the last tool never checked. It asks each itself, in the
-    // order of the tools, and no other, every command's and one part's alike.
+    // Finding C4b-23 of the fourth deep review of the WGSL proof suite: the gate zipped answers
+    // asked elsewhere with the tools it requires, so that answers one short passed, the last tool
+    // never checked. It asks each itself, in the order of the tools, and no other, every command's
+    // and one part's alike.
     use crate::ToolId::{
         Cargo, Deny, Fuzz, Git, Grep, LlvmCov, Miri, Mutants, Nextest, Nightly, Node, Pnpm,
         Prlimit, Rustc, Tar,
@@ -1088,9 +1088,9 @@ const GPU_MANIFEST_TEXT: &str = "# Why.\n[workspace]\nresolver = \"3\"\nmembers 
 
 #[test]
 fn requires_the_gpu_workspace_to_share_the_roots_development_profile() {
-    // The span the gate compares named, from the lints up to the release profile: a
-    // development profile apart is no difference in `[workspace.lints.rust]` (pass 4b of the
-    // fourth deep review of the WGSL proof suite's catch-up, its finding C4b-62).
+    // The span the gate compares named, from the lints up to the release profile: a development
+    // profile apart is no difference in `[workspace.lints.rust]` (finding C4b-62 of the fourth deep
+    // review of the WGSL proof suite).
     let lints = "crates/visual-gpu/Cargo.toml does not hold exactly the root's Cargo.toml from \
                  [workspace.lints.rust] up to, not including, [profile.release]";
     for (edited, what) in [
@@ -1755,10 +1755,10 @@ fn refuses_what_changes_how_a_runtime_runs_the_checks() {
 
 #[test]
 fn refuses_the_standard_librarys_stack_variable() {
-    // Rust's standard library sizes every thread spawned without a size from it, libtest's
-    // test threads included: set, it hides an overflow CI sees or makes one CI does not (pass
-    // 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding C4b-34). Its
-    // neighbors, the width variable and a name cut short, stay accepted.
+    // Rust's standard library sizes every thread spawned without a size from it, libtest's test
+    // threads included: set, it hides an overflow CI sees or makes one CI does not (finding C4b-34
+    // of the fourth deep review of the WGSL proof suite). Its neighbors, the width variable and a
+    // name cut short, stay accepted.
     assert_eq!(
         ["RUST_MIN_STACK", "RUST_TEST_THREADS", "RUST_MIN"].map(crate::refused_variable),
         [true, false, false]

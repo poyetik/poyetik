@@ -79,13 +79,12 @@ impl fmt::Display for Broken {
 ///
 /// `validate` over it never panics or aborts; within limits at most the defaults, derived from its
 /// length and its bytes so that every input is also tried within smaller ones, a source accepted is
-/// accepted at the defaults, and naga's own tree of it is held to the scan's counts of it (pass 4b
-/// of the fourth deep review of the WGSL proof suite's catch-up, its decided contract): each of its
-/// arenas within the bound those counts give, a name a `let` gives read as a leaf, as naga's
-/// writers read it, its chains of `if` along their `else` branches within the bound its `else`
-/// blocks give (`chain_bound`).
-/// One run of naga within the limits, the one that measures, so that a source is read twice in
-/// all.
+/// accepted at the defaults, and naga's own tree of it is held to the scan's counts of it (the
+/// decided contract of the fourth deep review of the WGSL proof suite): each of its arenas within
+/// the bound those counts give, a name a `let` gives read as a leaf, as naga's writers read it, its
+/// chains of `if` along their `else` branches within the bound its `else` blocks give
+/// (`chain_bound`). One run of naga within the limits, the one that measures, so that a source is
+/// read twice in all.
 ///
 /// # Errors
 ///
@@ -153,9 +152,8 @@ const fn limit(value: u32, largest: u32) -> Option<u32> {
 /// The longest chain of `if` along `else` branches naga's tree of `source` may hold within `depth`:
 /// the depth's links of `else if`, the first `if`, and one `if` in each `else` block the source may
 /// open ([`else_blocks`]), at most one for each brace naga nests but the body's, so never past the
-/// depth's links and [`UNLINKED_IFS`] (pass 4b of the fourth deep review of the WGSL proof suite's
-/// catch-up, its finding C4b-07: the depth's bound alone has a slack the oracle cannot fail on at
-/// the depths it tries).
+/// depth's links and [`UNLINKED_IFS`] (finding C4b-07 of the fourth deep review of the WGSL proof
+/// suite: the depth's bound alone has a slack the oracle cannot fail on at the depths it tries).
 pub(crate) fn chain_bound(source: &str, depth: Depth) -> u32 {
     let blocks = else_blocks(source).min(UNLINKED_IFS.saturating_sub(1));
     links_within(depth.levels())

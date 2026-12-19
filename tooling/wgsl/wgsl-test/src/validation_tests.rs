@@ -523,19 +523,19 @@ fn index_chain(count: usize) -> String {
 
 #[test]
 fn compiles_the_deepest_index_chain_naga_parses_as_its_backend_does() {
-    // naga's parser stops at a recursion of 200 (naga 30.0.2, `Parser::track_recursion`), so
-    // that no chain of nested indices reaches the depth's limit: the deepest it parses, two
-    // levels of its tree an index (finding M05 of the fourth catch-up deep review of the WGSL
-    // proof suite), compiled and run by the backend's own compiler; one more refused by naga's
-    // parse. So #46 step 36 measures this chain, never one at the limit of `Depth::DEFAULT` or
-    // a deeper depth, which naga refuses before any back end sees it.
+    // naga's parser stops at a recursion of 200 (naga 30.0.2, `Parser::track_recursion`), so that
+    // no chain of nested indices reaches the depth's limit: the deepest it parses, two levels of
+    // its tree an index (finding M05 of the fourth deep review of the WGSL proof suite), compiled
+    // and run by the backend's own compiler; one more refused by naga's parse. So #46 step 36
+    // measures this chain, never one at the limit of `Depth::DEFAULT` or a deeper depth, which naga
+    // refuses before any back end sees it.
     let deepest = (1..=200_usize)
         .take_while(|&count| validate(&index_chain(count)).is_ok())
         .last()
         .expect("a chain naga parses");
-    // The chain's own height, and naga's refusal of one more whole (the light review of the
-    // fixes of the fourth deep review of the WGSL proof suite's catch-up, its nit R2-5): 197
-    // indices in this kernel, at naga 30.0.2.
+    // The chain's own height, and naga's refusal of one more whole (the light review of the fixes
+    // of the fourth deep review of the WGSL proof suite): 197 indices in this kernel, at naga
+    // 30.0.2.
     assert_eq!(deepest, 197, "the deepest chain naga parses");
     assert_eq!(
         validate(&index_chain(deepest + 1)).map_err(|refused| refused.to_string()),

@@ -3356,9 +3356,9 @@ fn mutates_a_crate_or_a_file_of_a_workspace_in_copies_alone() {
 
 #[test]
 fn says_that_mutants_changed_mutates_a_changed_workspace_apart_whole() {
-    // Pass 4b of the fourth deep review of the WGSL proof suite's catch-up, its finding
-    // C4b-25: the usage said the changed lines only, not widened, where a workspace apart
-    // that changed is mutated whole, as the run itself says once started.
+    // Finding C4b-25 of the fourth deep review of the WGSL proof suite: the usage said the changed
+    // lines only, not widened, where a workspace apart that changed is mutated whole, as the run
+    // itself says once started.
     let usage = USAGE.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
         usage.contains(

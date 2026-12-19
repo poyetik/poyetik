@@ -1237,7 +1237,7 @@ fn shares_a_cap_among_the_jobs_of_a_mutation_run_alone() {
 #[test]
 fn gives_each_workspace_apart_s_mutants_the_whole_cap_as_one_job() {
     // One job each; the GPU workspace's tests take the whole cap, the WGSL tools' one thread
-    // (finding C4b-17 of pass 4b of the fourth deep review of the WGSL proof suite's catch-up).
+    // (finding C4b-17 of the fourth deep review of the WGSL proof suite).
     let width = |cmd: &Cmd| crate::width(cmd, threads(6)).get();
     for (workspace, tests) in [
         (crate::ApartWorkspace::Gpu, 6),

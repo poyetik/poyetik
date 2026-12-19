@@ -19,10 +19,10 @@ fn read(source: &str) -> Result<Tier, String> {
 const FORMS: &str = "write one line of \"// tier: exact\", \"// tier: measured\" or \
                      \"// tier: not-guaranteed\" in the comments that open the file";
 
-/// What the reader says of `written`, a tier named where no declaration can be, for `cause`:
-/// each cause its own words, all the forms the remedy (pass 4b of the fourth deep review of
-/// the WGSL proof suite's catch-up, its finding C4b-26: every one read "declares no tier",
-/// quoting a line in the very form the remedy asked for).
+/// What the reader says of `written`, a tier named where no declaration can be, for `cause`: each
+/// cause its own words, all the forms the remedy (finding C4b-26 of the fourth deep review of the
+/// WGSL proof suite: every one read "declares no tier", quoting a line in the very form the remedy
+/// asked for).
 fn misplaced(at: &str, written: &str, cause: Misplaced) -> String {
     let said = match cause {
         Misplaced::OtherForm => "names a tier in a comment other than a `//` line",
@@ -106,12 +106,12 @@ fn reads_prose_about_tiers_as_no_declaration() {
 
 #[test]
 fn refuses_each_near_declaration_at_its_line() {
-    // Finding A7 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps
-    // 35 and 46), whose decided disposition is a refusal of each near form (finding L4-14 of
-    // the light review of the fixes of the fourth catch-up review of the WGSL proof suite): a
-    // comment whose first word, or the word after `proof`, is `tier` or `tiers`, then an `=`,
-    // a colon or a tier's name, means a declaration, and is refused as malformed, alone or
-    // beside a valid line, rather than read as prose.
+    // Finding A7 of the deep review of the WGSL proof suite's tier and stack sizing (#46 steps 35
+    // and 46), whose decided disposition is a refusal of each near form (the light review of the
+    // fixes of the fourth deep review of the WGSL proof suite): a comment whose first word, or the
+    // word after `proof`, is `tier` or `tiers`, then an `=`, a colon or a tier's name, means a
+    // declaration, and is refused as malformed, alone or beside a valid line, rather than read as
+    // prose.
     for near in [
         "tier = exact",
         "tier=exact",
