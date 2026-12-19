@@ -1058,7 +1058,12 @@ pub const REFUSED_VARIABLE_PREFIXES: [&str; 5] = [
 /// refused by their prefix, `NODE_`, but the reviewed `NODE_VARIABLE_EXCEPTIONS`. The
 /// runtimes covered: Node.js, npm, pnpm and wgpu ([`REFUSED_RUNTIME_PREFIXES`]), and Rust's
 /// standard library at run time; the Rust toolchain's variables are [`REFUSED_VARIABLES`]
-/// and [`REFUSED_VARIABLE_PREFIXES`].
+/// and [`REFUSED_VARIABLE_PREFIXES`]. Rust's other run-time variables are accepted, none
+/// deciding a pass or a fail under the checks' commands: the standard library's
+/// `RUST_BACKTRACE` and `RUST_LIB_BACKTRACE` change only what a panic prints, libtest's
+/// `RUST_TEST_NOCAPTURE` only what a test shows, and its `RUST_TEST_SHUFFLE`,
+/// `RUST_TEST_SHUFFLE_SEED` and `RUST_TEST_TIME_*` take effect only under
+/// `-Zunstable-options` or `--ensure-time`, which no check passes.
 pub const REFUSED_RUNTIME_VARIABLES: [(&str, &str, &str); 7] = [
     (
         "NODE_OPTIONS",

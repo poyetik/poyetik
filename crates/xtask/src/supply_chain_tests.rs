@@ -620,7 +620,7 @@ fn derives_the_gpu_workspace_policy_from_the_root_one() {
     assert_eq!(
         crate::supply_chain_gate(&texts, &[]),
         failed(
-            "the supply-chain configuration: crates/visual-gpu/deny.toml:56: `# an exception added`, where xtask's `gpu_deny_config` has an empty line: the file is xtask's, so a change of its policy (an exception included) is a change of xtask"
+            "the supply-chain configuration: crates/visual-gpu/deny.toml:57: `# an exception added`, where xtask's `gpu_deny_config` has an empty line: the file is xtask's, so a change of its policy (an exception included) is a change of xtask"
         ),
         "names the GPU workspace's file and what xtask derives"
     );
@@ -653,7 +653,7 @@ fn derives_the_wgsl_tools_policy_from_the_root_one() {
     assert_eq!(
         crate::supply_chain_gate(&texts, &[]),
         Err(Failure {
-            summary: "the supply-chain configuration: tooling/wgsl/deny.toml:55: `# an exception \
+            summary: "the supply-chain configuration: tooling/wgsl/deny.toml:56: `# an exception \
                       added`, where xtask's `wgsl_deny_config` has an empty line: the file is \
                       xtask's, so a change of its policy (an exception included) is a change of \
                       xtask"
