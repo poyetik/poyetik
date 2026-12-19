@@ -182,7 +182,9 @@ const fn block_cause(continued: bool) -> Misplaced {
 /// The pieces of the comment `written` that may name a tier, each with the byte it starts
 /// at: the comment from its first character that is not a blank, then from each `//` or `/*`
 /// inside it, so that `/* see // tier: exact */` names one. Each piece's text drops its
-/// leading markers (`/`, `*`, `!`) and blanks, as a doc comment's ` * ` would.
+/// leading markers (`/`, `*`, `!`) and blanks, as a doc comment's ` * ` would. No marker
+/// starts before the first character that is not a blank, and one starting there is that
+/// start once more, which `dedup` drops.
 fn pieces(written: &str) -> Vec<(usize, &str)> {
     let first = written.len().saturating_sub(written.trim_start().len());
     let mut starts = vec![first];
@@ -190,8 +192,7 @@ fn pieces(written: &str) -> Vec<(usize, &str)> {
         written
             .match_indices("//")
             .chain(written.match_indices("/*"))
-            .map(|(at, _)| at)
-            .filter(|&at| at > first),
+            .map(|(at, _)| at),
     );
     starts.sort_unstable();
     starts.dedup();
