@@ -166,3 +166,13 @@ pub(crate) fn at_the_limit() -> [(&'static str, String); 8] {
         ),
     ]
 }
+
+/// The longest chain of `if` along their `else` branches that naga's tree of a source within
+/// `depth` holds ([`NagaHeight::if_chain`](crate::NagaHeight::if_chain)), exactly: a quarter
+/// of the depth, rounded down, as links of `else if`, and one `if` more for each brace naga
+/// lets nest, the `if`s no link pays for, as `else { if … }`, which naga's tree does not tell
+/// from `else if` and the scan bounds by its braces, the innermost a short-circuit `&&` or
+/// `||`.
+pub(crate) const fn if_chain_within(depth: crate::Depth) -> u32 {
+    crate::depth::links_within(depth.levels()).saturating_add(crate::depth::UNLINKED_IFS)
+}

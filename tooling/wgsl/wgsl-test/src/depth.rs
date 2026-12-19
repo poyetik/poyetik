@@ -70,17 +70,6 @@ impl Depth {
         self.0
     }
 
-    /// The longest chain of `if` along their `else` branches that naga's tree of a source
-    /// within this depth holds ([`NagaHeight::if_chain`](crate::NagaHeight::if_chain)),
-    /// exactly: a quarter of the depth, rounded down, as links of `else if`, and one `if` more
-    /// for each brace naga lets nest, the `if`s no link pays for, as `else { if … }`, which
-    /// naga's tree does not tell from `else if` and the scan bounds by its braces, the
-    /// innermost a short-circuit `&&` or `||`.
-    #[must_use]
-    pub const fn if_chain(self) -> u32 {
-        links_within(self.0).saturating_add(UNLINKED_IFS)
-    }
-
     /// The most stack naga's thread is given for a source within this depth, in bytes: the
     /// levels of a source at every limit of it at once (`Stack::ceiling`, crate-private),
     /// about three times its levels and 254 more for its braces, 64 KiB each. A source is

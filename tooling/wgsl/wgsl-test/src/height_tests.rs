@@ -724,7 +724,7 @@ fn reaches_the_longest_chain_a_depth_allows() {
             (
                 naga_height_within(&chain(125, links), depth, Breadth::DEFAULT)
                     .map(NagaHeight::if_chain),
-                depth.if_chain(),
+                crate::tests::if_chain_within(depth),
             ),
             (Ok(longest), longest),
             "at {levels} levels: reached, and the bound"
@@ -758,7 +758,7 @@ fn reaches_the_longest_chain_a_depth_allows() {
 
 #[test]
 fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
-    // `Depth::if_chain`: a quarter of the depth, rounded down, as `else if`, and 127 (the
+    // `if_chain_within`: a quarter of the depth, rounded down, as `else if`, and 127 (the
     // first `if`, 125 `else` blocks, a short-circuit), at every residue of four and at both
     // ends, typed as derived.
     for (levels, longest) in [
@@ -774,7 +774,11 @@ fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
         (16_384, 4_223),
     ] {
         let depth = Depth::at_most(levels).expect("a depth");
-        assert_eq!(depth.if_chain(), longest, "at {levels} levels");
+        assert_eq!(
+            crate::tests::if_chain_within(depth),
+            longest,
+            "at {levels} levels"
+        );
     }
     // Why the braces count (finding D16-n4 of the fourth catch-up deep review of the WGSL
     // proof suite, its bound widened): naga's tree cannot tell `else { if … }` from `else if`,
@@ -789,7 +793,10 @@ fn bounds_the_chains_by_the_links_of_the_depth_and_naga_s_braces() {
     let measured = naga_height_within(&source, sixteen, Breadth::DEFAULT).map(NagaHeight::if_chain);
     assert_eq!(measured, Ok(10), "accepted, a chain of 10");
     assert_eq!(
-        (16_u32 / 4 < 10, 10_u32 <= sixteen.if_chain()),
+        (
+            16_u32 / 4 < 10,
+            10_u32 <= crate::tests::if_chain_within(sixteen)
+        ),
         (true, true),
         "past a quarter of the depth, within the bound"
     );

@@ -291,7 +291,10 @@ fn bounds_a_source_s_chain_by_its_else_blocks_at_most_as_the_depth() {
     for (blocks, bound) in [(125_usize, 127_u32), (126, 128), (127, 128), (400, 128)] {
         let source = "else { ".repeat(blocks);
         assert_eq!(chain_bound(&source, depth(4)), bound, "{blocks} blocks");
-        assert!(bound <= depth(4).if_chain(), "within the depth's bound");
+        assert!(
+            bound <= crate::tests::if_chain_within(depth(4)),
+            "within the depth's bound"
+        );
     }
 }
 
