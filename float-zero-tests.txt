@@ -1,7 +1,9 @@
-# Float tests of the shipped WebAssembly modules that a host flushing subnormal numbers
-# could answer otherwise, each reviewed: `cargo xtask check`'s zero tests gate
-# (`zero_tests_gate`, crates/xtask/src/float_zero.rs) reads them from the IR of the modules
-# and refuses any not listed here, a count that changed and a review left stale.
+# The shipped WebAssembly modules' comparisons of a float with a zero, a subnormal or the
+# smallest normal, and their class tests of a zero or a subnormal, each reviewed: `cargo xtask
+# check`'s zero tests gate (`zero_tests_gate`, crates/xtask/src/float_zero.rs) reads them from
+# the IR of the modules and refuses any not listed here, a count that changed and a review left
+# stale; the register names gate (`register_names_gate`) holds the paths and names each reason
+# cites to what exists, as its doc says.
 #
 # Form: <function> | <predicate> | <kind> | <count> -- <reason>, the count the most any
 # one module holds; the reason says why the operand is never subnormal there, or why
@@ -48,7 +50,7 @@
 <serde_json::de::Deserializer<serde_json::read::StrRead>>::f64_from_parts | is.fpclass 240 | class | 2 -- a class test asking zero or subnormal of either sign (mask 240): a host that flushes its operand turns a subnormal into a zero, of the same class, so every host answers alike
 audio_core::math::limiter::frames | oge | zero | 1 -- `rounded_count`'s `rounded >= 0` on the output of `libm::round`, a whole number, never subnormal
 audio_core::math::limiter::rest_frames | oge | zero | 1 -- `rounded_count`'s `rounded >= 0` on the output of `libm::round`, a whole number, never subnormal
-libm::math::floor::floor | oeq | zero | 1 -- `x == 0` for `x` in (-1, 0): the oscillator's cycles per frame, a frequency taken as a parameter (zero or at least 2^-126) over a rate of at most 384 kHz, normal in binary64, and `rem_pio2_large`'s inlined floor below
+libm::math::floor::floor | oeq | zero | 1 -- `x == 0` for `x` in (-1, 0): the oscillator's cycles per frame, a frequency taken as a parameter (zero or at least 2^-126) over a rate of at most 384 kHz, normal in binary64, and `libm::math::rem_pio2_large::rem_pio2_large`'s inlined floor below
 libm::math::rem_pio2::rem_pio2 | oeq | zero | 1 -- a chunk of the argument's 24-bit split, a whole number from 0 to 2^24, on the path for arguments of 2^20 pi/2 and more, which the engine never takes (its sines and cosines take at most 2 pi)
 libm::math::rem_pio2_large::rem_pio2_large | oeq | zero | 2 -- `z == 0` on sums of products of 24-bit whole chunks, on the path for arguments of 2^20 pi/2 and more, which the engine never takes (its sines and cosines take at most 2 pi)
 libm::math::sqrt::sqrt | oeq | zero | 1 -- `x == 0`: the square root of the Kaiser window's `1 - ratio^2`, `ratio` at most 1, so zero or at least 2^-53, computed as the limiter is built

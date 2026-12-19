@@ -92,6 +92,20 @@ fn tells_each_constant_apart() {
 }
 
 #[test]
+fn leaves_a_comparison_of_two_values_to_the_flush_points_and_the_host_mode_laws() {
+    // Finding A1 of the fifth catch-up review of xtask and CI: the gate reads comparisons
+    // with a zero, a subnormal or the smallest normal and class tests of a zero or a
+    // subnormal, never a comparison of two values, though a flush can change its answer when
+    // either is subnormal. Excluded on purpose: decision 11's flush points keep the stored
+    // values out of the subnormal range, and the host-mode laws compare the state across
+    // hosts.
+    for kind in ["float", "double"] {
+        let ir = format!("define void @f() {{\n  %c = fcmp olt {kind} %a, %b\n}}\n");
+        assert_eq!(float_tests(&ir), Ok(Vec::new()), "{kind}");
+    }
+}
+
+#[test]
 fn takes_a_test_of_not_a_number_or_a_constant_answer_for_no_value_comparison() {
     for predicate in ["false", "ord", "uno", "true"] {
         let ir =
@@ -168,6 +182,22 @@ fn refused(body: &str, why: &str) {
 }
 
 #[test]
+fn passes_over_a_declaration_and_metadata_holding_fcmp() {
+    // Finding A2 of the fifth catch-up review of xtask and CI: every other line holding
+    // `fcmp` is refused, these two hold no instruction.
+    let ir = "declare i1 @llvm.experimental.constrained.fcmp.f64(double, double, metadata, \
+              metadata)\n\
+              define void @f() {\n\
+              \x20 call void @fcmp_helper()\n\
+              \x20 %r = call i1 @a.fcmp_bits(double %x)\n\
+              \x20 ret void\n\
+              }\n\
+              !7 = !DISubprogram(name: \"fcmp_bits\", scope: !1)\n";
+    // A name holding `fcmp` is no comparison either.
+    assert_eq!(float_tests(ir), Ok(Vec::new()));
+}
+
+#[test]
 fn refuses_every_instruction_it_does_not_read() {
     for (body, why) in [
         (
@@ -189,6 +219,19 @@ fn refuses_every_instruction_it_does_not_read() {
         ),
         (
             "  %c = select i1 fcmp (float 1.0, float 2.0), i1 0, i1 1",
+            "an fcmp that is not an instruction the gate reads",
+        ),
+        // Finding A2 of the fifth catch-up review of xtask and CI: the constrained
+        // comparisons, quiet and signaling, hold `fcmp` with no space after it, and were
+        // skipped.
+        (
+            "  %c = call i1 @llvm.experimental.constrained.fcmp.f64(double %x, double \
+             0.000000e+00, metadata !\"olt\", metadata !\"fpexcept.strict\")",
+            "an fcmp that is not an instruction the gate reads",
+        ),
+        (
+            "  %c = call i1 @llvm.experimental.constrained.fcmps.f32(float %x, float \
+             0.000000e+00, metadata !\"oeq\", metadata !\"fpexcept.strict\")",
             "an fcmp that is not an instruction the gate reads",
         ),
         (

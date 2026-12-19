@@ -406,7 +406,12 @@ pub(crate) fn changed_entries(changelog: &str) -> Vec<(usize, Vec<String>)> {
 /// take them for one change.
 ///
 /// Entries of two changes of one function have opened alike for fewer, the copies a rebase
-/// kept for many more (the cases of its tests, taken from the history of the changelog).
+/// kept for more (the cases of its tests, taken from the history of the changelog).
+/// Measured on 2026-12-18 over every pair of entries of each released section of the
+/// changelog of version 0.41.0, across their kinds as the gate reads them: the longest
+/// opening two entries share is 7 words, in 0.22.0 and in 0.38.0, and the copy a rebase kept
+/// opens with 10 words alike. Like [`SAME_RUN`]'s, that measurement cannot be redone as it
+/// was made: its script was never versioned.
 pub const SAME_OPENING: usize = 8;
 
 /// The code spans two entries of `[Unreleased]` cite alike for [`duplicate_entries_gate`]
@@ -420,12 +425,15 @@ pub const SAME_NAMES: usize = 3;
 /// The run of consecutive words two entries of `[Unreleased]` share for
 /// [`duplicate_entries_gate`] to take them for one change, wherever it stands in each.
 ///
-/// Measured on 2026-11-20 over every pair of entries of each section of the changelog: the
-/// pair a block kept (one sentence in an added entry and in its breaking rewrite) shares
-/// 31 words, while the closest distinct pairs of `[Unreleased]` share 13, 12 and 10, and
-/// those of 0.7.0 and 0.6.0 at most 8 and 7: 16 refuses the first with a margin above all
-/// the others.
-pub const SAME_RUN: usize = 16;
+/// Measured on 2026-12-18 over every pair of entries of each released section of the
+/// changelog of version 0.41.0, across their kinds as the gate reads them: the pair a block
+/// kept (one sentence in an added entry and in its breaking rewrite) shares 31 words, while
+/// the longest runs two distinct entries share are 18 words, in 0.1.0 (two entries of one
+/// rule applied to two tools), then 15, in 0.9.0 and in 0.1.0. 20, decided on 2026-12-10
+/// between 18 and 31, refuses the first with a margin above all the others. That measurement
+/// cannot be redone as it was made: the script that made it was never versioned, and no test
+/// recomputes it; a measure of a later changelog is a new measurement.
+pub const SAME_RUN: usize = 20;
 
 /// The kinds of change of Keep a Changelog, the headings `### <kind>` of `[Unreleased]`.
 pub const CHANGE_KINDS: [&str; 6] = [
@@ -694,11 +702,18 @@ pub(crate) const NOT_COMPATIBLE: [&[&str]; 4] = [
     &["backwards-compatible"],
 ];
 
-/// The words that deny a compatibility of [`NOT_COMPATIBLE`]: "not", "no longer", and the
-/// `t` an apostrophe splits off "n't" ("isn't", "is no longer", "is not").
+/// The words that deny a compatibility of [`NOT_COMPATIBLE`], or a phrasing of
+/// [`BREAKING_PHRASES`] they come right before: "not", "no longer", and the `t` an
+/// apostrophe, straight or typographic, splits off "n't" ("isn't", "is no longer", "is
+/// not"). What may part a denial from the phrasing, and its words from each other, is
+/// [`says_it_breaks`]' rule.
 pub(crate) const DENIALS: [&[&str]; 3] = [&["not"], &["no", "longer"], &["t"]];
 
-/// `entry` with what it quotes blanked out: the text of each code span and of each quotation,
+/// What [`unquoted`] leaves in place of a code span or a quotation: neither a word nor a
+/// space, so that what it quoted still stands between the words around it.
+const QUOTED: char = '\u{1}';
+
+/// `entry` with what it quotes replaced by [`QUOTED`]: the text of each code span and of each quotation,
 /// between straight quotes (`"`) or typographic ones (`“` and `”`, `‘` and `’`), which names or
 /// cites words rather than saying them (the footer `BREAKING CHANGE:`, the phrasing "a
 /// breaking change"). A code span is read as Markdown reads it, a backslash before a backtick
@@ -729,7 +744,7 @@ fn unquoted(entry: &str) -> String {
             .and_then(<[_]>::split_first)
             .map(|(_, after)| after);
         if let Some(after) = after {
-            kept.push(' ');
+            kept.push(QUOTED);
             rest = after;
         } else {
             kept.extend(first);
@@ -749,24 +764,86 @@ fn unpaired(entry: &str) -> bool {
 /// Whether `entry` marks itself breaking inside a sentence: the words of its prose (what
 /// [`unquoted`] keeps), in lower case and across the lines it is wrapped on (a word holds
 /// letters, digits, `-` and `_`, so that a name such as `breaking_names_gate` is one word,
-/// its emphasis `_` dropped at its ends), hold a phrasing of [`BREAKING_PHRASES`], or one of
-/// [`DENIALS`] then one of [`NOT_COMPATIBLE`].
+/// its emphasis `_` dropped at its ends), hold a phrasing of [`BREAKING_PHRASES`] that no
+/// one of [`DENIALS`] comes right before, or one of [`NOT_COMPATIBLE`] that one comes right
+/// before.
+///
+/// A denial comes right before a phrasing when only whitespace, line breaks included, and
+/// emphasis (`*`, `_`) part its words from each other and from the phrasing, and its `t`
+/// follows an apostrophe alone, straight or typographic: "is not a breaking change", "is
+/// *not* a breaking change" and "isn't a breaking change" claim nothing; "is not, however,
+/// a breaking change", "not `Plan`: a breaking change" and "no `x` longer a breaking
+/// change" claim one, as do "is not backward compatible" and "isn't backward-compatible".
 fn says_it_breaks(entry: &str) -> bool {
     let lower = unquoted(entry).to_ascii_lowercase();
-    let words: Vec<&str> = lower
-        .split(|character: char| {
-            !(character.is_ascii_alphanumeric() || character == '-' || character == '_')
+    // Each word with where it starts and ends in `lower`.
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut start = None;
+    for (at, character) in lower.char_indices().chain([(lower.len(), ' ')]) {
+        let inside = character.is_ascii_alphanumeric() || character == '-' || character == '_';
+        match (inside, start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                spans.push((from, at));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    let located: Vec<(&str, usize, usize)> = spans
+        .into_iter()
+        .filter_map(|(from, to)| {
+            let raw = lower.get(from..to)?;
+            let word = raw.trim_matches('_');
+            let lead = raw.len().saturating_sub(raw.trim_start_matches('_').len());
+            let begin = from.saturating_add(lead);
+            (!word.is_empty()).then(|| (word, begin, begin.saturating_add(word.len())))
         })
-        .map(|word| word.trim_matches('_'))
-        .filter(|word| !word.is_empty())
         .collect();
-    let holds = |phrase: &[&str]| words.windows(phrase.len()).any(|run| run == phrase);
-    BREAKING_PHRASES.iter().any(|phrase| holds(phrase))
-        || DENIALS.iter().any(|denial| {
-            NOT_COMPATIBLE
-                .iter()
-                .any(|phrase| holds(&[*denial, phrase].concat()))
+    let words: Vec<&str> = located.iter().map(|(word, _, _)| *word).collect();
+    // What stands between the word at `at` and the one before it.
+    let gap = |at: usize| {
+        at.checked_sub(1)
+            .and_then(|before| located.get(before))
+            .zip(located.get(at))
+            .and_then(|((_, _, end), (_, begin, _))| lower.get(*end..*begin))
+    };
+    // Whether only whitespace and emphasis stand there.
+    let blank = |at: usize| {
+        gap(at).is_some_and(|between| {
+            between
+                .chars()
+                .all(|character| character.is_whitespace() || matches!(character, '*' | '_'))
         })
+    };
+    // Whether one of DENIALS comes right before the word at `at`, by the rule of the doc.
+    let denied = |at: usize| {
+        DENIALS.iter().any(|denial| {
+            at.checked_sub(denial.len()).is_some_and(|from| {
+                words.get(from..at).is_some_and(|before| before == *denial)
+                    && (from.saturating_add(1)..=at).all(blank)
+                    && (*denial != ["t"]
+                        || gap(from).is_some_and(|mark| ["'", "\u{2019}"].contains(&mark)))
+            })
+        })
+    };
+    // A phrasing of BREAKING_PHRASES no denial comes right before: "not a breaking change"
+    // claims nothing.
+    let claims = |phrase: &[&str]| {
+        words
+            .windows(phrase.len())
+            .enumerate()
+            .any(|(at, run)| run == phrase && !denied(at))
+    };
+    // A compatibility of NOT_COMPATIBLE a denial comes right before.
+    let incompatible = |phrase: &[&str]| {
+        words
+            .windows(phrase.len())
+            .enumerate()
+            .any(|(at, run)| run == phrase && denied(at))
+    };
+    BREAKING_PHRASES.iter().any(|phrase| claims(phrase))
+        || NOT_COMPATIBLE.iter().any(|phrase| incompatible(phrase))
 }
 
 /// Checks that every entry of `[Unreleased]` that says it breaks opens in one of the two
@@ -797,8 +874,8 @@ pub fn breaking_spellings_gate(changelog: &str) -> Result<(), Failure> {
             if unpaired(&entry) {
                 return Some(format!(
                     "{CHANGELOG}:{line}: an entry holds an odd count of straight quotes (`\"`), \
-                     which pair from one to the next: write an inch as `12-inch` or in a code \
-                     span, or close the quotation"
+                     which pair from one to the next: write an inch as `12-inch`, close the \
+                     quotation, or name a lone quote in words, a double quote"
                 ));
             }
             let lower = entry.to_ascii_lowercase();

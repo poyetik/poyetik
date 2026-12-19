@@ -280,8 +280,9 @@ pub fn source_kinds_gate(paths: &[String]) -> Result<(), Failure> {
         .filter_map(|path| {
             if OUTPUT_SUFFIXES.iter().any(|suffix| path.ends_with(suffix)) {
                 Some(format!(
-                    "{path}: a file a run writes (a coverage profile), never a source: delete it, \
-                     then stage its removal (see: git add -- {path})"
+                    "{path}: a file a run writes (a coverage profile), never a source: remove it \
+                     and its entry in the index (see: git rm --force -- ':/{}')",
+                    path.replace('\'', r"'\''")
                 ))
             } else if source_kinds().any(|kind| pathspec_matches(kind.pattern, path)) {
                 None

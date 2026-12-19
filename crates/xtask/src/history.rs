@@ -1,11 +1,18 @@
 //! The history gates: pinned commits, the history of the branch, and the pre-push gate.
+//!
+//! Git's listings are split on the bytes `0x1e` and `0x1f` (`--format=%x1e%H%x1f%B`): a
+//! message holding them, which only a deliberate evasion writes and which cannot change what
+//! the engine computes, is outside the gates' scope (CLAUDE.md, "A gate guards against honest
+//! mistakes"), and no code refuses it.
 
 use alloc::collections::BTreeMap;
 
 use crate::{
     actions::is_deletion,
     commit_citations::CITATIONS_SINCE,
-    commits::{CI_MARKER_EXEMPT, SCOPES_SINCE, ci_marker, conventional},
+    commits::{
+        CI_MARKER_EXEMPT, SCOPES_SINCE, SKIP_MARKER_EXEMPT, ci_marker, conventional, skip_marker,
+    },
     proof_record::{TreeView, unclean},
     release::CHANGELOG,
     steps::{Cmd, Dir, Failure, verdict},
@@ -33,7 +40,7 @@ pub const BREAKING_ENTRY: &str = "- **Breaking";
 
 /// The commits the history gate is pinned to, each with the constant naming it:
 /// [`SCOPES_SINCE`], [`CHANGELOG_SINCE`], [`BREAKING_SINCE`], [`CITATIONS_SINCE`], then
-/// each of [`CI_MARKER_EXEMPT`].
+/// each of [`CI_MARKER_EXEMPT`] and of [`SKIP_MARKER_EXEMPT`].
 ///
 /// Each must be a commit of `main` ([`pins_gate`]): a branch's commits may be rewritten
 /// before its merge (a fix folded in, its version commit made again on top), so a pin to a
@@ -49,6 +56,7 @@ pub fn history_pins() -> Vec<(&'static str, &'static str)> {
     ]
     .into_iter()
     .chain(CI_MARKER_EXEMPT.map(|hash| ("CI_MARKER_EXEMPT", hash)))
+    .chain(SKIP_MARKER_EXEMPT.map(|hash| ("SKIP_MARKER_EXEMPT", hash)))
     .collect()
 }
 
@@ -302,6 +310,10 @@ pub fn history_gate(messages: &str, files: &str, scoped: &str) -> Result<(), Fai
             problems.push(format!("commit {}: {}", short(hash), failure.summary));
         }
         if let Some(problem) = ci_marker(message).filter(|_| !CI_MARKER_EXEMPT.contains(&hash)) {
+            problems.push(format!("commit {}: {problem}", short(hash)));
+        }
+        if let Some(problem) = skip_marker(message).filter(|_| !SKIP_MARKER_EXEMPT.contains(&hash))
+        {
             problems.push(format!("commit {}: {problem}", short(hash)));
         }
         let unrecorded = touched

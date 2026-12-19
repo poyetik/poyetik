@@ -2013,6 +2013,42 @@ fn constructor_rules() -> Vec<Rule> {
     )]
 }
 
+/// The rules of the gates the zero tests gate rests on: the names of its register's reasons,
+/// the crate kinds of the modules' crates.
+fn zero_tests_footing_rules() -> Vec<Rule> {
+    vec![
+        (
+            // Finding A3 of the fifth catch-up review of xtask and CI.
+            "module_crate_types_gate",
+            Action::MembershipGate,
+            "step: bindings/audio-wasm/Cargo.toml:7: `crate-type = [\"cdylib\"]` names a crate type in another form: declare `crate-type = [\"cdylib\", \"rlib\"]` under `[lib]`, the one form read, since the zero tests gate reads the IR of each crate of a module, which cargo builds without LTO for a crate of both kinds",
+            |fake| {
+                swap(
+                    fake,
+                    "bindings/audio-wasm/Cargo.toml",
+                    "crate-type = [\"cdylib\", \"rlib\"]",
+                    "crate-type = [\"cdylib\"]",
+                );
+            },
+        ),
+        (
+            // Finding A8 of the fifth catch-up review of xtask and CI: the reasons of the
+            // zero tests register were read by no names gate.
+            "register_names_gate",
+            Action::RegisterNamesGate,
+            "step: float-zero-tests.txt:2: the reason names `gone_law`, which no tracked code holds (an identifier in Rust, any word in a script): name what the code holds now",
+            |fake| {
+                put(fake, "crates/a/src/law.rs", "fn held_law() {}\n");
+                add(
+                    fake,
+                    crate::float_zero::ZERO_TESTS_REGISTER,
+                    "<a::B<c::D>>::e::<128> | oeq | zero | 1 -- `held_law` and `gone_law`\n",
+                );
+            },
+        ),
+    ]
+}
+
 /// The rules of the gates over typed lists, registers, git, kinds of files and wordings.
 fn register_and_list_rules() -> Vec<Rule> {
     vec![
@@ -2145,7 +2181,7 @@ fn hint_rules() -> Vec<Rule> {
         (
             "runnable_hints_gate",
             Action::RunnableHintsGate,
-            "step: a.rs:1: the hint `%see%git checkout b)` is no git command a hint may name: write one of git checkout HEAD --, git restore --worktree --, git add --, git add --force --, git add --renormalize --, then its paths, or one of git -C \"$(git rev-parse --show-toplevel)\" update-index, git -C \"$(git rev-parse --show-toplevel)\" check-attr, git diff, git log, git rev-parse, git show",
+            "step: a.rs:1: the hint `%see%git checkout b)` is no git command a hint may name: write one of git checkout HEAD --, git restore --worktree --, git add --, git add --force --, git add --renormalize --, git rm --force --, then its paths, or one of git -C \"$(git rev-parse --show-toplevel)\" update-index, git -C \"$(git rev-parse --show-toplevel)\" check-attr, git diff, git log, git rev-parse, git show",
             |fake| {
                 put(
                     fake,
@@ -2286,6 +2322,7 @@ fn rules() -> Vec<Rule> {
         math_layer_rules(),
         equality_rules(),
         register_and_list_rules(),
+        zero_tests_footing_rules(),
         constructor_rules(),
         hint_rules(),
         changelog_and_machine_rules(),
@@ -2572,7 +2609,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::HistoryGate => HISTORY_GATES,
         Action::LicenseGate => &["license_gate", "shipped_exceptions_gate"],
         Action::MathLayerGate => &MATH_LAYER_GATES,
-        Action::MembershipGate => &["membership_gate"],
+        Action::MembershipGate => &["membership_gate", "module_crate_types_gate"],
         Action::PartsGate => &["parts_gate"],
         Action::CorpusSourcesGate => &["corpus_sources_gate"],
         Action::ReadmeGate => &[
@@ -2917,10 +2954,13 @@ fn stops_each_gate_at_whichever_read_fails() {
     // gate's listing of the JSON files and its read of each fail one way each. The math layer
     // step's capture of the root's resolved metadata fails two ways. The register of float
     // equality, read by the test code step and by each gate reading every tracked text file,
-    // adds six (counted on a run, 2026-12-09).
+    // adds six (counted on a run, 2026-12-09). The names gate of the registers' reasons
+    // reading the zero tests register adds one, a read refused (2026-12-18). The membership
+    // step, whose first row the crate kinds gate of the modules gives, adds its 26 calls, each
+    // a read or a listing refused (counted on a run, 2026-12-18).
     assert_eq!(
         calls,
-        1588 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
+        1615 + 12 * crate::tests::extra_fake_sources() + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"
     );
 }

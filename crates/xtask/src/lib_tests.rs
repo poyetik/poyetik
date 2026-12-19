@@ -201,19 +201,58 @@ impl Drop for Scratch {
     }
 }
 
-/// A fresh, empty directory for one test, `xtask-<name>-<process id>` ([`Scratch`]).
+/// A fresh, empty directory for one test, `xtask-<name>-<test>-<process id>` ([`Scratch`]):
+/// `<test>` is a hash of the name of the thread asking, which libtest names after its
+/// test, so that two tests asking for one name at once in one process never share it.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place xtask's unit tests name the temporary directory: the guard removes \
               what it creates"
 )]
 pub(crate) fn scratch(name: &str) -> Scratch {
-    let dir = std::env::temp_dir().join(format!("xtask-{name}-{}", std::process::id()));
+    // FNV-1a over the thread's name: short enough for a socket's path below the directory.
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("unnamed")
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    let dir = std::env::temp_dir().join(format!("xtask-{name}-{test:016x}-{}", std::process::id()));
     if let Err(error) = std::fs::remove_dir_all(&dir) {
         assert_eq!(error.kind(), io::ErrorKind::NotFound, "clean start");
     }
     std::fs::create_dir_all(&dir).expect("scratch directory");
     Scratch(dir)
+}
+
+#[test]
+fn gives_two_tests_of_one_name_two_directories() {
+    // Two tests
+    // asking for the same name, threads of one libtest process, shared one directory, each
+    // removing the other's files. The directory is the test's own: libtest names each test's
+    // thread after the test.
+    let (first, second) = std::thread::scope(|scope| {
+        let named = |test: &str| {
+            std::thread::Builder::new()
+                .name(test.to_owned())
+                .spawn_scoped(scope, || scratch("shared"))
+                .expect("a thread")
+        };
+        let (one, two) = (named("a::one"), named("a::two"));
+        (one.join().expect("one"), two.join().expect("two"))
+    });
+    assert_ne!(first.path(), second.path());
+    std::fs::write(first.join("a.txt"), "one").expect("written");
+    std::fs::write(second.join("a.txt"), "two").expect("written");
+    assert_eq!(
+        (
+            std::fs::read_to_string(first.join("a.txt")).expect("read"),
+            std::fs::read_to_string(second.join("a.txt")).expect("read")
+        ),
+        ("one".to_owned(), "two".to_owned()),
+        "each keeps its own files"
+    );
 }
 
 #[test]
@@ -1183,6 +1222,16 @@ impl Runner for Fake {
                 Failed::NotStarted("not found".to_owned()),
             ));
         }
+        // A command set to be killed ends by its signal, as `run` ends it.
+        if self.killed.as_deref() == Some(line.as_str()) {
+            return Err(CommandFailure::of(
+                cmd,
+                Failed::Ended {
+                    exit: Exit::Signal(9_i32),
+                    reason: None,
+                },
+            ));
+        }
         // A command set to fail ends in failure saying nothing, before any answer the fake
         // would give (a tool's version included).
         if self.fails(line.as_str()) {
@@ -1635,7 +1684,7 @@ fn nextest_configs(fake: &mut Fake) {
 /// The fused test build's answer in a passing run: its one test, which proves the option.
 fn fused_answer(fake: &mut Fake) {
     let fused = fake.files.insert(
-        format!("capture {}", super::fused_command().line()),
+        format!("stdout {}", super::fused_command().line()),
         format!("running 1 test\n{}\n", super::FUSED_PROOF),
     );
     assert!(fused.is_none(), "fresh fake");
@@ -1654,7 +1703,7 @@ fn optimized_answer(fake: &mut Fake) {
         .collect::<Vec<_>>()
         .concat();
     let optimized = fake.files.insert(
-        format!("capture {}", super::optimized_command().line()),
+        format!("stdout {}", super::optimized_command().line()),
         format!("{built}running 1 test\n{}\n", super::OPTIMIZED_PROOF),
     );
     assert!(optimized.is_none(), "fresh fake");
@@ -2390,12 +2439,14 @@ pub(crate) const RESOLVED_METADATA: &str = r#"{"packages":[{"id":"m","name":"lib
 /// The tree of the CPU reference in either workspace of a passing run: the same.
 const CPU_REFERENCE_TREE: &str = "visual-core v0.2.0 (/r/crates/visual-core)\n";
 
-/// The manifest of `krate` in a passing run: the GPU workspace's [`GPU_CARGO`], every
-/// other [`MEMBER`].
+/// The manifest of `krate` in a passing run: the GPU workspace's [`GPU_CARGO`], a module's
+/// crate's [`MODULE_MEMBER`], every other [`MEMBER`].
 fn member_manifest(krate: &super::RustCrate) -> (String, &'static str) {
     let manifest = format!("{}/Cargo.toml", krate.dir);
     let text = if manifest == super::GPU_MANIFEST {
         GPU_CARGO
+    } else if crate::float_zero::module_packages().contains(&krate.dir) {
+        MODULE_MEMBER
     } else {
         MEMBER
     };
@@ -2441,6 +2492,9 @@ static GPU_DENY: std::sync::LazyLock<String> = std::sync::LazyLock::new(crate::g
 
 /// The manifest of a crate that takes the workspace version.
 pub(crate) const MEMBER: &str = "[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[lints]\nworkspace = true\n";
+
+/// [`MEMBER`] building a WebAssembly module: a library of both kinds of crate.
+pub(crate) const MODULE_MEMBER: &str = "[package]\ndescription = \"The part\"\nversion.workspace = true\nrepository.workspace = true\n\n[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n\n[lints]\nworkspace = true\n";
 
 pub(crate) const PACKAGE: &str = r#"{"name": "x", "description": "The part", "license": "MIT OR Apache-2.0", "version": "0.2.0", "engines": {"node": ">=22.18"}}"#;
 
@@ -2698,7 +2752,7 @@ pub(crate) const MAIN_BASE: (&str, &str) = (
 
 /// The commits the history gate is pinned to, written out, each beside the name of the
 /// constant that holds it.
-pub(crate) const PINS: [(&str, &str); 5] = [
+pub(crate) const PINS: [(&str, &str); 7] = [
     ("SCOPES_SINCE", "8ff0722ec0273e176d23865891563e8bbe8a1c41"),
     (
         "CHANGELOG_SINCE",
@@ -2713,6 +2767,14 @@ pub(crate) const PINS: [(&str, &str); 5] = [
         "CI_MARKER_EXEMPT",
         "431b8a141a99759fb5c2a5adefd4fc551c43276c",
     ),
+    (
+        "SKIP_MARKER_EXEMPT",
+        "d05cf12df5b2bf72f466cf1a98076688377bba25",
+    ),
+    (
+        "SKIP_MARKER_EXEMPT",
+        "a176a87156db34f2e08faa3b116868286907dfcf",
+    ),
 ];
 
 /// How the fake lists the history of [`MAIN_BASE`], and what it answers: a commit of its
@@ -2723,7 +2785,9 @@ pub(crate) const PINS_LISTED: (&str, &str) = (
      8ff0722ec0273e176d23865891563e8bbe8a1c41\n\
      431b8a141a99759fb5c2a5adefd4fc551c43276c\n\
      a6614dfa18a3b69634f7f581f711d3f509bb5115\n\
-     ee04972235e158a000f4eec8a317cd5323a38944\n",
+     ee04972235e158a000f4eec8a317cd5323a38944\n\
+     a176a87156db34f2e08faa3b116868286907dfcf\n\
+     d05cf12df5b2bf72f466cf1a98076688377bba25\n",
 );
 
 /// How the fake lists the record of the conformance references at the base of the

@@ -517,10 +517,13 @@ fn refuses_a_file_a_run_writes_whatever_kind_its_path_matches() {
     // A coverage run inside a crate's source left four `.profraw` files there, and they were
     // vendored with it. A pattern covering a vendored crate's every file would have taken
     // them for sources: what a run writes is refused first, whatever pattern covers it.
+    // The hint built apart: the hints gate holds the forced removal of an interpolated path
+    // to the one hint of the source kinds gate.
     let written = |path: &str| {
+        let removal = ["git rm --force -- ':/", path, "'"].concat();
         format!(
-            "{path}: a file a run writes (a coverage profile), never a source: delete it, then \
-             stage its removal (see: git add -- {path})"
+            "{path}: a file a run writes (a coverage profile), never a source: remove it and its \
+             entry in the index (see: {removal})"
         )
     };
     let paths = vec![

@@ -12,7 +12,7 @@ use crate::{
         unshared_targets,
     },
     apt::apt_install,
-    changes::{native_parts, rust_test_code, spent_base},
+    changes::{native_host, native_parts, rust_test_code, spent_base},
     commits::{ci_outputs, ci_parts, commit_msg_gate},
     corpus::corpus_steps,
     light::{light_selection, light_steps},
@@ -49,9 +49,10 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         cargo-deny, the frozen JavaScript install, pnpm audit,
                         cargo-mutants' list; the loaded-files gate builds the
                         workspace; the network needed): part of every targeted check
-  check --native        run here what CI's x86_64 Linux runner cannot, on committed
-                        work only: each part a change since the merge base with
-                        origin/main, else main, reaches, every part when what
+  check --native        run here what CI's x86_64 Linux runner cannot, on
+                        aarch64-apple-darwin only (another host is a usage error),
+                        on committed work only: each part a change since the merge
+                        base with origin/main, else main, reaches, every part when what
                         decides xtask's checks changes (its sources, the unviable
                         reviews, the Cargo configuration, its build) (every test of
                         the root workspace on this machine's architecture; the audio
@@ -190,16 +191,19 @@ fn usage_error(summary: String) -> Failure {
 /// older git is #24 step 153), with `name`.
 ///
 /// Git is first asked where the repository is (`git rev-parse --git-dir`): once it answers,
-/// git runs on a repository, so its refusal of the name is the user's, whatever its exit
-/// code (1 for a name it does not know; 1 or 128 for `nope@{upstream}` or `HEAD@{99999}`,
-/// by git's version), and
-/// its reason is kept, or said absent when it wrote none (`--quiet` keeps most quiet).
+/// git runs on a repository, so its refusal of the name, an exit with a code, is the
+/// user's, whatever the code (1 for a name it does not know; 1 or 128 for `nope@{upstream}`
+/// or `HEAD@{99999}`, by git's version), and its reason is kept, or said absent when it wrote
+/// none (`--quiet` keeps most quiet). A git stopped by a signal refused nothing: that is a
+/// failure of the work. Its one gap: a fault of the repository itself after `--git-dir`
+/// answered (a corrupt pack, a ref it cannot read) also exits 128, which this reads as a
+/// refused name, a usage error, git's own line kept beside it.
 ///
 /// # Errors
 ///
 /// Returns the usage error naming it when git, on a repository, resolves no commit from it;
 /// a failure of the work, with git's own failure, when git did not start, runs on no
-/// repository, or wrote what is not text.
+/// repository, was stopped by a signal, or wrote what is not text.
 pub(crate) fn revision(runner: &mut dyn Runner, name: &str) -> Result<Revision, Failure> {
     let unresolved =
         |failure: CommandFailure| Failure::from(format!("cannot resolve {name:?}: {failure}"));
@@ -224,13 +228,22 @@ pub(crate) fn revision(runner: &mut dyn Runner, name: &str) -> Result<Revision, 
             commit: commit.trim().to_owned(),
         })
         .map_err(|failure| match failure.failed {
-            Failed::Ended { reason: None, .. } => usage_error(format!(
+            Failed::Ended {
+                exit: Exit::Code(_),
+                reason: None,
+            } => usage_error(format!(
                 "{name:?} names no commit git resolves: {failure} (no reason written by git)"
             )),
-            Failed::Ended { .. } => {
-                usage_error(format!("{name:?} names no commit git resolves: {failure}"))
+            Failed::Ended {
+                exit: Exit::Code(_),
+                ..
+            } => usage_error(format!("{name:?} names no commit git resolves: {failure}")),
+            Failed::Ended {
+                exit: Exit::Signal(_),
+                ..
             }
-            Failed::NotStarted(_) | Failed::NotText => unresolved(failure),
+            | Failed::NotStarted(_)
+            | Failed::NotText => unresolved(failure),
         })
 }
 
@@ -961,18 +974,7 @@ pub fn cli(
         Task::CheckGates => run_steps_then(&gates_steps(), runner, out, OnFailure::RunTheRest),
         // What is checked is what is committed, as the pre-push hook requires of its check:
         // the push that follows carries the commits, never the working tree.
-        Task::CheckNative => run_steps(&opening_gates(), runner, out)
-            .and_then(|()| committed(runner, &[], "the native check cannot run"))
-            .and_then(|commit| native_parts(runner, out, &commit))
-            .and_then(|parts| {
-                // With no part, the tree's framing proves nothing: said as what happened.
-                if parts.is_empty() {
-                    say(out, NOTHING_NATIVE)
-                } else {
-                    let steps = native_steps(&parts);
-                    unshared_targets(&steps, runner).and_then(|()| run_steps(&steps, runner, out))
-                }
-            }),
+        Task::CheckNative => native(runner, out),
         Task::CheckLight => light(runner, out),
         Task::CheckPart(part) => {
             run_steps_then(&part_steps(part, jobs), runner, out, OnFailure::RunTheRest)
@@ -1033,6 +1035,23 @@ pub fn cli(
         }
     };
     result.map_or_else(|failure| report(&failure, out, err), |()| 0)
+}
+
+/// `cargo xtask check --native`: the opening gates, then the host, a wrong one refused before
+/// any other work ([`native_host`]), then the refusal of changes not committed, then the
+/// parts the changes reach ([`native_parts`]), or that none is ([`NOTHING_NATIVE`]).
+fn native(runner: &mut dyn Runner, out: &mut dyn Write) -> Result<(), Failure> {
+    run_steps(&opening_gates(), runner, out)?;
+    let host = native_host(runner)?;
+    let commit = committed(runner, &[], "the native check cannot run")?;
+    let parts = native_parts(runner, out, &commit, &host)?;
+    // With no part, the tree's framing proves nothing: said as what happened.
+    if parts.is_empty() {
+        say(out, NOTHING_NATIVE)
+    } else {
+        let steps = native_steps(&parts);
+        unshared_targets(&steps, runner).and_then(|()| run_steps(&steps, runner, out))
+    }
 }
 
 /// Writes `failure` as every command-line tool of the repository does, and returns its exit

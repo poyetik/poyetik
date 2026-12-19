@@ -65,7 +65,7 @@ use crate::{
         stryker_config_gate, stryker_scripts_gate, test_exports_gate, testing_helpers_gate,
         ts_mutation_gate, unviable_gate, unviable_reviews_gate,
     },
-    runner::{CommandFailure, Exit, Failed, Runner},
+    runner::{CommandFailure, Exit, Failed, Ran, Runner},
     rust_source::RustSource,
     steps::{
         Action, Cmd, DOC_CODES_FIXTURE, DOC_TEST_PASS, Dir, Failure, MUTANTS_MISSED_EXIT, Step,
@@ -386,25 +386,35 @@ fn hermetic_git(runner: &mut dyn Runner) -> Result<(), Failure> {
     hermetic_git_gate(&read_all(runner, paths)?)
 }
 
-/// Reads the tracked files, the words of the tracked code and the registers of proof bypasses
-/// and equivalent mutants, then checks that each reason names what exists
-/// ([`register_names_gate`]).
+/// The registers whose reasons [`register_names_gate`] holds to name what exists, each with
+/// the form its lines open with.
+pub const NAMED_REGISTERS: [(&str, crate::EntryForm); 3] = [
+    (BYPASSES_REVIEWED, crate::EntryForm::Path),
+    (EQUIVALENT_REVIEWED, crate::EntryForm::Path),
+    (
+        crate::float_zero::ZERO_TESTS_REGISTER,
+        crate::EntryForm::Function,
+    ),
+];
+
+/// Reads the tracked files, the words of the tracked code and each of [`NAMED_REGISTERS`],
+/// then checks that each reason names what exists ([`register_names_gate`]).
 fn register_names(runner: &mut dyn Runner) -> Result<(), Failure> {
     let tracked = list_tracked(runner, &["*"], "the tracked files")?
         .into_iter()
         .collect();
     let paths = list_tracked(runner, &code_sources(), "the code files")?;
     let words = code_words(&read_all(runner, paths)?);
-    let bypasses = read_file(runner, BYPASSES_REVIEWED)?;
-    let equivalent = read_file(runner, EQUIVALENT_REVIEWED)?;
-    register_names_gate(
-        &[
-            (BYPASSES_REVIEWED, &bypasses),
-            (EQUIVALENT_REVIEWED, &equivalent),
-        ],
-        &tracked,
-        &words,
-    )
+    let texts = NAMED_REGISTERS
+        .iter()
+        .map(|&(path, _)| read_file(runner, path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let registers: Vec<(&str, &str, crate::EntryForm)> = NAMED_REGISTERS
+        .iter()
+        .zip(&texts)
+        .map(|(&(path, form), text)| (path, text.as_str(), form))
+        .collect();
+    register_names_gate(&registers, &tracked, &words)
 }
 
 /// Reads every source that may bypass a proof and the reviewed register, and checks them
@@ -428,12 +438,17 @@ fn equivalents(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// The READMEs, as a git pathspec: the root's and every part's.
 const README_FILES: &str = "*README.md";
 
-/// Lists the manifests tracked by git, then checks them.
+/// Lists the manifests tracked by git, then checks them ([`membership_gate`]) and the crate
+/// kinds of the modules' crates ([`module_crate_types_gate`](crate::float_zero::module_crate_types_gate)).
 pub(crate) fn membership(runner: &mut dyn Runner) -> Result<(), Failure> {
     let packages = list_tracked(runner, &["*package.json"], "the *package.json files")?;
     let ignores = list_tracked(runner, &["*.gitignore"], "the *.gitignore files")?;
     let manifests = list_tracked(runner, &["*Cargo.toml"], "the *Cargo.toml files")?;
-    membership_gate(&packages, &read_all(runner, manifests)?, &ignores)
+    let manifests = read_all(runner, manifests)?;
+    all_of([
+        membership_gate(&packages, &manifests, &ignores),
+        crate::float_zero::module_crate_types_gate(&manifests),
+    ])
 }
 
 /// Lists the parts (the packages and the crates) and the READMEs tracked by git, then checks
@@ -1335,18 +1350,43 @@ fn list_counts(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// the level and the law ([`optimized_gate`]); the crates it builds are held to the code that
 /// forces a host mode by the test code step ([`host_mode_crates_gate`]).
 pub(crate) fn optimized_build(runner: &mut dyn Runner) -> Result<(), Failure> {
-    let output = runner
-        .capture(&optimized_command())
-        .map_err(|failure| Failure::from(format!("the optimized test build failed: {failure}")))?;
-    optimized_gate(&output)
+    optimized_gate(&test_build(runner, &optimized_command(), "optimized")?)
+}
+
+/// Runs `cmd`, the `what` test build of a step, for its stdout (cargo's JSON messages, then
+/// libtest's own lines).
+///
+/// # Errors
+///
+/// Returns `the <what> test build failed: <why>` when it fails, with every line of its stdout
+/// but cargo's JSON messages (each a line opening with `{"reason":`, the key cargo writes
+/// first), then every line of its error output, as details: the tests that failed and their
+/// messages, which libtest writes on stdout, and a test program stopped by a signal, which
+/// cargo names on stderr, that the error output's reason alone cannot give.
+fn test_build(runner: &mut dyn Runner, cmd: &Cmd, what: &str) -> Result<String, Failure> {
+    let Ran {
+        stdout,
+        stderr,
+        ended,
+    } = runner.run_for_stdout(cmd);
+    match ended {
+        Ok(()) => Ok(stdout),
+        Err(failure) => Err(Failure {
+            summary: format!("the {what} test build failed: {failure}"),
+            details: stdout
+                .lines()
+                .filter(|line| !line.starts_with("{\"reason\":"))
+                .chain(stderr.lines())
+                .map(str::to_owned)
+                .collect(),
+            usage: false,
+        }),
+    }
 }
 
 /// Runs the fused test build ([`fused_command`]) and checks its option was in force.
 pub(crate) fn fused_build(runner: &mut dyn Runner) -> Result<(), Failure> {
-    let output = runner
-        .capture(&fused_command())
-        .map_err(|failure| Failure::from(format!("the fused test build failed: {failure}")))?;
-    fused_gate(&output)
+    fused_gate(&test_build(runner, &fused_command(), "fused")?)
 }
 
 /// Runs the doc tests of [`DOC_CODES_FIXTURE`], which must fail for the error code their

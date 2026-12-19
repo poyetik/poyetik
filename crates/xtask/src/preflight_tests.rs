@@ -1892,9 +1892,8 @@ fn escapes_a_refused_name_it_quotes() {
 
 #[test]
 fn refuses_a_shared_target_to_a_command_that_starts_cargo_mutants_alone() {
-    // An item the manager added to the light review of the fifth catch-up review's fixes
-    // (xtask and CI): an inherited `CARGO_TARGET_DIR` made the jobs of `cargo xtask mutants`
-    // build into one target, and a corpus run reported a caught mutant missed.
+    // An inherited `CARGO_TARGET_DIR` made the jobs of `cargo xtask mutants` build into one
+    // target, and a corpus run reported a caught mutant missed.
     let answers: Vec<Result<String, CommandFailure>> = crate::TOOLS
         .iter()
         .map(|tool| Ok(tool_answer(tool.program, tool.args.first().copied())))
@@ -2075,8 +2074,15 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
         Ok(()),
         "the release of packageManager"
     );
-    let hint =
-        "corepack enable (which gives the pnpm release packageManager names in package.json)";
+    // Finding B39 of the fifth catch-up review of xtask and CI: the remedy was `corepack
+    // enable`, bare after a colon, which does not cure another pnpm first on PATH, the cause
+    // of a mismatch while corepack is on. The prose names both causes; its hint is left to
+    // the step that gives the install remedies one shape (#24 step 275). Corepack writes its pnpm
+    // beside the corepack PATH finds, which the remedy names as that step does.
+    let remedy = "another pnpm comes first on PATH, or corepack is off: remove that pnpm, or \
+                  put first on PATH the directory of the corepack PATH finds, then enable \
+                  corepack if it is off, which writes there the pnpm that runs the release \
+                  packageManager names";
     for pnpm in ["1.2.4", "1.2.2", "10.18.3", "1.2", "v1.2.3", "garbage"] {
         assert_eq!(
             preflight_gate(
@@ -2092,7 +2098,7 @@ fn runs_pnpm_only_at_the_release_package_manager_names() {
                 "the checks cannot run here",
                 &[format!(
                     "pnpm {pnpm} is installed, the checks need 1.2.3 of packageManager in \
-                     package.json: {hint}"
+                     package.json: {remedy}"
                 )]
             ),
             "{pnpm}"
@@ -2263,8 +2269,8 @@ fn checks_each_library_path_entry_where_it_resolves() {
 
 #[test]
 fn resolves_library_path_entries_on_the_file_system() {
-    // The manager's fixture on a real file system: `..` out of the target and a link out of
-    // it, both refused once resolved, the target's own directory accepted.
+    // A fixture on a real file system: `..` out of the target and a link out of it, both
+    // refused once resolved, the target's own directory accepted.
     use std::os::unix::fs::symlink;
     let dir = scratch("library-paths");
     for directory in ["repo/target/debug", "opt/sdk/lib"] {

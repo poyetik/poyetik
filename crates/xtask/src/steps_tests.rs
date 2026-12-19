@@ -86,8 +86,8 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "Root: cargo build --package audio-core --package audio-boxes --package audio-patch --package audio-hash --package audio-host --package visual-core --package visual-boxes --package visual-hash --package visual-host --package coordinator --locked --target x86_64-unknown-linux-gnu",
     "Root: cargo build --package audio-core --package audio-boxes --package audio-patch --package audio-hash --package audio-host --package visual-core --package visual-boxes --package visual-hash --package visual-host --package coordinator --locked --target wasm32-unknown-unknown",
     "Root: cargo build --package audio-core --package audio-boxes --package audio-patch --package audio-hash --package audio-host --package visual-core --package visual-boxes --package visual-hash --package visual-host --package coordinator --locked --target thumbv7em-none-eabihf",
-    "Root: cargo clippy --package fpenv --package audio-cli --all-targets --locked --target aarch64-apple-darwin",
-    "Root: cargo clippy --package fpenv --package audio-cli --all-targets --locked --target x86_64-unknown-linux-gnu",
+    "Root: cargo clippy --package fpenv --package audio-cli --package audio-boxes --package audio-core --package visual-cli --all-targets --locked --target aarch64-apple-darwin",
+    "Root: cargo clippy --package fpenv --package audio-cli --package audio-boxes --package audio-core --package visual-cli --all-targets --locked --target x86_64-unknown-linux-gnu",
     "Root: cargo build --lib --package fpenv --package audio-cli --locked --target aarch64-apple-darwin",
     "Root: cargo build --lib --package fpenv --package audio-cli --locked --target x86_64-unknown-linux-gnu",
     "fresh target/coverage",
@@ -242,7 +242,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Box arithmetic only through the math layer: libm in audio-core and audio-testkit only, no raw float in box code, no iterator reduction outside the math layer",
     "Supply-chain configuration as xtask defines it",
     "The CPU reference built in the GPU workspace as at the root",
-    "Packages and crates known to the checks",
+    "Packages and crates known to the checks, each module's crate of both kinds",
     "Every part described in a README",
     "Every roadmap step cited exists on the board, and the implementation order places each step of #12 once, in its review block's place",
     "No prose counts a typed list",
@@ -253,14 +253,15 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every hint a message gives names a command a user can run",
     "Every place that starts a process is listed; every copy of git's variables is xtask's",
     "Every new of a crate is one call to a function mutation testing reaches",
-    "Every reason of the registers of proof bypasses and equivalent mutants names what exists",
+    "Every reason of the registers NAMED_REGISTERS lists names what exists",
     "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
     "One version everywhere, changelog well formed, released sections as on main",
     "Commit messages, and a changelog entry for each change of behavior",
     "CI runs exactly the workflow xtask defines",
     "The parts of CI run every check of the full check once",
-    "Float tests of the shipped modules a flushing host can answer otherwise, each reviewed \
-     (built with their IR emitted, the same bytes)",
+    "Comparisons of the shipped modules' floats with a zero, a subnormal or the smallest \
+     normal, and their class tests of a zero or a subnormal, each reviewed (built with their \
+     IR emitted, the same bytes)",
     "JavaScript vulnerabilities",
     "JavaScript licenses",
     "Stryker configurations hide no mutant",
@@ -284,8 +285,8 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Library portability (x86_64-unknown-linux-gnu)",
     "Library portability (wasm32-unknown-unknown)",
     "Library portability (thumbv7em-none-eabihf)",
-    "Native shell lints (aarch64-apple-darwin)",
-    "Native shell lints (x86_64-unknown-linux-gnu)",
+    "Native lints (aarch64-apple-darwin)",
+    "Native lints (x86_64-unknown-linux-gnu)",
     "Native code of audio-cli and fpenv built, inline assembly included (aarch64-apple-darwin)",
     "Native code of audio-cli and fpenv built, inline assembly included (x86_64-unknown-linux-gnu)",
     "Fresh Rust coverage reports",
@@ -1055,8 +1056,10 @@ fn runs_every_step_and_reports_success() {
         + 1
         // The zero tests step: the module each package's IR build prints, then its register,
         // which one gate reading every tracked text file reads too, the count of the fake's
-        // files above following the others (counted on a run, 2026-11-30).
+        // files above following the others (counted on a run, 2026-11-30), and the names gate
+        // of the registers' reasons.
         + 3
+        + 1
         + 1
         + 1
         // Each file the math layer gate names, held by the fake as the gate requires it,
@@ -1374,7 +1377,7 @@ fn reports_manifests_it_cannot_list() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut broken, &mut Vec::new()),
         failed(
-            "Packages and crates known to the checks: cannot list the *Cargo.toml files: `git ls-files -- *Cargo.toml` exited with code 128: fatal: not a git repository"
+            "Packages and crates known to the checks, each module's crate of both kinds: cannot list the *Cargo.toml files: `git ls-files -- *Cargo.toml` exited with code 128: fatal: not a git repository"
         ),
         "named"
     );
@@ -1383,7 +1386,7 @@ fn reports_manifests_it_cannot_list() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut unlisted, &mut Vec::new())
             .map_err(|failure| failure.summary),
-        Err("Packages and crates known to the checks: cannot list the *package.json files: `git ls-files -- *package.json` exited with code 128: fatal: not a git repository".to_owned()),
+        Err("Packages and crates known to the checks, each module's crate of both kinds: cannot list the *package.json files: `git ls-files -- *package.json` exited with code 128: fatal: not a git repository".to_owned()),
         "named"
     );
 }
@@ -1584,7 +1587,11 @@ fn delegating_new_refusals() -> Vec<String> {
 
 /// The summary of a refusal of the register names gate: a reason citing a file gone.
 fn register_names_refusals() -> Vec<String> {
-    let register = [("r.txt", "a.ts: x -- see gone/b.ts\n")];
+    let register = [(
+        "r.txt",
+        "a.ts: x -- see gone/b.ts\n",
+        crate::EntryForm::Path,
+    )];
     vec![
         crate::register_names_gate(
             &register,
@@ -1779,7 +1786,9 @@ fn checks_the_pins_in_the_history_of_main() {
         "fed4560000000000000000000000000000000000\n\
              a6614dfa18a3b69634f7f581f711d3f509bb5115\n\
              431b8a141a99759fb5c2a5adefd4fc551c43276c\n\
-             ee04972235e158a000f4eec8a317cd5323a38944\n"
+             ee04972235e158a000f4eec8a317cd5323a38944\n\
+             a176a87156db34f2e08faa3b116868286907dfcf\n\
+             d05cf12df5b2bf72f466cf1a98076688377bba25\n"
             .to_owned(),
     );
     assert!(listed.is_some(), "the passing fake lists the pins");
@@ -1934,7 +1943,7 @@ fn reports_readme_problems_whatever_the_membership() {
     assert_eq!(
         run_steps(&step(&Action::MembershipGate), &mut fake, &mut Vec::new()),
         failed(
-            "Packages and crates known to the checks: the manifests differ from what xtask \
+            "Packages and crates known to the checks, each module's crate of both kinds: the manifests differ from what xtask \
              knows: apps/editor/package.json is not a package of PACKAGES: its checks and \
              reports would not run"
         ),
@@ -2276,20 +2285,23 @@ fn requires_the_fused_build_to_have_run_with_its_option() {
         .collect();
     assert_eq!(steps.len(), 1, "one fused build");
     let mut broken = passing();
-    let _removed = broken
+    broken.fail = Some(crate::fused_command().line());
+    // It failed writing nothing: what it writes is held by
+    // `keeps_the_failing_tests_of_a_failed_test_build`.
+    let _silent = broken
         .files
-        .remove(&format!("capture {}", crate::fused_command().line()));
+        .remove(&format!("stdout {}", crate::fused_command().line()));
     assert_eq!(
         run_steps(&steps, &mut broken, &mut Vec::new()),
         failed(format!(
-            "Boxes unchanged under the math layer's fused multiply-add option (a test build): the fused test build failed: `{}` exited with code 1: failed",
+            "Boxes unchanged under the math layer's fused multiply-add option (a test build): the fused test build failed: `{}` exited with code 3",
             crate::fused_command().line()
         )),
         "a build that failed"
     );
     let mut silent = passing();
     let _replaced = silent.files.insert(
-        format!("capture {}", crate::fused_command().line()),
+        format!("stdout {}", crate::fused_command().line()),
         "test result: ok.\n".to_owned(),
     );
     assert_eq!(
@@ -2398,6 +2410,86 @@ fn requires_the_optimized_build_at_its_level_with_its_law() {
 }
 
 #[test]
+fn keeps_the_failing_tests_of_a_failed_test_build() {
+    // Finding B38 of the fifth catch-up review of xtask and CI: a failed optimized build kept
+    // only the reason on stderr, so the law that failed and its message, which libtest writes
+    // on stdout, were lost; the fused build lost them alike. Each keeps every line of its
+    // stdout but cargo's JSON messages, then its error output, as details. A test's own line
+    // opening with `{` was dropped as cargo's, and the error output, which names a test
+    // program stopped by a signal, was lost.
+    let stdout = "{\"reason\":\"compiler-artifact\",\"package_id\":\"audio-core\"}\n\
+                  running 1 test\n\
+                  test object::tests::answers_alike_under_every_host_mode ... FAILED\n\
+                  \n\
+                  failures:\n\
+                  \n\
+                  ---- object::tests::answers_alike_under_every_host_mode stdout ----\n\
+                  thread 'object::tests::answers_alike_under_every_host_mode' panicked at \
+                  crates/audio-core/src/object_tests.rs:12:5:\n\
+                  the bits differ under flush-to-zero\n\
+                  {left: 1, right: 2}\n";
+    let stderr = "error: test failed, to rerun pass `-p audio-core --lib`\n\
+                  \n\
+                  Caused by:\n  process didn't exit successfully: (signal: 6, SIGABRT: process \
+                  abort signal)\n";
+    let kept = [
+        "running 1 test",
+        "test object::tests::answers_alike_under_every_host_mode ... FAILED",
+        "",
+        "failures:",
+        "",
+        "---- object::tests::answers_alike_under_every_host_mode stdout ----",
+        "thread 'object::tests::answers_alike_under_every_host_mode' panicked at \
+         crates/audio-core/src/object_tests.rs:12:5:",
+        "the bits differ under flush-to-zero",
+        "{left: 1, right: 2}",
+        "error: test failed, to rerun pass `-p audio-core --lib`",
+        "",
+        "Caused by:",
+        "  process didn't exit successfully: (signal: 6, SIGABRT: process abort signal)",
+    ];
+    for (action, command, what) in [
+        (
+            Action::OptimizedBuild,
+            crate::optimized_command(),
+            "Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build",
+        ),
+        (
+            Action::FusedBuild,
+            crate::fused_command(),
+            "Boxes unchanged under the math layer's fused multiply-add option (a test build): the \
+             fused test build",
+        ),
+    ] {
+        let steps: Vec<Step> = check_steps(CHANGES_MODE)
+            .into_iter()
+            .filter(|step| step.action == action)
+            .collect();
+        let line = command.line();
+        let mut fake = passing();
+        fake.fail = Some(line.clone());
+        let _said = fake
+            .files
+            .insert(format!("stdout {line}"), stdout.to_owned());
+        let _error = fake
+            .files
+            .insert(format!("stderr {line}"), stderr.to_owned());
+        assert_eq!(
+            run_steps(&steps, &mut fake, &mut Vec::new()),
+            Err(Failure {
+                summary: format!(
+                    "{what} failed: `{line}` exited with code 3: error: test failed, to rerun \
+                     pass `-p audio-core --lib`"
+                ),
+                details: kept.map(str::to_owned).to_vec(),
+                usage: false,
+            }),
+            "{line}"
+        );
+    }
+}
+
+#[test]
 fn refuses_a_failed_or_unoptimized_build_through_its_step() {
     let built: String = [
         "audio-boxes",
@@ -2415,20 +2507,23 @@ fn refuses_a_failed_or_unoptimized_build_through_its_step() {
         .collect();
     assert_eq!(steps.len(), 1, "one optimized build");
     let mut broken = passing();
-    let _removed = broken
+    broken.fail = Some(crate::optimized_command().line());
+    // It failed writing nothing: what it writes is held by
+    // `keeps_the_failing_tests_of_a_failed_test_build`.
+    let _silent = broken
         .files
-        .remove(&format!("capture {}", crate::optimized_command().line()));
+        .remove(&format!("stdout {}", crate::optimized_command().line()));
     assert_eq!(
         run_steps(&steps, &mut broken, &mut Vec::new()),
         failed(format!(
-            "Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build failed: `{}` exited with code 1: failed",
+            "Host-mode laws unchanged on an optimized build (opt-level 2): the optimized test build failed: `{}` exited with code 3",
             crate::optimized_command().line()
         )),
         "a build that failed"
     );
     let mut debug = passing();
     let _replaced = debug.files.insert(
-        format!("capture {}", crate::optimized_command().line()),
+        format!("stdout {}", crate::optimized_command().line()),
         format!("{built}{proof}\n"),
     );
     assert_eq!(
@@ -3194,7 +3289,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
              only, no raw float in box code, no iterator reduction outside the math layer",
             "Supply-chain configuration as xtask defines it",
             "The CPU reference built in the GPU workspace as at the root",
-            "Packages and crates known to the checks",
+            "Packages and crates known to the checks, each module's crate of both kinds",
             "Every part described in a README",
             "Every roadmap step cited exists on the board, and the implementation order places each step of #12 once, in its review block's place",
             "No prose counts a typed list",
@@ -3205,7 +3300,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every hint a message gives names a command a user can run",
             "Every place that starts a process is listed; every copy of git's variables is xtask's",
             "Every new of a crate is one call to a function mutation testing reaches",
-            "Every reason of the registers of proof bypasses and equivalent mutants names what exists",
+            "Every reason of the registers NAMED_REGISTERS lists names what exists",
             "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
             "One version everywhere, changelog well formed, released sections as on main",
             "Commit messages, and a changelog entry for each change of behavior",

@@ -1,6 +1,13 @@
 //! The zero tests gate (#24 step 195): every float test of the shipped WebAssembly modules
-//! that a host's flush mode can answer otherwise (`spec/engine-design.md`, decision 11) is
-//! reviewed in `float-zero-tests.txt`, and every review is current.
+//! a host's flush mode can answer otherwise against a constant (`spec/engine-design.md`,
+//! decision 11), a comparison with a zero, a subnormal or the smallest normal, or a class
+//! test of a zero or a subnormal, is reviewed in `float-zero-tests.txt`, and every review is
+//! current.
+//!
+//! It reads no comparison of two values, though a flush changes its answer when either is
+//! subnormal: what keeps that answer the same on every host is decision 11's flush points,
+//! which keep the engine's stored values out of the subnormal range, and the host-mode laws,
+//! which compare the state across hosts.
 //!
 //! The tests are found by [`float_tests`] in the IR each crate of a
 //! module was optimized to, kept only in the functions the module links
@@ -8,6 +15,18 @@
 //! ([`FloatTest::key`]). A review holds a test's key, its predicate, its kind and how many
 //! such tests the function holds in the module that holds the most, so that a new test of
 //! the same kind in a reviewed function is refused too.
+//!
+//! Its known limits, each left to review:
+//! - a review of a shared function that is not inlined (libm's `floor`, `sqrt`) rests on
+//!   the callers it was written for, which the gate does not read, so a new caller changes
+//!   no count (#24 step 265 keys those reviews by their call pairs);
+//! - a test replaced by another of the same predicate and kind in the same function keeps
+//!   the count, and passes;
+//! - a count is of the copies a module holds, so it can move with inlining in a crate other
+//!   than the reviewed function's;
+//! - a rounding intrinsic (`llvm.floor`, `llvm.trunc` and the like) can answer a subnormal
+//!   operand otherwise on a flushing host (the floor of a negative one: -1, or -0 once
+//!   flushed), and is not read (#24 step 263).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -26,23 +45,51 @@ pub(crate) const ZERO_TESTS_REGISTER: &str = "float-zero-tests.txt";
 type Reviewed = (String, String, String);
 
 /// The reviews of `register`, each what it names and how many such tests the function holds
-/// in the module that holds the most, one a line, as `<key> | <predicate> | <kind> | <count> --
-/// <reason>`, with lines starting `# ` (or a lone `#`) as comments.
+/// in the module that holds the most ([`review_lines`]).
+///
+/// # Errors
+///
+/// Returns the first line [`review_lines`] refuses.
+fn reviews(register: &str) -> Result<BTreeMap<Reviewed, u32>, Failure> {
+    Ok(review_lines(ZERO_TESTS_REGISTER, register)?
+        .into_iter()
+        .map(|review| (review.named, review.count))
+        .collect())
+}
+
+/// One review of the zero tests register, as [`review_lines`] reads it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Review<'a> {
+    /// Its line, from 1.
+    pub(crate) line: usize,
+    /// What it names: the function's key, the predicate and the kind.
+    pub(crate) named: Reviewed,
+    /// How many such tests the function holds in the module that holds the most.
+    pub(crate) count: u32,
+    /// Why the test answers alike on every host.
+    pub(crate) reason: &'a str,
+}
+
+/// The reviews of `register`, read from the file `path`, the one reader of its lines (the zero tests gate's, and the
+/// names gate's, [`register_names_gate`](crate::register_names_gate)): one a line, as
+/// `<key> | <predicate> | <kind> | <count> -- <reason>`, with lines starting `# ` (or a lone
+/// `#`) as comments.
 ///
 /// # Errors
 ///
 /// Returns, with its line number, a line in no other form: a blank line, a field missing or
 /// empty, a count that is not a positive decimal written as such (no sign, no leading zero),
 /// a reason missing, or a review repeated.
-fn reviews(register: &str) -> Result<BTreeMap<Reviewed, u32>, Failure> {
-    let mut found = BTreeMap::new();
+pub(crate) fn review_lines<'a>(path: &str, register: &'a str) -> Result<Vec<Review<'a>>, Failure> {
+    let mut found = Vec::new();
+    let mut seen = BTreeSet::new();
     for (number, line) in (1_usize..).zip(register.lines()) {
         if line == "#" || line.starts_with("# ") {
             continue;
         }
         let refused = |why: &str| {
             Failure::from(format!(
-                "{ZERO_TESTS_REGISTER}:{number}: {why}: the form is `<key> | <predicate> | \
+                "{path}:{number}: {why}: the form is `<key> | <predicate> | \
                  <kind> | <count> -- <reason>`"
             ))
         };
@@ -69,9 +116,15 @@ fn reviews(register: &str) -> Result<BTreeMap<Reviewed, u32>, Failure> {
             (*predicate).to_owned(),
             (*kind).to_owned(),
         );
-        if found.insert(named, count).is_some() {
+        if !seen.insert(named.clone()) {
             return Err(refused("a review repeated"));
         }
+        found.push(Review {
+            line: number,
+            named,
+            count,
+            reason,
+        });
     }
     Ok(found)
 }
@@ -136,8 +189,8 @@ pub(crate) fn zero_tests_gate(
     } else {
         Err(Failure {
             summary: format!(
-                "{} float tests a flushing host can answer otherwise differ from their reviews \
-                 in {ZERO_TESTS_REGISTER}",
+                "{} float tests of a zero, a subnormal or the smallest normal differ from their \
+                 reviews in {ZERO_TESTS_REGISTER}",
                 problems.len()
             ),
             details: problems,
@@ -146,9 +199,72 @@ pub(crate) fn zero_tests_gate(
     }
 }
 
+/// The one line declaring a module's crate's kinds, in its manifest's `[lib]` table
+/// ([`module_crate_types_gate`]).
+const MODULE_CRATE_TYPES: &str = "crate-type = [\"cdylib\", \"rlib\"]";
+
+/// Requires the manifest of each module's crate ([`module_packages`]) to declare its library
+/// as both kinds of crate, [`MODULE_CRATE_TYPES`] under `[lib]`, the one form read.
+///
+/// The zero tests gate reads the IR of each crate of a module ([`zero_tests`]): that holds
+/// only while no link-time optimization merges them, and cargo builds a crate of both kinds,
+/// `cdylib` and `rlib`, without the workspace's LTO (the release profile's comment in
+/// `Cargo.toml`). `manifests` are the tracked manifests, path and text. Any other line naming
+/// a crate type, in the `[lib]` table or elsewhere (`[[lib]]`, `[ lib ]`, `[lib] # …`, an
+/// inline `lib = { … }`, a dotted key), another spelling of the key (`crate_type`, quoted), a
+/// comment after it or naming it, another list or one written on several lines, is refused
+/// as another form, quoted, never read as absent; so is the one line written twice.
+///
+/// # Errors
+///
+/// Returns each module's crate whose manifest is missing or declares no crate type, and each
+/// line of one that names a crate type in another form than the one line, or names it again.
+pub(crate) fn module_crate_types_gate(manifests: &[(String, String)]) -> Result<(), Failure> {
+    let mut problems = Vec::new();
+    for dir in module_packages() {
+        let path = format!("{dir}/Cargo.toml");
+        let Some((_, text)) = manifests.iter().find(|(manifest, _)| *manifest == path) else {
+            problems.push(format!("{path}: no manifest of the module's crate"));
+            continue;
+        };
+        let remedy = format!(
+            ": declare `{MODULE_CRATE_TYPES}` under `[lib]`, the one form read, since the zero \
+             tests gate reads the IR of each crate of a module, which cargo builds without LTO \
+             for a crate of both kinds"
+        );
+        let mut table = "";
+        // Whether the one line was read, and whether any line names a crate type.
+        let (mut held, mut named) = (false, false);
+        for (number, line) in (1_usize..).zip(text.lines()) {
+            if line.starts_with('[') {
+                table = line;
+            }
+            if !(line.contains("crate-type") || line.contains("crate_type")) {
+                continue;
+            }
+            named = true;
+            if table == "[lib]" && line == MODULE_CRATE_TYPES && !held {
+                held = true;
+            } else if table == "[lib]" && line == MODULE_CRATE_TYPES {
+                problems.push(format!(
+                    "{path}:{number}: the crate types declared again{remedy}"
+                ));
+            } else {
+                problems.push(format!(
+                    "{path}:{number}: `{line}` names a crate type in another form{remedy}"
+                ));
+            }
+        }
+        if !named {
+            problems.push(format!("{path}: no crate type{remedy}"));
+        }
+    }
+    crate::steps::step_verdict(problems)
+}
+
 /// The packages that build a WebAssembly module: those of [`PACKAGES`] whose checks prove
 /// its build reproducible (`test:reproducible`), each of which has `test:ir` too, in order.
-fn module_packages() -> Vec<&'static str> {
+pub(crate) fn module_packages() -> Vec<&'static str> {
     PACKAGES
         .iter()
         .filter(|package| package.checks.contains(&"test:reproducible"))

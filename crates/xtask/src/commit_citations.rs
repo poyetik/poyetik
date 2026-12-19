@@ -3,6 +3,11 @@
 //! either unless its review is named, and a break by `!` with the entry that says it
 //! (#24 step 147); and what each commit of a branch does to the changelog's released
 //! sections.
+//!
+//! Git's listings are split on the bytes `0x1e` and `0x1f` (`--format=%x1e%H%x1f%B`): a
+//! message holding them, which only a deliberate evasion writes and which cannot change what
+//! the engine computes, is outside the gates' scope (CLAUDE.md, "A gate guards against honest
+//! mistakes"), and no code refuses it.
 
 use alloc::collections::BTreeSet;
 use core::ops::RangeInclusive;
@@ -206,7 +211,8 @@ pub fn commit_hashes_gate(
 /// commit message, and one is refused aloud wherever no review was named before it, never
 /// passed silently; its author rewords it.
 ///
-/// A bare id with no `-` (`M46`, `G4`, `M03`) is knowingly not read: `M1`, `G4` and `L2` are
+/// A bare id with no `-` (`M46`, `G4`, `M03`), or one of a single capital before its `-`
+/// and a digit after it (`M-1`), is knowingly not read: `M1`, `G4` and `L2` are
 /// ordinary words too, so reading one needs the qualifying word beside it, as a decision's
 /// (#24 step 242). Nor is the id of a light review's finding, two capitals or a capital, a
 /// digit and a capital before its `-` (`LA-1`, `L2B-1`), knowingly: a light review is no deep

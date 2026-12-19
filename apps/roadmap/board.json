@@ -1418,7 +1418,7 @@
           "block": 2
         },
         {
-          "title": "Ship the WebAssembly modules with the release profile's fat LTO, measured first: build each module as a cdylib alone (the rlib kept for the native tests), so that the profile's lto = \"fat\" reaches it; measure the engine benchmarks of both builds in a measure window, each built in its own target directory, and require conformance bit-identical before and after; switch only if no benchmark regresses beyond noise (a regression goes to the maintainer), then read the zero tests gate's IR from the one post-LTO module",
+          "title": "Ship the WebAssembly modules with the release profile's fat LTO, measured first: build each module as a cdylib alone (the rlib kept for the native tests), so that the profile's lto = \"fat\" reaches it; measure the engine benchmarks of both builds in a measure window, each built in its own target directory, and require conformance bit-identical before and after; switch only if no benchmark regresses beyond noise (a regression goes to the maintainer), then read the zero tests gate's IR from the one post-LTO module, and change module_crate_types_gate, which holds each module's crate to both kinds of crate because the zero tests gate reads per-crate IR, in the same change",
           "done": false
         },
         {
@@ -1434,7 +1434,7 @@
           "done": false
         },
         {
-          "title": "Short ids keyed per review in citations_gate: a short id of a deep review's finding passes only after its own review is named in full, keyed on the review it names, never after another review's; one review named in a message lets every later short id pass until then",
+          "title": "Short ids keyed per review in citations_gate: a short id of a deep review's finding passes only after its own review is named in full, keyed on the review it names, never after another review's; one review named in a message lets every later short id pass until then (the other shapes of id are step 242's)",
           "done": false
         },
         {
@@ -1599,7 +1599,7 @@
           "done": false
         },
         {
-          "title": "Read a review's bare finding ids (M46, G4) in commit messages when a qualifying word stands beside them, and read a review named \"the catch-up review of …\", with or without an ordinal (\"the fifth catch-up review of …\"), as a review named in full, as a deep review is, so that the commits of main that cite such a review stay accepted; the gate's doc names both forms. Done with #24 step 296, which teaches the gate every kind of review named in full",
+          "title": "Read a review's bare finding ids (M46, G4) and its other shapes of id (a cluster's A9, M-1) in commit messages when a qualifying word stands beside them, and drop from the citations sentence of CLAUDE.md what the gate then reads; and read a review named \"the catch-up review of …\", with or without an ordinal (\"the fifth catch-up review of …\"), as a review named in full, as a deep review is, so that the commits of main that cite such a review stay accepted; the gate's doc names both forms. Done with #24 step 296, which teaches the gate every kind of review named in full",
           "done": false
         },
         {
@@ -1651,8 +1651,8 @@
           "done": false
         },
         {
-          "title": "cargo xtask check --native and its messages: name the host it ran on, lint the aarch64 test code of the crates built in host mode, keep a failing optimized law's name and message, tell a git that ended otherwise from an unresolved revision, and give the pnpm mismatch, cargo update and git rm hints that run as written from any directory",
-          "done": false
+          "title": "cargo xtask check --native and its messages: name the host it ran on and refuse any other, lint the aarch64 test code of the crates built in host mode, keep a failing optimized law's name and message, tell a git that ended otherwise from an unresolved revision, name both causes of a pnpm mismatch in its remedy, and give the cargo update and git rm hints that run as written from any directory",
+          "done": true
         },
         {
           "title": "Mutation runs and CI: record the doc-test pass's field-deletion mutants and their cost, say that the final part reads the unviable mutants of every mutation part and the oracle's report, derive the mutation jobs' CI timeout from the slowest part measured, and run last the tests the shards measured slow (measured on an idle machine first)",
@@ -1731,7 +1731,7 @@
           "done": false
         },
         {
-          "title": "The install remedies of the cargo-installed tools are hints that run as written, each followed by a test",
+          "title": "The install remedies of the cargo-installed tools and the pnpm mismatch are hints that run as written, each followed by a test (corepack enable writes its shims beside the corepack that which corepack finds, by corepack 0.36.0's corepack enable --help, read 2026-12-18; that its shim downloads the asked release unless cached is unobserved, to check)",
           "done": false
         },
         {
@@ -1848,6 +1848,10 @@
         },
         {
           "title": "Measure the error of every libm and Math function the measurements and the engine's tests credit, per crate, at the inputs their tests reach, against an exact reference, and bound each credit by the measured worst case, as the oracle's spectral check does for Math.log10, ** and Math.hypot: no source states a bound for them (V8 12.4's and libm's are fdlibm ports, \"nearly rounded\"). The credits: audio_testkit::measure's log10, sin and cos (measure_tests.rs) and the oracle's measure.ts basis and its spectral check's own transform (Math.sin, Math.cos; measure-spectral.test.ts); audio-core's lib_tests.rs (the angle's sine), math_tests.rs (exp) and ramp_tests.rs (exp and log); audio-boxes' osc_tests.rs (sin); audio-testkit's tests limited_plans.rs (its elementary functions, the ceiling's power, exp, atan2), limited_settling.rs (sin) and limiter_measurements.rs (cos and sin). Those the limiter's phasor premise (step 137) or the oracle's own functions (step 236) prove are cited, not measured again.",
+          "done": false
+        },
+        {
+          "title": "The names gate resolves each path a reason of the zero tests register quotes (math::kept, libm::round) to an item of the tracked code or of a dependency, instead of passing a path every name of which is a word of the code, so that the key of a review since removed (libm::math::floor::floor), whose words the code still holds, is refused",
           "done": false
         }
       ]

@@ -56,19 +56,61 @@ mod tests {
         }
     }
 
-    /// A fresh, empty directory for one test, `xtask-binary-<name>-<process id>` ([`Scratch`]).
+    /// A fresh, empty directory for one test, `xtask-binary-<name>-<test>-<process id>`
+    /// ([`Scratch`]): `<test>` is a hash of the name of the thread asking, which libtest
+    /// names after its test, so that two tests asking for one name at once in one process
+    /// never share it.
     #[expect(
         clippy::disallowed_methods,
         reason = "the one place xtask's binary tests name the temporary directory: the guard removes what it \
                   creates"
     )]
     pub(super) fn scratch(name: &str) -> Scratch {
-        let dir = std::env::temp_dir().join(format!("xtask-binary-{name}-{}", std::process::id()));
+        // FNV-1a over the thread's name: short enough for a socket's path below the directory.
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("unnamed")
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+        let dir = std::env::temp_dir().join(format!(
+            "xtask-binary-{name}-{test:016x}-{}",
+            std::process::id()
+        ));
         if let Err(error) = std::fs::remove_dir_all(&dir) {
             assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "clean start");
         }
         std::fs::create_dir_all(&dir).expect("scratch directory");
         Scratch(dir)
+    }
+
+    #[test]
+    fn gives_two_tests_of_one_name_two_directories() {
+        // Two
+        // tests asking for the same name, threads of one libtest process, shared one
+        // directory. The directory is the test's own, named after its thread.
+        let (first, second) = std::thread::scope(|scope| {
+            let named = |test: &str| {
+                std::thread::Builder::new()
+                    .name(test.to_owned())
+                    .spawn_scoped(scope, || scratch("shared"))
+                    .expect("a thread")
+            };
+            let (one, two) = (named("a::one"), named("a::two"));
+            (one.join().expect("one"), two.join().expect("two"))
+        });
+        assert_ne!(first.to_path_buf(), second.to_path_buf());
+        std::fs::write(first.join("a.txt"), "one").expect("written");
+        std::fs::write(second.join("a.txt"), "two").expect("written");
+        assert_eq!(
+            (
+                std::fs::read_to_string(first.join("a.txt")).expect("read"),
+                std::fs::read_to_string(second.join("a.txt")).expect("read")
+            ),
+            ("one".to_owned(), "two".to_owned()),
+            "each keeps its own files"
+        );
     }
 
     #[test]
@@ -380,7 +422,7 @@ mod hooks {
             .collect()
     }
 
-    /// A fresh directory of this test, `xtask-binary-hooks-<name>-<process id>`, removed
+    /// A fresh directory of this test, `xtask-binary-hooks-<name>-<test>-<process id>`, removed
     /// when dropped ([`super::tests::Scratch`]).
     fn scratch(name: &str) -> super::tests::Scratch {
         super::tests::scratch(&format!("hooks-{name}"))

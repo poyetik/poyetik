@@ -3917,7 +3917,8 @@ fn selects_every_native_part_a_shared_input_widens_to() {
 /// the merge base), with what it selects.
 fn native_said(fake: &mut Fake) -> (Result<Vec<crate::NativePart>, String>, String) {
     let mut out = Vec::new();
-    let parts = crate::changes::native_parts(fake, &mut out, NATIVE_COMMIT)
+    let parts = crate::changes::native_host(fake)
+        .and_then(|host| crate::changes::native_parts(fake, &mut out, NATIVE_COMMIT, &host))
         .map_err(|failure| failure.summary);
     (parts, String::from_utf8(out).expect("UTF-8"))
 }
@@ -3927,11 +3928,60 @@ fn native_said(fake: &mut Fake) -> (Result<Vec<crate::NativePart>, String>, Stri
 const NATIVE_COMMIT: &str = "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe";
 
 #[test]
+fn names_the_host_the_native_check_ran_on() {
+    // Finding B29 of the fifth catch-up review of xtask and CI: the native check said what it
+    // checked, never on which host, which is what it proves beyond CI.
+    let base = MAIN_BASE.1.trim();
+    let mut linux = crate::tests::native_fake(&[]);
+    let _host = linux.files.insert(
+        format!("capture {}", HOST.0),
+        HOST.1.replace(
+            "host: aarch64-apple-darwin",
+            "host: x86_64-unknown-linux-gnu",
+        ),
+    );
+    // Another host is refused (choice 8 of the same review), before anything is said.
+    assert_eq!(
+        native_said(&mut linux),
+        (
+            Err(
+                "the native check runs on aarch64-apple-darwin, the host CI cannot run, not on \
+                 x86_64-unknown-linux-gnu"
+                    .to_owned()
+            ),
+            String::new()
+        )
+    );
+    let (_, said) = native_said(&mut crate::tests::native_fake(&[]));
+    assert_eq!(
+        said.lines().next(),
+        Some(
+            format!(
+                "  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main), \
+                 on aarch64-apple-darwin"
+            )
+            .as_str()
+        )
+    );
+    let mut hostless = crate::tests::native_fake(&[]);
+    let _gone = hostless.files.remove(&format!("capture {}", HOST.0));
+    assert_eq!(
+        native_said(&mut hostless),
+        (
+            Err("cannot read the host of rustc: `rustc -vV` exited with code 1: failed".to_owned()),
+            String::new()
+        )
+    );
+}
+
+#[test]
 fn says_which_native_parts_the_changes_since_main_reach() {
     use crate::NativePart::{Audio, Gpu, Tests, Visual};
     let base = MAIN_BASE.1.trim();
-    let head =
-        format!("  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main)\n");
+    let head = format!(
+        "  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main), on \
+         aarch64-apple-darwin\n"
+    );
     // Why a lock that cannot be narrowed selects every part, as the default check says it.
     let unreadable_lock: String = ["Rust tests", "audio", "visual", "GPU"]
         .map(|part| {
@@ -4012,7 +4062,8 @@ fn stops_at_the_first_native_line_it_cannot_write() {
             crate::changes::native_parts(
                 &mut fake,
                 &mut crate::tests::Limited(lines),
-                NATIVE_COMMIT
+                NATIVE_COMMIT,
+                "aarch64-apple-darwin"
             )
             .map_err(|failure| failure.summary),
             Err("cannot write to stdout: closed".to_owned()),
@@ -4065,7 +4116,7 @@ fn says_why_it_cannot_select_the_native_parts() {
         let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
         let _removed = fake.files.remove(&missing);
         assert_eq!(
-            crate::changes::native_parts(&mut fake, &mut Vec::new(), NATIVE_COMMIT)
+            crate::changes::native_parts(&mut fake, &mut Vec::new(), NATIVE_COMMIT, "aarch64-apple-darwin")
                 .map_err(|failure| failure.summary),
             Err(reason),
             "{missing} ({base})"
@@ -4077,8 +4128,13 @@ fn says_why_it_cannot_select_the_native_parts() {
     for (broken, what) in [(changes, "list the changes"), (gpu, "list the crates")] {
         let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
         fake.broken = Some(broken.clone());
-        let failed = crate::changes::native_parts(&mut fake, &mut Vec::new(), NATIVE_COMMIT)
-            .map_err(|failure| failure.summary);
+        let failed = crate::changes::native_parts(
+            &mut fake,
+            &mut Vec::new(),
+            NATIVE_COMMIT,
+            "aarch64-apple-darwin",
+        )
+        .map_err(|failure| failure.summary);
         assert_eq!(
             failed,
             Err(format!("cannot {what}: cannot run `{broken}`: not found")),
@@ -4089,7 +4145,8 @@ fn says_why_it_cannot_select_the_native_parts() {
         crate::changes::native_parts(
             &mut crate::tests::native_fake(&[]),
             &mut crate::tests::Broken,
-            NATIVE_COMMIT
+            NATIVE_COMMIT,
+            "aarch64-apple-darwin"
         )
         .map_err(|failure| failure.summary),
         Err("cannot write to stdout: closed".to_owned()),
@@ -4254,7 +4311,7 @@ fn stops_selecting_the_native_parts_at_whichever_call_fails() {
     // The harness of the whole checks over the selection of the native parts: changes
     // reaching parts, and changes reaching none.
     let select = |runner: &mut Fake, out: &mut dyn std::io::Write| {
-        crate::changes::native_parts(runner, out, NATIVE_COMMIT).map(drop)
+        crate::changes::native_parts(runner, out, NATIVE_COMMIT, "aarch64-apple-darwin").map(drop)
     };
     let unnamed: Vec<String> = [
         &[

@@ -223,7 +223,9 @@ pub enum Action {
     /// Require every bypass of coverage or mutation testing to be reviewed.
     BypassGate,
     /// Require the packages and crates known to xtask to be exactly those of the
-    /// repository, every crate on the workspace version.
+    /// repository, every crate on the workspace version ([`membership_gate`](crate::membership_gate)),
+    /// and each module's crate to declare both kinds of crate
+    /// (`module_crate_types_gate`).
     MembershipGate,
     /// Require every part to be described in the README of its folder, and every folder
     /// in the root README.
@@ -244,8 +246,8 @@ pub enum Action {
     /// name, which mutation testing reaches
     /// ([`delegating_new_gate`](crate::constructors::delegating_new_gate)).
     DelegatingNewGate,
-    /// Require the reasons of the registers of proof bypasses and equivalent mutants to name
-    /// what exists ([`register_names_gate`](crate::reviews::register_names_gate)).
+    /// Require the reasons of the registers [`NAMED_REGISTERS`](crate::NAMED_REGISTERS) lists
+    /// to name what exists ([`register_names_gate`](crate::reviews::register_names_gate)).
     RegisterNamesGate,
     /// Require every source of the CPU reference's crates to be mutated against the visual
     /// corpus or left out with its reason
@@ -336,9 +338,9 @@ pub enum Action {
     /// their law ([`optimized_gate`]).
     OptimizedBuild,
     /// Build every WebAssembly module again with the IR of its crates emitted, the same
-    /// bytes as its build, and hold the float tests of the functions it links that a
-    /// flushing host can answer otherwise to their reviews
-    /// (`float_zero::zero_tests`).
+    /// bytes as its build, and hold the float tests of the functions it links (comparisons
+    /// with a zero, a subnormal or the smallest normal, class tests of a zero or a
+    /// subnormal) to their reviews (`float_zero::zero_tests`).
     ZeroTests,
     /// Require every function a review of an unviable mutant names to exist
     /// ([`unviable_names_gate`](crate::test_code::unviable_names_gate)), each review to name
@@ -1492,22 +1494,43 @@ pub(crate) fn portability_steps() -> Vec<Step> {
         .collect()
 }
 
-/// The native shell (`audio-cli`) and the floating-point mode it uses
-/// (`fpenv`), whose code differs by architecture, linted then built for each of
-/// [`NATIVE_TARGETS`].
+/// The crates linted for each of [`NATIVE_TARGETS`], their tests included: those whose code
+/// differs by architecture, the native shell and its floating-point mode
+/// ([`NATIVE_PACKAGES`]), then every crate whose tests force a host's mode
+/// ([`HOST_MODE_PACKAGES`], which [`host_mode_crates_gate`] keeps to the crates naming
+/// `as_host`), whose tests hold code for one architecture alone that no other host's Clippy
+/// sees. Each once, in that order. The loaded-files gate checks the same crates for each
+/// target. Only those: a crate whose code holds `cfg(target_arch)` without forcing a host's
+/// mode is linted on its own host's architecture alone, until #24 step 272's gate refuses
+/// such a crate.
+#[must_use]
+pub(crate) fn native_linted() -> Vec<&'static str> {
+    let mut linted = NATIVE_PACKAGES.to_vec();
+    linted.extend(
+        HOST_MODE_PACKAGES
+            .iter()
+            .filter(|krate| !NATIVE_PACKAGES.contains(krate)),
+    );
+    linted
+}
+
+/// The crates whose code differs by architecture ([`native_linted`]) linted for each of
+/// [`NATIVE_TARGETS`], then the native shell (`audio-cli`) and the floating-point mode it uses
+/// (`fpenv`) built for each.
 ///
 /// Clippy type-checks every target of theirs, tests included, without generating code, so
 /// it never assembles inline assembly; the build of their libraries generates and assembles
 /// it (an invalid instruction or register of the other architecture fails there), and
 /// needs no linker of the other target, since a library is not linked.
 pub(crate) fn native_lint_steps() -> Vec<Step> {
+    let linted = native_linted();
     let lints = NATIVE_TARGETS.iter().map(|&target| {
         run(
-            &format!("Native shell lints ({target})"),
+            &format!("Native lints ({target})"),
             "cargo",
             &[
                 vec!["clippy"],
-                package_args(&NATIVE_PACKAGES),
+                package_args(&linted),
                 vec!["--all-targets", "--locked", "--target", target],
             ]
             .concat(),
@@ -2214,7 +2237,8 @@ fn text_steps() -> [Step; 11] {
             action: Action::DelegatingNewGate,
         },
         Step {
-            name: "Every reason of the registers of proof bypasses and equivalent mutants names what exists".to_owned(),
+            name: "Every reason of the registers NAMED_REGISTERS lists names what exists"
+                .to_owned(),
             action: Action::RegisterNamesGate,
         },
         Step {
@@ -2312,7 +2336,8 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             action: Action::CpuReferenceGate,
         },
         Step {
-            name: "Packages and crates known to the checks".to_owned(),
+            name: "Packages and crates known to the checks, each module's crate of both kinds"
+                .to_owned(),
             action: Action::MembershipGate,
         },
         Step {
@@ -2340,8 +2365,9 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             action: Action::PartsGate,
         },
         Step {
-            name: "Float tests of the shipped modules a flushing host can answer otherwise, \
-                   each reviewed (built with their IR emitted, the same bytes)"
+            name: "Comparisons of the shipped modules' floats with a zero, a subnormal or the \
+                   smallest normal, and their class tests of a zero or a subnormal, each \
+                   reviewed (built with their IR emitted, the same bytes)"
                 .to_owned(),
             action: Action::ZeroTests,
         },

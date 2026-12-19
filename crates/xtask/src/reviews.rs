@@ -982,36 +982,86 @@ pub fn bypass_sources() -> Vec<&'static str> {
         .collect()
 }
 
+/// What a line of a register of reviewed exceptions opens with, before its ` -- <reason>`
+/// ([`register_names_gate`]; each register's form is
+/// [`NAMED_REGISTERS`](crate::NAMED_REGISTERS)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryForm {
+    /// `<path>: <what>`, a source's path first: a path its reason cites is read from the
+    /// root or from a directory above that path.
+    Path,
+    /// `<key> | <predicate> | <kind> | <count>`, a function's key first, no path, read by the
+    /// zero tests register's one reader (`float_zero::review_lines`): a path its reason
+    /// cites is read from the root, and a path of names it cites in code quotes is another of
+    /// its reviews' key, whole, or names the tracked code holds.
+    Function,
+}
+
+/// Whether `name`, quoted in a reason, has the shape of a path or a function's key: segments
+/// joined by `::`, of letters, digits, `_` and the `<`, `>` and `,` of generic arguments.
+fn key_shaped(name: &str) -> bool {
+    name.contains("::")
+        && name
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || "_:<>,".contains(character))
+}
+
 /// Checks that the reasons of a register of reviewed exceptions name what exists.
 ///
-/// `registers` are each register's path and text (lines `<path>: <what> -- <reason>`,
-/// comments `#` and blank lines apart: [`BYPASSES_REVIEWED`] and
-/// [`EQUIVALENT_REVIEWED`]), `tracked` every tracked
+/// `registers` are each register's path, text and the form its lines open with
+/// ([`EntryForm`]; comments `#` and blank lines apart: those of
+/// [`NAMED_REGISTERS`](crate::NAMED_REGISTERS)), `tracked` every tracked
 /// file, and `words` the words of the tracked code ([`code_words`]). In a reason, a path (a
-/// word holding a `/` and ending with an extension) names a tracked file, from the root or
-/// from a directory above the entry's own path (`test/runner.test.ts` beside its package's
-/// sources); and a name in code quotes that is an identifier (`caseHashes`, `mul_then_add`)
-/// is a word of the code, so that a reason citing a test file or a function renamed or
-/// removed since is refused. A path without a `/`, and a test a reason names by its title, are
-/// not read (only a review sees them).
+/// word holding a `/` and ending with an extension) names a tracked file, from the root or,
+/// for an entry opening with a path, from a directory above it (`test/runner.test.ts` beside
+/// its package's sources); a name in code quotes that is an identifier (`caseHashes`,
+/// `mul_then_add`) is a word of the code; and in a register of [`EntryForm::Function`], a
+/// name in code quotes shaped as a path (`math::kept`, `libm::math::floor::floor`) is the
+/// whole key of another of its reviews, never its own, or a path each name of which is a
+/// word of the code: a dependency's function, which no tracked code holds, is cited by the
+/// whole key of the review that keeps it. That key exists because the zero tests gate refuses
+/// a review whose key no module holds (`zero_tests_gate`, a step of either check, not of
+/// `--gates`). So a reason citing a test file or a function renamed or removed since is
+/// refused; the key of a review removed since still passes while every name of it is a word
+/// of the code (`libm::math::floor::floor`), a path resolved to no item, seen by review only
+/// until #24 step 305. A path without a `/`, and a test a reason names by its title, are not read
+/// (only a review sees them).
 ///
 /// # Errors
 ///
-/// Returns every path and every name a reason cites that does not exist, at its line.
+/// Returns every path and every name a reason cites that does not exist, at its line, and the
+/// first line of a register of [`EntryForm::Function`] its reader refuses.
 pub fn register_names_gate(
-    registers: &[(&str, &str)],
+    registers: &[(&str, &str, EntryForm)],
     tracked: &BTreeSet<String>,
     words: &BTreeSet<String>,
 ) -> Result<(), Failure> {
     let mut problems = Vec::new();
-    for (register, text) in registers {
-        for (index, line) in text.lines().enumerate() {
-            let Some((entry, reason)) = line.split_once(" -- ").filter(|_| !line.starts_with('#'))
-            else {
-                continue;
-            };
-            let entry_path = entry.split_once(": ").map_or(entry, |(path, _)| path);
-            let at = format!("{register}:{}", index.saturating_add(1));
+    for &(register, text, form) in registers {
+        // Each entry: its line, the path it opens with (none for a key), its key, its reason.
+        let entries: Vec<(usize, &str, String, &str)> = match form {
+            EntryForm::Path => (1_usize..)
+                .zip(text.lines())
+                .filter(|(_, line)| !line.starts_with('#'))
+                .filter_map(|(number, line)| {
+                    let (entry, reason) = line.split_once(" -- ")?;
+                    let path = entry.split_once(": ").map_or(entry, |(path, _)| path);
+                    Some((number, path, String::new(), reason))
+                })
+                .collect(),
+            EntryForm::Function => match crate::float_zero::review_lines(register, text) {
+                Ok(reviews) => reviews
+                    .into_iter()
+                    .map(|review| (review.line, "", review.named.0, review.reason))
+                    .collect(),
+                Err(refused) => {
+                    problems.push(refused.summary);
+                    continue;
+                }
+            },
+        };
+        for (number, entry_path, key, reason) in &entries {
+            let at = format!("{register}:{number}");
             for path in reason
                 .split(|character: char| character.is_whitespace() || "`(),;".contains(character))
                 .map(|word| word.trim_end_matches(['.', ':']))
@@ -1035,19 +1085,41 @@ pub fn register_names_gate(
                     )
                     .any(|dir| tracked.contains(&format!("{dir}{path}")));
                 if !found {
+                    let from = match form {
+                        EntryForm::Path => {
+                            format!("from the root or a directory above {entry_path}")
+                        }
+                        EntryForm::Function => "from the root".to_owned(),
+                    };
                     problems.push(format!(
-                        "{at}: the reason cites {path}, which no tracked file is (from the root or \
-                         a directory above {entry_path}): cite the file as it is now"
+                        "{at}: the reason cites {path}, which no tracked file is ({from}): cite \
+                         the file as it is now"
                     ));
                 }
             }
-            for name in reason.split('`').skip(1).step_by(2).filter(|name| {
-                name.chars().any(char::is_alphabetic)
+            for name in reason.split('`').skip(1).step_by(2) {
+                if form == EntryForm::Function && key_shaped(name) {
+                    let another = entries
+                        .iter()
+                        .any(|(_, _, other, _)| other != key && other == name);
+                    let held = name
+                        .split(|character: char| {
+                            !character.is_ascii_alphanumeric() && character != '_'
+                        })
+                        .filter(|segment| segment.chars().any(char::is_alphabetic))
+                        .all(|segment| words.contains(segment));
+                    if name == key || !(another || held) {
+                        problems.push(format!(
+                            "{at}: the reason names `{name}`, which is neither another review's \
+                             key nor a path of names the tracked code holds: cite what exists"
+                        ));
+                    }
+                } else if name.chars().any(char::is_alphabetic)
                     && name
                         .chars()
                         .all(|character| character.is_ascii_alphanumeric() || character == '_')
-            }) {
-                if !words.contains(name) {
+                    && !words.contains(name)
+                {
                     problems.push(format!(
                         "{at}: the reason names `{name}`, which no tracked code holds (an \
                          identifier in Rust, any word in a script): name what the code holds now"

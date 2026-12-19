@@ -893,6 +893,17 @@ fn refuses_two_entries_of_one_change_by_their_opening_or_their_names() {
         Ok(()),
         "two changes each"
     );
+    // The longest opening two entries of a released section share (0.22.0): 7 words.
+    assert_eq!(
+        gate(
+            "- The history gate holds each commit after the merge base with `main` to the \
+             changelog's released sections (`released_history_gate`, #24 step 199).\n\
+             - The history gate holds each commit after `CITATIONS_SINCE` whose header carries \
+             `!` to its changelog (`breaking_marks_gate`, #24 step 147).\n"
+        ),
+        Ok(()),
+        "seven words alike, from a released section"
+    );
 }
 
 #[test]
@@ -1044,8 +1055,8 @@ fn refuses_a_breaking_entry_spelled_otherwise_than_the_gates_read_it() {
 fn refuses_an_entry_whose_straight_quotes_do_not_pair() {
     let unpaired = failed(
         "the breaking entries of the changelog: CHANGELOG.md:5: an entry holds an odd count of \
-         straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch` or \
-         in a code span, or close the quotation",
+         straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch`, \
+         close the quotation, or name a lone quote in words, a double quote",
     );
     for (entry, form) in [
         (
@@ -1337,6 +1348,168 @@ fn accepts_every_class_of_the_changelog_s_other_uses_of_break() {
 }
 
 #[test]
+fn accepts_an_unpaired_quote_once_its_remedy_is_applied() {
+    // Finding A13 of the fifth catch-up review of xtask and CI: the refusal offered a code
+    // span, which it still refuses. Each remedy it gives, applied, makes the entry accepted.
+    let unpaired = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: an entry holds an odd count of \
+         straight quotes (`\"`), which pair from one to the next: write an inch as `12-inch`, \
+         close the quotation, or name a lone quote in words, a double quote",
+    );
+    for (refused, remedied) in [
+        (
+            "- The 12\" panel changed.\n",
+            "- The 12-inch panel changed.\n",
+        ),
+        (
+            "- The gate reads \"a, \"b\" and \"c\".\n",
+            "- The gate reads \"a\", \"b\" and \"c\".\n",
+        ),
+        (
+            "- The reader refuses a lone `\"` in a name.\n",
+            "- The reader refuses a lone double quote in a name.\n",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(refused)),
+            unpaired,
+            "{refused}"
+        );
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(remedied)),
+            Ok(()),
+            "{remedied}"
+        );
+    }
+}
+
+#[test]
+fn reads_a_denied_breaking_phrasing_as_no_claim() {
+    // Finding A12 of the fifth catch-up review of xtask and CI: "which is not a breaking
+    // change" was refused as a claim. Each denial right before a phrasing denies it.
+    for entry in [
+        "- `x` changed, which is not a breaking change.\n",
+        "- `x` changed, which isn't a breaking change.\n",
+        "- `x` changed, which is no longer a breaking change.\n",
+        "- `x` changed, and no longer breaks callers.\n",
+        "- `x` changed, which isn\u{2019}t a breaking change.\n",
+        "- `x` changed, which is not\n  a breaking change.\n",
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            Ok(()),
+            "{entry}"
+        );
+    }
+    let refused = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: a breaking entry opens \
+         `- **Breaking:**` or `- **Breaking (<part>):**`, the forms the gates of breaking \
+         changes read",
+    );
+    for (entry, form) in [
+        ("- `x` changed, which is a breaking change.\n", "no denial"),
+        (
+            "- `x` is not new, and is a breaking change.\n",
+            "a denial elsewhere in the sentence",
+        ),
+        (
+            "- `x` changed, not a fix but a breaking change.\n",
+            "a denial before other words",
+        ),
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(entry)),
+            refused,
+            "{form}"
+        );
+    }
+    // A denial read across punctuation and code spans hid a claim the last version refused:
+    // whitespace alone may part a denial from what it denies, in every rewrap of the entry.
+    for (entry, form) in [
+        (
+            "- `Plan::new` returns `Result`, not `Plan`: a breaking change for callers.",
+            "a code span and a colon",
+        ),
+        (
+            "- `x` returns `Result`, not `Plan`. A breaking change for callers.",
+            "a period",
+        ),
+        (
+            "- `x` changed: not: a breaking change for callers.",
+            "a colon",
+        ),
+        (
+            "- `x` changed, which is not, however, a breaking change.",
+            "a comma",
+        ),
+        (
+            "- `x` changed, which is not `y` a breaking change.",
+            "a code span alone",
+        ),
+    ] {
+        // Every rewrap but the break after the list's `-`, which leaves no entry.
+        let rewrapped = crate::tests::rewraps("CHANGELOG.md", entry)
+            .into_iter()
+            .filter(|text| !text.starts_with("-\n"));
+        for text in core::iter::once(entry.to_owned()).chain(rewrapped) {
+            assert_eq!(
+                crate::breaking_spellings_gate(&unreleased_with(&format!("{text}\n"))),
+                refused,
+                "{form}: {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reads_a_denial_through_emphasis_and_its_own_words_only() {
+    // A denial in emphasis was refused, a denial whose words a code span parted was read,
+    // a `t` with no apostrophe was read as one, and the compatibility path still read a
+    // denial across punctuation.
+    let refused = failed(
+        "the breaking entries of the changelog: CHANGELOG.md:5: a breaking entry opens \
+         `- **Breaking:**` or `- **Breaking (<part>):**`, the forms the gates of breaking \
+         changes read",
+    );
+    for entry in [
+        "- `x` changed, which is *not* a breaking change.",
+        "- `x` changed, which is _not_ a breaking change.",
+        "- `x` changed, which is **not** a breaking change.",
+        "- `x` changed, which is not *a breaking change*.",
+        "- `x` changed, which is no _longer_ a breaking change.",
+        "- `x` changed, which isn\u{2019}t a breaking change.",
+        "- `x` returns `Result`, not `Plan`: backward compatible for callers.",
+    ] {
+        assert_eq!(
+            crate::breaking_spellings_gate(&unreleased_with(&format!("{entry}\n"))),
+            Ok(()),
+            "{entry}"
+        );
+    }
+    for entry in [
+        "- `x` changed, which is *not*: a breaking change.",
+        "- `x` changed, which is no `y` longer a breaking change.",
+        "- `x` changed, which is no, longer a breaking change.",
+        "- `x` changed over T a breaking change.",
+        "- `x` changed, which is not backward compatible.",
+        "- `x` changed, which is *not* backward compatible.",
+        "- `x` changed, which isn\u{2019}t backward-compatible.",
+        "- `x` changed, which is no longer backwards compatible.",
+    ] {
+        let rewrapped = crate::tests::rewraps("CHANGELOG.md", entry)
+            .into_iter()
+            .filter(|text| !text.starts_with("-\n"));
+        for text in core::iter::once(entry.to_owned()).chain(rewrapped) {
+            assert_eq!(
+                crate::breaking_spellings_gate(&unreleased_with(&format!("{text}\n"))),
+                refused,
+                "{text:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn refuses_every_line_of_unreleased_its_gates_do_not_read() {
     let refused = |lines: &[u8]| {
         let problems: Vec<String> = lines
@@ -1570,7 +1743,9 @@ fn reports_every_gate_of_the_version_step_that_fails() {
 fn refuses_two_entries_sharing_a_long_run_of_words() {
     let context = "the entries of [Unreleased]";
     let gate = |entries: &str| crate::duplicate_entries_gate(&unreleased_with(entries));
-    assert_eq!(crate::SAME_RUN, 16, "as measured");
+    // Pins the run decided on 2026-12-10, between the 18 words two distinct entries shared
+    // and the 31 of the pair a block kept: changing it changes that decision.
+    assert_eq!(crate::SAME_RUN, 20, "decided on 2026-12-10");
     // The pair a block kept (second deep review of visual block 2, B7-2): its added entry, then its
     // breaking one, worded from the same sentence, with different openings and one span alike.
     assert_eq!(
@@ -1587,9 +1762,27 @@ fn refuses_two_entries_sharing_a_long_run_of_words() {
         ),
         failed(format!(
             "{context}: {}",
-            repeated(6, 5, "both hold the same run of 16 words")
+            repeated(6, 5, "both hold the same run of 20 words")
         )),
         "a sentence kept in two entries"
+    );
+    // The longest run two distinct entries of a released section share (0.1.0, the old name
+    // of the native tool apart): 18 words, one rule applied to two tools.
+    assert_eq!(
+        gate(
+            "- The oracle prints every verdict and error line safely, like the native tool: \
+             what it quotes from the corpus (a case name or JSON key, a WAV chunk id, the JSON \
+             parser's excerpt of a file) has its control, bidirectional and line-separator \
+             characters escaped as `\\u{..}` and is cut after 1,000 characters (`oneLine`). A \
+             crafted key or chunk id can no longer drive the terminal or split a `FAIL` verdict \
+             into two lines.\n\
+             - The roadmap CLI prints every error as one safe line, like the native tool: what \
+             it quotes (an argument, a field of `board.json`, the JSON parser's excerpt of the \
+             file) has its control, bidirectional and line-separator characters escaped as \
+             `\\u{..}` and is cut after 1,000 characters (`oneLine`).\n"
+        ),
+        Ok(()),
+        "two entries of one rule"
     );
     // At the threshold, and one below, the run inside each entry.
     let run = |words: usize| {
@@ -1599,14 +1792,14 @@ fn refuses_two_entries_sharing_a_long_run_of_words() {
             "- First: {shared} then one.\n- Second, otherwise: {shared} and two.\n"
         ))
     };
-    assert_eq!(run(15), Ok(()), "fifteen words alike");
+    assert_eq!(run(19), Ok(()), "nineteen words alike");
     assert_eq!(
-        run(16),
+        run(20),
         failed(format!(
             "{context}: {}",
-            repeated(6, 5, "both hold the same run of 16 words")
+            repeated(6, 5, "both hold the same run of 20 words")
         )),
-        "sixteen"
+        "twenty"
     );
 }
 

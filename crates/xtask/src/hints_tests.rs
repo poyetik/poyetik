@@ -465,7 +465,7 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
     // switch that it restores from the index, and accepted a restore of nothing.
     let no_form = "is no git command a hint may name: write one of git checkout HEAD --, git \
                    restore --worktree --, git add --, git add --force --, git add --renormalize \
-                   --, then its paths, or one of git -C \"$(git rev-parse --show-toplevel)\" \
+                   --, git rm --force --, then its paths, or one of git -C \"$(git rev-parse --show-toplevel)\" \
                    update-index, git -C \"$(git rev-parse --show-toplevel)\" check-attr, git \
                    diff, git log, git rev-parse, git show";
     for command in [
@@ -482,6 +482,14 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
         "git -C \"$(git rev-parse --show-toplevel)\" checkout HEAD -- :/a",
         "git -C sub update-index --no-skip-worktree -- 'a'",
         "git logs",
+        // Every
+        // other spelling of a removal, the one form being `git rm --force --`.
+        "git rm -- ':/a'",
+        "git rm -f -- ':/a'",
+        "git rm --cached -- ':/a'",
+        "git rm -r -- ':/a'",
+        "git rm ':/a'",
+        "git rm --force ':/a'",
     ] {
         assert_eq!(
             runnable_hints_gate(&[source(
@@ -498,6 +506,7 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
         ("git checkout HEAD -- :/a '/b c' x", relative("x")),
         ("git restore --worktree -- a", relative("a")),
         ("git add --force -- 'a b'", relative("'a b'")),
+        ("git rm --force -- 'a b'", relative("'a b'")),
         // Finding MC-3 of the seventh: a read form's paths were not read at all.
         ("git diff -- :/a b", relative("b")),
         ("git log --stat HEAD -- './a'", relative("'./a'")),
@@ -538,7 +547,12 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
             source(
                 "d.rs",
                 "\"{see}git restore --worktree -- ':/a'), or {see}git add -- ':/a'), or {see}git add \
-                 --force -- ':/{a}'), or {see}git add --renormalize -- ':/a')\""
+                 --force -- ':/{a}'), or {see}git add --renormalize -- ':/a'), or {see}git rm \
+                 --force -- ':/a.profraw' ':/b c.profdata')\""
+            ),
+            source(
+                "crates/xtask/src/workspace.rs",
+                "\"{see}git rm --force -- ':/{}')\""
             ),
             source("e.rs", "\"{see}git checkout HEAD --\""),
             source(
@@ -556,6 +570,59 @@ fn accepts_only_the_git_commands_a_hint_may_name() {
         "each form of the list, a path quoted or interpolated, a literal that ends before its \
          paths"
     );
+}
+
+#[test]
+fn forces_the_removal_of_a_run_s_output_alone() {
+    // The
+    // forced removal, accepted in any hint, could drop a source's staged work, which a plain
+    // `git rm` refuses. It removes a literal run's output, or is the one hint of the gate that
+    // names a run's output, interpolated.
+    let no_output = |word: &str| {
+        format!(
+            "forces the removal of `{word}`, which is no file a run writes (a path ending with \
+             .profraw or .profdata, or the hint of crates/xtask/src/workspace.rs that names one): \
+             remove a run's output alone"
+        )
+    };
+    for (path, command, word) in [
+        (
+            "a.rs",
+            "git rm --force -- ':/crates/a/src/lib.rs'",
+            "':/crates/a/src/lib.rs'",
+        ),
+        (
+            "a.rs",
+            "git rm --force -- ':/a.profraw' ':/b.rs'",
+            "':/b.rs'",
+        ),
+        (
+            "a.rs",
+            "git rm --force -- ':/a.profraw.rs'",
+            "':/a.profraw.rs'",
+        ),
+        ("a.rs", "git rm --force -- ':/{}'", "':/{}'"),
+        (
+            "crates/xtask/src/workspace.rs",
+            concat!("git rm --force -- ':/{", "path}'"),
+            concat!("':/{", "path}'"),
+        ),
+        (
+            "crates/xtask/src/workspace.rs",
+            "git rm --force -- ':/{}' ':/b.rs'",
+            "':/{}'",
+        ),
+    ] {
+        assert_eq!(
+            runnable_hints_gate(&[source(path, &format!("\"{{see}}{command})\""))]),
+            Err(Failure::from(refused(
+                &format!("{path}:1"),
+                command,
+                &no_output(word)
+            ))),
+            "{path}: {command}"
+        );
+    }
 }
 
 #[test]
@@ -828,5 +895,212 @@ fn follows_the_git_commands_xtasks_own_hints_name() {
             followed(&below, &names.expect_err("refused")),
             " it's a.rs | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n"
         );
+    }
+}
+
+/// Every hint `failure` names, in its summary and its details, as a shell runs it.
+fn hints_of(failure: &Failure) -> Vec<String> {
+    core::iter::once(&failure.summary)
+        .chain(&failure.details)
+        .flat_map(|line| line.split(HINT_OPENING).skip(1))
+        .map(|rest| super::hint_command(rest).to_owned())
+        .collect()
+}
+
+/// Runs `command` as a user's shell would, in `directory`, with `CARGO_HOME` at `home`, and
+/// asserts that it succeeds.
+fn run_in(directory: &std::path::Path, home: &std::path::Path, command: &str) {
+    let home = home.to_str().expect("UTF-8").replace('\'', r"'\''");
+    let line = format!("CARGO_HOME='{home}'; export CARGO_HOME; {command}");
+    let ran =
+        system(directory.to_path_buf()).run_for_stdout(&Cmd::new("sh", &["-c", &line], Dir::Root));
+    assert!(
+        ran.ended.is_ok(),
+        "{command} in {}: {}",
+        directory.display(),
+        ran.stderr
+    );
+}
+
+/// The lock file of a workspace whose package `name` depends on `x` at `version`, as cargo
+/// writes it.
+fn lock(name: &str, version: &str) -> String {
+    format!(
+        "# This file is automatically @generated by Cargo.\n# It is not intended for manual \
+         editing.\nversion = 4\n\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n\
+         dependencies = [\n \"x\",\n]\n\n[[package]]\nname = \"x\"\nversion = \"{version}\"\n\
+         source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+    )
+}
+
+/// The version of `x` the lock file at `path` holds.
+fn locked_x(path: &std::path::Path) -> String {
+    let text = std::fs::read_to_string(path).expect("a lock file");
+    let (_, after) = text
+        .split_once("name = \"x\"\nversion = \"")
+        .expect("x locked");
+    after.split('"').next().expect("a version").to_owned()
+}
+
+#[test]
+fn follows_both_update_hints_from_every_directory() {
+    // Finding B45 of the fifth catch-up review of xtask and CI: the root's `cargo update`
+    // hint named no manifest, so run from `crates/visual-gpu/` it updated the GPU workspace.
+    // Each hint is followed by a shell from the GPU workspace's directory and from the
+    // directories of the shared test matrix, in a repository whose path holds a space and a
+    // quote, against a registry of two releases held in the scratch directory, no network.
+    let matrix: serde_json::Value =
+        serde_json::from_str(include_str!("../../../conformance/test-matrix.json")).expect("JSON");
+    let dir = scratch("update hints");
+    let root = dir.join(matrix["hint_repository"].as_str().expect("a name"));
+    let (home, vendor) = (dir.join("home"), dir.join("vendor"));
+    for version in ["1.0.0", "1.1.0"] {
+        let package = vendor.join(format!("x-{version}"));
+        std::fs::create_dir_all(package.join("src")).expect("a vendored crate");
+        std::fs::write(
+            package.join("Cargo.toml"),
+            format!("[package]\nname = \"x\"\nversion = \"{version}\"\nedition = \"2021\"\n"),
+        )
+        .expect("its manifest");
+        std::fs::write(package.join("src/lib.rs"), "").expect("its library");
+        std::fs::write(
+            package.join(".cargo-checksum.json"),
+            "{\"files\":{},\"package\":null}",
+        )
+        .expect("its checksums");
+    }
+    std::fs::create_dir_all(&home).expect("a cargo home");
+    std::fs::write(
+        home.join("config.toml"),
+        format!(
+            "[source.crates-io]\nreplace-with = \"vendored\"\n[source.vendored]\ndirectory = {:?}\n",
+            vendor.to_str().expect("UTF-8")
+        ),
+    )
+    .expect("the registry replaced");
+    let gpu = root.join("crates/visual-gpu");
+    for (path, text) in [
+        (
+            root.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"a\"]\nexclude = [\"crates/visual-gpu\"]\nresolver = \"2\"\n",
+        ),
+        (
+            root.join("a/Cargo.toml"),
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [dependencies]\nx = \"1\"\n",
+        ),
+        (root.join("a/src/lib.rs"), ""),
+        (
+            gpu.join("Cargo.toml"),
+            "[workspace]\n[package]\nname = \"g\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+             [dependencies]\nx = \"1\"\n",
+        ),
+        (gpu.join("src/lib.rs"), ""),
+    ] {
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("its directory");
+        std::fs::write(path, text).expect("a file of the fixture");
+    }
+    let _init = hermetic_git(&root, &["init", "--quiet"]);
+    let metadata = |version: &str| {
+        format!(
+            r#"{{"packages":[{{"name":"x","version":"{version}","source":"registry+x","targets":[]}}]}}"#
+        )
+    };
+    let directories = matrix["hint_directories"]
+        .as_array()
+        .expect("directories")
+        .iter()
+        .map(|directory| directory.as_str().expect("a directory").to_owned())
+        .chain(["crates/visual-gpu".to_owned()]);
+    for directory in directories {
+        let below = root.join(&directory);
+        std::fs::create_dir_all(&below).expect("a directory");
+        // The root behind, then the GPU workspace behind: each brought to the other's.
+        for (root_at, gpu_at) in [("1.0.0", "1.1.0"), ("1.1.0", "1.0.0")] {
+            std::fs::write(root.join("Cargo.lock"), lock("a", root_at)).expect("the root's lock");
+            std::fs::write(gpu.join("Cargo.lock"), lock("g", gpu_at)).expect("the GPU's lock");
+            let refused = crate::shared_versions_gate(&metadata(root_at), &metadata(gpu_at))
+                .expect_err("two versions");
+            let hints = hints_of(&refused);
+            assert_eq!(hints.len(), 1, "{directory}: {refused:?}");
+            for hint in &hints {
+                run_in(&below, &home, hint);
+            }
+            assert_eq!(
+                (
+                    locked_x(&root.join("Cargo.lock")),
+                    locked_x(&gpu.join("Cargo.lock"))
+                ),
+                ("1.1.0".to_owned(), "1.1.0".to_owned()),
+                "{directory}: {hints:?} brings the one behind to the other, and only it"
+            );
+        }
+    }
+}
+
+#[test]
+fn follows_the_removal_hint_of_a_file_a_run_wrote() {
+    // Finding A10 of the fifth catch-up review of xtask and CI: the hint was `git add --
+    // <path>`, unanchored and unquoted, so it staged nothing from a subdirectory and broke on a
+    // quote. A
+    // plain `git rm` refuses an output staged but never committed, which `git add -A` gives.
+    // Followed by a shell from every directory of the shared test matrix and the file's own,
+    // in a repository whose path holds a space and a quote, with the output committed or only
+    // staged: the output is gone from the index and the disk, an untracked file beside it and
+    // a committed source kept.
+    let matrix: serde_json::Value =
+        serde_json::from_str(include_str!("../../../conformance/test-matrix.json")).expect("JSON");
+    let root = scratch(matrix["hint_repository"].as_str().expect("a name"));
+    let (path, kept, untracked) = (
+        "crates/it's a/run.profraw",
+        "crates/it's a/kept.rs",
+        "crates/it's a/run.profraw.bak",
+    );
+    let _init = hermetic_git(&root, &["init", "--quiet"]);
+    std::fs::create_dir_all(root.join("crates/it's a")).expect("the file's directory");
+    std::fs::write(root.join(kept), "kept\n").expect("a source beside it");
+    let _source = hermetic_git(&root, &["add", "--", kept]);
+    let _first = hermetic_git(&root, &["commit", "--quiet", "-m", "a source"]);
+    let directories = matrix["hint_directories"]
+        .as_array()
+        .expect("directories")
+        .iter()
+        .map(|directory| directory.as_str().expect("a directory").to_owned())
+        .chain(["crates/it's a".to_owned()]);
+    for directory in directories {
+        let below = root.join(&directory);
+        std::fs::create_dir_all(&below).expect("a directory");
+        for staged in matrix["hint_staged"].as_array().expect("states") {
+            std::fs::write(root.join(path), "profile\n").expect("an output");
+            std::fs::write(root.join(untracked), "mine\n").expect("an untracked file");
+            let _output = hermetic_git(&root, &["add", "--", path]);
+            if staged == false {
+                let _committed =
+                    hermetic_git(&root, &["commit", "--quiet", "-m", "an output committed"]);
+            }
+            let refused = crate::source_kinds_gate(&[path.to_owned()]).expect_err("a run's output");
+            let hints = hints_of(&refused);
+            assert_eq!(hints.len(), 1, "{refused:?}");
+            for hint in &hints {
+                run_in(&below, &root, hint);
+            }
+            assert_eq!(
+                (
+                    hermetic_git(&root, &["ls-files"]),
+                    root.join(path).exists(),
+                    std::fs::read_to_string(root.join(untracked)).expect("kept"),
+                ),
+                (
+                    "crates/it's a/kept.rs\n".to_owned(),
+                    false,
+                    "mine\n".to_owned()
+                ),
+                "{directory}, staged only: {staged}: {hints:?} removes the output, and only it"
+            );
+            if staged == false {
+                let _removed =
+                    hermetic_git(&root, &["commit", "--quiet", "-m", "the output removed"]);
+            }
+        }
     }
 }

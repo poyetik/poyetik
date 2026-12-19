@@ -761,6 +761,7 @@ fn a_change_to_a_copy_reaches_the_gpu_workspace() {
         &mut native,
         &mut said,
         "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe",
+        "aarch64-apple-darwin",
     )
     .map_err(|failure| failure.summary);
     assert!(

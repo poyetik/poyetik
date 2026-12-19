@@ -1480,7 +1480,7 @@ fn refuses_a_shared_target_to_the_native_check_before_its_gpu_mutants() {
          ▶ [2/2] No mutant left in place in the GPU workspace\n  done in 1.5 s\n\
          ✔ all 2 checks passed in 3.0 s\n  \
          the changes of cccccccccccccccccccccccccccccccccccccccc since \
-         fed4560000000000000000000000000000000000 (merge base with origin/main)\n  \
+         fed4560000000000000000000000000000000000 (merge base with origin/main), on aarch64-apple-darwin\n  \
          no change reaches the Rust tests part: not run\n  \
          no change reaches the audio part: not run\n  \
          no change reaches the visual part: not run\n  \
@@ -2583,6 +2583,50 @@ fn refuses_each_name_as_the_git_run_does(runner: &mut SystemRunner, dir: &std::p
 }
 
 #[test]
+fn tells_a_git_stopped_by_a_signal_from_an_unresolved_revision() {
+    // Finding B40 of the fifth catch-up review of xtask and CI: a git rev-parse stopped by a
+    // signal was read as git refusing the name, a usage error. Git refuses a name by exiting
+    // with a code (1, or 128 by its version: held with real git by
+    // `resolves_a_revision_and_proposes_the_upstream_with_real_git`), never by a signal, so
+    // a stopped git is a failure of the work.
+    let line = "git rev-parse --verify --quiet --end-of-options work^{commit}";
+    let mut fake = Fake::default();
+    let _repository = fake.files.insert(
+        "capture git rev-parse --git-dir".to_owned(),
+        ".git\n".to_owned(),
+    );
+    fake.killed = Some(line.to_owned());
+    assert_eq!(
+        super::revision(&mut fake, "work"),
+        Err(Failure {
+            summary: format!("cannot resolve \"work\": `{line}` was stopped by signal 9 (SIGKILL)"),
+            details: Vec::new(),
+            usage: false,
+        })
+    );
+    let mut err = Vec::new();
+    fake.ran.clear();
+    assert_eq!(
+        run_cli(
+            &[
+                "mutants".to_owned(),
+                "--changed".to_owned(),
+                "work".to_owned()
+            ],
+            &mut fake,
+            &mut Vec::new(),
+            &mut err
+        ),
+        1,
+        "a failure of the work, not a usage error"
+    );
+    assert_eq!(
+        String::from_utf8(err).expect("UTF-8"),
+        format!("error: cannot resolve \"work\": `{line}` was stopped by signal 9 (SIGKILL)\n")
+    );
+}
+
+#[test]
 fn resolves_a_revision_and_proposes_the_upstream_with_real_git() {
     let dir = scratch("revision");
     let _init = hermetic_git(&dir, &["init", "--quiet", "--initial-branch=main"]);
@@ -2832,7 +2876,7 @@ fn runs_the_native_parts_the_changes_since_main_reach() {
     let (base, head) = (MAIN_BASE.1.trim(), "c".repeat(40));
     assert!(
         said.contains(&format!(
-            "  the changes of {head} since {base} (merge base with origin/main)\n  no change \
+            "  the changes of {head} since {base} (merge base with origin/main), on aarch64-apple-darwin\n  no change \
              reaches the Rust tests part: not run\n  no change reaches the audio part: not run\n  \
              no change reaches the visual part: not run\n  crates/visual-gpu/src/lib.rs changed: \
              the GPU part runs\n▶ [1/8] "
@@ -2881,6 +2925,103 @@ fn refuses_to_run_the_native_check_on_uncommitted_changes() {
 }
 
 #[test]
+fn refuses_the_native_check_off_its_host_before_any_work() {
+    // Choice 8 of the fifth catch-up review of xtask and CI (decided on
+    // 2026-12-10): the native check proves what CI's x86_64 Linux runner cannot, on the
+    // maintainer's Mac, so another host is a usage error, said after the opening gates (the
+    // preflight every command starting tools runs first, and the check that no mutant is left
+    // in place), before any other read.
+    for host in [
+        "x86_64-unknown-linux-gnu",
+        "x86_64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+    ] {
+        let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
+        let _host = fake.files.insert(
+            format!("capture {}", crate::tests::HOST.0),
+            crate::tests::HOST
+                .1
+                .replace("host: aarch64-apple-darwin", &format!("host: {host}")),
+        );
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        assert_eq!(
+            run_cli(
+                &["check".to_owned(), "--native".to_owned()],
+                &mut fake,
+                &mut out,
+                &mut err
+            ),
+            2,
+            "{host}"
+        );
+        assert_eq!(
+            (
+                String::from_utf8(out).expect("UTF-8"),
+                String::from_utf8(err).expect("UTF-8")
+            ),
+            (
+                "▶ [1/2] Tools and platform\n  done in 1.5 s\n▶ [2/2] No mutant left in place \
+                 in the GPU workspace\n  done in 1.5 s\n✔ all 2 checks passed in 3.0 s\n"
+                    .to_owned(),
+                format!(
+                    "error: the native check runs on aarch64-apple-darwin, the host CI cannot \
+                     run, not on {host} (see: cargo xtask help)\n"
+                )
+            ),
+            "{host}"
+        );
+        assert_eq!(
+            fake.ran.last().map(String::as_str),
+            Some("capture rustc -vV"),
+            "{host}: nothing after the host read: {:?}",
+            fake.ran
+        );
+    }
+}
+
+#[test]
+fn escapes_and_bounds_the_host_it_refuses() {
+    // The host
+    // rustc names is untrusted text, read where the proof record's tests alone tried its
+    // edges. Refused, it is escaped and the line bounded (`spec/safe-message-vectors.json`:
+    // 1,000 characters, the last one cut marked `…`), the hint after the bound.
+    let opening = "the native check runs on aarch64-apple-darwin, the host CI cannot run, not on ";
+    let long = "x".repeat(2_000);
+    let kept = 999 - opening.chars().count();
+    // The line at the bound, 1,000 characters, is shown whole; one more is cut.
+    let (at_bound, past) = ("x".repeat(kept + 1), "x".repeat(kept + 2));
+    for (host, shown) in [
+        ("x86\u{1b}[2J-linux", "x86\\u{1b}[2J-linux".to_owned()),
+        (long.as_str(), format!("{}…", "x".repeat(kept))),
+        (at_bound.as_str(), at_bound.clone()),
+        (past.as_str(), format!("{}…", "x".repeat(kept))),
+    ] {
+        let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
+        let _host = fake.files.insert(
+            format!("capture {}", crate::tests::HOST.0),
+            crate::tests::HOST
+                .1
+                .replace("host: aarch64-apple-darwin", &format!("host: {host}")),
+        );
+        let mut err = Vec::new();
+        assert_eq!(
+            run_cli(
+                &["check".to_owned(), "--native".to_owned()],
+                &mut fake,
+                &mut Vec::new(),
+                &mut err
+            ),
+            2
+        );
+        assert_eq!(
+            String::from_utf8(err).expect("UTF-8"),
+            format!("error: {opening}{shown} (see: cargo xtask help)\n"),
+            "{host}"
+        );
+    }
+}
+
+#[test]
 fn says_when_no_native_part_is_reached() {
     let mut fake = crate::tests::native_fake(&["README.md"]);
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -2901,7 +3042,7 @@ fn says_when_no_native_part_is_reached() {
         format!(
             "▶ [1/2] Tools and platform\n  done in 1.5 s\n▶ [2/2] No mutant left in place in the \
              GPU workspace\n  done in 1.5 s\n✔ all 2 checks passed in 3.0 s\n  the changes of \
-             {head} since {base} (merge base with origin/main)\n  no change reaches the Rust \
+             {head} since {base} (merge base with origin/main), on aarch64-apple-darwin\n  no change reaches the Rust \
              tests part: not run\n  no change reaches the audio part: not run\n  no change \
              reaches the visual part: not run\n  no change reaches the GPU part: not run\n✔ no \
              change since the merge base reaches a native part: \
