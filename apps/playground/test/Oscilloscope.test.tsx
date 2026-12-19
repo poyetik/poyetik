@@ -247,7 +247,7 @@ describe("Oscilloscope", () => {
     expect([logged.mock.calls, scheduled()]).toStrictEqual([[[`${STOPPED_LOGGED}TypeError: not a signal`]], 0]);
   });
 
-  test("gives the canvas the exact linear peak of what it draws at every repaint, none without samples or once stopped", () => {
+  test("gives the canvas the exact linear peak of the samples it holds at every repaint, none without samples or once stopped", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { schedule, tick } = manual();
     // 0.8913 is no tenth of a decibel: its binary32 value, written whole.

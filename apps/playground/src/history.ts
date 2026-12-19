@@ -1,4 +1,4 @@
-/** The most recent samples of a signal, in a fixed-size ring: nothing allocated per render quantum. */
+/** The most recent samples of a signal, in a fixed-size ring: nothing allocated per render quantum once V8 optimizes {@link SampleHistory.push}; its interpreter and the other engines are not held. */
 export class SampleHistory {
   /** The ring of samples. */
   readonly #ring: Float32Array;
@@ -23,8 +23,9 @@ export class SampleHistory {
    * ring over the oldest, so that a render quantum longer than the ring is written whole, its
    * last samples overwriting its first, and the ring keeps the same samples as if only those
    * were written. Nothing is allocated once V8 optimizes it: an index loop, no view, no
-   * iterator and no callback (`forEach` with a callback made once, and `for…of`, made V8
-   * collect: test/allocation, 2026-12-19).
+   * iterator and no callback, where `forEach` and `for…of` made V8 collect
+   * (spec/benchmarks.md, "The playground's sample history"); its interpreter and the other
+   * engines are not held.
    */
   push(samples: Float32Array): void {
     const ring = this.#ring;

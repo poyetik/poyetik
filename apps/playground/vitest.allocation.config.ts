@@ -6,8 +6,8 @@ import { defineConfig } from "vitest/config";
 // keeps the young generation at 1 MB, so that little garbage is enough to cause a collection
 // (each test's control proves it is seen). V8 with every tier only: the history runs on the
 // main thread, whose code is optimized as it runs, never on the audio thread, and V8's
-// interpreter boxes every binary32 sample it reads in a heap number (1006 collections over
-// 500 000 render quanta, measured 2026-12-19), which only a native copy would avoid.
+// interpreter boxes every binary32 sample it reads in a heap number, which only a native copy
+// would avoid (spec/benchmarks.md, "The playground's sample history").
 export default defineConfig({
   test: {
     // Refuse `.only` locally too: Vitest allows it unless `CI` is set.

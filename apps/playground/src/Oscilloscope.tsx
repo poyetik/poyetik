@@ -115,7 +115,8 @@ function screenDensity(): number {
 }
 
 /**
- * Gives `canvas` the exact sample peak of `current`, the samples it draws, linear, as
+ * Gives `canvas` the exact sample peak of `current`, every sample the oscilloscope holds (it
+ * draws only the window of them), linear, as
  * `data-peak` (none without samples): the shown level is rounded to a tenth of a decibel,
  * and a test bounding the peak needs the value itself. Written outside React, at every
  * repaint, without a render, like the drawing.

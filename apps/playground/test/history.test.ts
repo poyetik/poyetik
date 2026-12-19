@@ -48,7 +48,7 @@ test("refuses a size that is not a whole number of samples from 1, and keeps one
   expect(history.snapshot()).toStrictEqual(new Float32Array([3]));
 });
 
-test("makes no view of the samples it is given: nothing allocated per render quantum", () => {
+test("makes no view of the samples it is given", () => {
   const history = new SampleHistory(4);
   const views = vi.spyOn(Float32Array.prototype, "subarray");
   history.push(new Float32Array([1, 2, 3, 4, 5, 6]));
