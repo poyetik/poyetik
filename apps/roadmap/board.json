@@ -2878,8 +2878,8 @@
           "block": 1
         },
         {
-          "title": "Review the WGSL proof suite's work since the first pass of its fourth deep review, the naga_height test-support measure included, in that review's second pass, a full deep review",
-          "done": false,
+          "title": "Review the WGSL proof suite's work since the first pass of its fourth deep review, the naga_height test-support measure included, in the fifth deep review of the WGSL proof suite",
+          "done": true,
           "block": 1
         },
         {
