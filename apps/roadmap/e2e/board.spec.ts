@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { UNEMULATED } from "@poyetik/config/playwright";
+import { unemulated } from "@poyetik/config/playwright";
 import { readFileSync } from "node:fs";
 import { parseBoardBytes } from "../src/lib/board.ts";
 import { toView } from "../src/lib/view.ts";
@@ -281,7 +281,9 @@ test("runs in a time zone and a locale of the test matrix, not the machine's", a
   expect(TIME_ZONES).toContain(timezoneId);
   expect(LOCALES).toContain(locale);
   // Neither the time zone nor the locale a browser has unemulated: the emulation can be seen.
-  expect([timezoneId === UNEMULATED.timezoneId, locale === UNEMULATED.locale]).toStrictEqual([false, false]);
+  // The control is this machine's own zone, which an unemulated browser takes, not one runner's.
+  const host = unemulated();
+  expect([timezoneId === host.timezoneId, locale === host.locale]).toStrictEqual([false, false]);
   await page.goto("./");
   // The emulation took effect in the page itself.
   expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(timezoneId);

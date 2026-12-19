@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { emulation, freePort, SHARED } from "@poyetik/config/playwright";
+import { freePort, projects, SHARED } from "@poyetik/config/playwright";
 import { LOCALES, TIME_ZONES } from "./test/fixtures.ts";
 
 /** The port of the static server for this run, shared with the workers through the environment. */
@@ -18,10 +18,5 @@ export default defineConfig({
   use: { baseURL: BASE_URL },
   // The test bench, started exactly as the README tells a person to start it.
   webServer: { command: "pnpm -s bench", url: `${BASE_URL}e2e/site/index.html`, reuseExistingServer: false },
-  projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"], launchOptions: { args: ["--disable-audio-output"] }, ...emulation(TIME_ZONES, LOCALES, 0) } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"], ...emulation(TIME_ZONES, LOCALES, 1) } },
-    { name: "webkit", use: { ...devices["Desktop Safari"], ...emulation(TIME_ZONES, LOCALES, 2) } },
-    { name: "mobile-webkit", use: { ...devices["iPhone 15"], ...emulation(TIME_ZONES, LOCALES, 3) } },
-  ],
+  projects: projects(devices, TIME_ZONES, LOCALES, { chromium: { launchOptions: { args: ["--disable-audio-output"] } } }),
 });

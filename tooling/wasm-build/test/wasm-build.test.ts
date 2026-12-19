@@ -117,7 +117,7 @@ describe("sysrootOf", () => {
     expect(sysrootOf("/r/with space\n")).toBe("/r/with space");
   });
 
-  test.each(["", "\n", "/r/1.99.1", "/r/1.99.1\n\n", "/a\n/b\n", "/r/1.99.1\r\n", "/r/\u007f\n"])("refuses anything else: %j", (printed) => {
+  test.each(["", "\n", "/r/1.99.1", "/r/1.99.1\n\n", "/a\n/b\n", "/r/1.99.1\r\n", "/r/\u007f\n", "/r/\u0085\n", "/r/\u001b[31m\n"])("refuses anything else: %j", (printed) => {
     expect(() => sysrootOf(printed)).toThrow(new BuildError(`rustc --print sysroot printed no single path: ${JSON.stringify(printed)}`));
   });
 });

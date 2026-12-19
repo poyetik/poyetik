@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { emulation, freePort, SHARED } from "@poyetik/config/playwright";
+import { freePort, projects, SHARED } from "@poyetik/config/playwright";
 import { LOCALES, TIME_ZONES } from "./test/matrix.ts";
 
 /** Port of the preview server for this run, shared by the main process and the workers through `ROADMAP_E2E_PORT`. */
@@ -42,10 +42,5 @@ export default defineConfig({
       reuseExistingServer: false,
     },
   ],
-  projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"], ...emulation(TIME_ZONES, LOCALES, 0) } },
-    { name: "firefox", use: { ...devices["Desktop Firefox"], ...emulation(TIME_ZONES, LOCALES, 1) } },
-    { name: "webkit", use: { ...devices["Desktop Safari"], ...emulation(TIME_ZONES, LOCALES, 2) } },
-    { name: "mobile-webkit", use: { ...devices["iPhone 15"], ...emulation(TIME_ZONES, LOCALES, 3) } },
-  ],
+  projects: projects(devices, TIME_ZONES, LOCALES, {}),
 });
