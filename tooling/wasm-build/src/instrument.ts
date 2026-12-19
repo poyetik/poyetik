@@ -511,9 +511,24 @@ function sections(module: Uint8Array): Section[] {
   return found;
 }
 
-/** Wraps contents into a section. */
-function section(id: number, contents: readonly number[]): number[] {
-  return [id, ...unsignedLeb(contents.length), ...contents];
+/**
+ * Wraps contents, given as the pieces they are made of, into a section: its id and size, then
+ * the pieces themselves, never copied (a module's untouched parts are views of its bytes).
+ */
+function section(id: number, contents: readonly Uint8Array[]): Uint8Array[] {
+  const size = contents.reduce((total, piece) => total + piece.length, 0);
+  return [Uint8Array.from([id, ...unsignedLeb(size)]), ...contents];
+}
+
+/** The bytes of `pieces`, in order, in one array: written once, each piece copied whole. */
+function joined(pieces: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(pieces.reduce((total, piece) => total + piece.length, 0));
+  let at = 0;
+  for (const piece of pieces) {
+    out.set(piece, at);
+    at += piece.length;
+  }
+  return out;
 }
 
 /** Reads a vector's count, then returns it with the bytes that follow it. */
@@ -547,24 +562,24 @@ function exportsWithCounter(found: Section, counter: number): number[] {
 
 /**
  * The code section with every function body instrumented, or only the body of function
- * `only` when it is given, every other kept as it is.
+ * `only` when it is given, every other kept as it is (a view of the module's bytes): the
+ * pieces it is made of, in order.
  * @throws {InstrumentError} as {@link instrumentBody}, when the section is malformed, or
  * when `only` is not the index of one of its functions.
  */
-function instrumentedCode(found: Section, counter: number, only: number | undefined): number[] {
+function instrumentedCode(found: Section, counter: number, only: number | undefined): Uint8Array[] {
   const reader = new Reader(found.contents, found.origin);
   const count = reader.u32();
   if (only !== undefined && !(Number.isSafeInteger(only) && only >= 0 && only < count)) {
     throw new InstrumentError(`no function ${String(only)} to count alone: the module defines ${String(count)}`);
   }
-  const out = unsignedLeb(count);
+  const out: Uint8Array[] = [Uint8Array.from(unsignedLeb(count))];
   for (let index = 0; index !== count; index += 1) {
     const size = reader.u32();
     const origin = reader.offset;
     const code = reader.bytes(size);
-    const body = only === undefined || index === only ? instrumentBody(new Reader(code, origin), counter) : [...code];
-    append(out, unsignedLeb(body.length));
-    append(out, body);
+    const body = only === undefined || index === only ? Uint8Array.from(instrumentBody(new Reader(code, origin), counter)) : code;
+    out.push(Uint8Array.from(unsignedLeb(body.length)), body);
   }
   if (!reader.done) {
     throw new InstrumentError(`bytes after the function bodies at byte ${String(reader.offset)}`);
@@ -617,23 +632,24 @@ export function instrument(module: Uint8Array, only?: number): Uint8Array<ArrayB
   if (!found.some((candidate) => candidate.id === CODE)) {
     throw new InstrumentError("the module has no code");
   }
-  const out: number[] = [...PREAMBLE];
+  const out: Uint8Array[] = [Uint8Array.from(PREAMBLE)];
+  const added = Uint8Array.from(ADDED_GLOBALS.flat());
   for (const current of found) {
     if (current.id === EXPORT) {
       if (globals === undefined) {
-        append(out, section(GLOBAL, [ADDED_GLOBALS.length, ...ADDED_GLOBALS.flat()]));
+        out.push(...section(GLOBAL, [Uint8Array.of(ADDED_GLOBALS.length), added]));
       }
-      append(out, section(EXPORT, exportsWithCounter(current, counter)));
+      out.push(...section(EXPORT, [Uint8Array.from(exportsWithCounter(current, counter))]));
     } else if (current.id === GLOBAL) {
       const { rest } = vector(current);
-      append(out, section(GLOBAL, [...unsignedLeb(counter + ADDED_GLOBALS.length), ...rest, ...ADDED_GLOBALS.flat()]));
+      out.push(...section(GLOBAL, [Uint8Array.from(unsignedLeb(counter + ADDED_GLOBALS.length)), rest, added]));
     } else if (current.id === CODE) {
-      append(out, section(CODE, instrumentedCode(current, counter, only)));
+      out.push(...section(CODE, instrumentedCode(current, counter, only)));
     } else {
-      append(out, section(current.id, [...current.contents]));
+      out.push(...section(current.id, [current.contents]));
     }
   }
-  return Uint8Array.from(out);
+  return joined(out);
 }
 
 /** The subsection of the name section that names the functions. */
@@ -666,12 +682,17 @@ function readName(reader: Reader): string {
  * The names the name section of `module` gives its functions, by function index (the
  * compiler's symbols, mangled as it writes them): none when it has no name section or names
  * no function. Its other subsections are skipped, as the name section's specification lets
- * a reader do.
- * @throws {InstrumentError} when it is not a version 1 module, or a name section is
- * malformed: truncated, a name not UTF-8, or bytes after its function names.
+ * a reader do; a name of an index beyond the module's functions is kept, and never looked
+ * up by a profile, which asks for the functions the module defines.
+ * @throws {InstrumentError} when it is not a version 1 module, or the name section is
+ * malformed: truncated, a name not UTF-8, bytes after its function names, or one of the
+ * forms the specification excludes, each of which could rename a function silently: a
+ * second name section, a subsection repeated or out of increasing order, a function's
+ * name not after the names of lower indices.
  */
 export function functionNames(module: Uint8Array): ReadonlyMap<number, string> {
   const names = new Map<number, string>();
+  let named = false;
   for (const found of sections(module)) {
     if (found.id !== CUSTOM) {
       continue;
@@ -680,8 +701,18 @@ export function functionNames(module: Uint8Array): ReadonlyMap<number, string> {
     if (readName(reader) !== "name") {
       continue;
     }
+    if (named) {
+      throw new InstrumentError(`a second name section at byte ${String(found.origin)}`);
+    }
+    named = true;
+    let lastId = -1;
     while (!reader.done) {
+      const at = reader.offset;
       const id = reader.byte();
+      if (id <= lastId) {
+        throw new InstrumentError(`the name subsection ${String(id)} at byte ${String(at)} is repeated or out of increasing order`);
+      }
+      lastId = id;
       const size = reader.u32();
       const origin = reader.offset;
       const subsection = new Reader(reader.bytes(size), origin);
@@ -689,8 +720,14 @@ export function functionNames(module: Uint8Array): ReadonlyMap<number, string> {
         continue;
       }
       const count = subsection.u32();
+      let lastIndex = -1;
       for (let entry = 0; entry !== count; entry += 1) {
+        const indexAt = subsection.offset;
         const index = subsection.u32();
+        if (index <= lastIndex) {
+          throw new InstrumentError(`the name of function ${String(index)} at byte ${String(indexAt)} is not after the names of lower indices`);
+        }
+        lastIndex = index;
         names.set(index, readName(subsection));
       }
       if (!subsection.done) {

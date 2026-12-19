@@ -69,6 +69,17 @@ describe("profile", () => {
       expect(found.total).toBe(byIndex.reduce((sum, share) => sum + share, 0n));
     });
   });
+  test("orders counts beyond the safe integers and beyond the largest number by their sign alone", () => {
+    const counts = [2n ** 1100n, 2n ** 60n + 1n, 2n ** 60n, 2n ** 1100n + 1n];
+    let run = -1;
+    // The whole module first, then one count per function, the four summing to it.
+    const total = counts.reduce((sum, value) => sum + value, 0n);
+    const result = profile(assemble({ functions: FUNCTIONS }), () => {
+      run += 1;
+      return run === 0 ? total : (counts[run - 1] ?? 0n);
+    });
+    expect(result.functions.map(({ index }) => index)).toStrictEqual([3, 0, 1, 2]);
+  });
   test("names each function as the name section does, a function it does not name undefined", () => {
     const found = profile(withNames([[0, "pick"], [1, "_RNvCs_twice"]]), (instrumented) => counted(instrumented, [["twice"], ["three"]]));
     expect(found.functions).toStrictEqual([
@@ -84,10 +95,23 @@ describe("profile", () => {
       return counted(instrumented, [["pick", runs === 1 ? 0 : 1]]);
     };
     expect(() => profile(assemble({ functions: FUNCTIONS }), changing)).toThrow(
-      new ProfileError("the counts of the functions sum to 3 instructions, not the whole module's 5: the work counted differs from one run to the next"),
+      new ProfileError("the counts of the functions sum to 3 instructions, not the whole module's 5: the work, or how it is counted function by function, differs from the whole module's run"),
     );
     expect(runs).toBe(5);
     expect(new ProfileError("x").name).toBe("ProfileError");
+  });
+  test("refuses a module whose name section is malformed, before any work", () => {
+    let runs = 0;
+    // The name section's function names claim one entry and hold none: truncated.
+    const module = assemble({ functions: FUNCTIONS, custom: ["name", [0x01, 0x01, 0x01]] });
+    const at = Buffer.from(module).lastIndexOf(Buffer.from([0x01, 0x01, 0x01])) + 3;
+    expect(() =>
+      profile(module, () => {
+        runs += 1;
+        return 0n;
+      }),
+    ).toThrow(new InstrumentError(`truncated at byte ${String(at)}`));
+    expect(runs).toBe(0);
   });
   test("refuses a module it cannot instrument, before any work", () => {
     let runs = 0;

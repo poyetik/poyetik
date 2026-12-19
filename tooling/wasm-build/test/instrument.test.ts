@@ -474,6 +474,31 @@ describe("functionNames", () => {
     expect(functionNames(titled("name", subsection(0, encoded("engine")))).size).toBe(0);
     expect(functionNames(titled("name", [])).size).toBe(0);
   });
+  test("refuses a second name section, naming its byte", () => {
+    const module = titled("name", subsection(1, [0x01, 0x00, ...encoded("a")]));
+    const second = [...encoded("name"), ...subsection(1, [0x01, 0x01, ...encoded("b")])];
+    const bad = new Uint8Array([...module, 0x00, ...leb(second.length), ...second]);
+    // Its contents start after its id and its one-byte size.
+    expect(() => functionNames(bad)).toThrow(new InstrumentError(`a second name section at byte ${String(module.length + 2)}`));
+  });
+  test("refuses a subsection repeated or out of increasing order, naming its byte", () => {
+    const names = subsection(1, [0x01, 0x00, ...encoded("a")]);
+    for (const [later, id] of [[subsection(1, [0x01, 0x01, ...encoded("b")]), 1], [subsection(0, encoded("m")), 0]] as const) {
+      const module = titled("name", [...names, ...later]);
+      const at = Buffer.from(module).lastIndexOf(Buffer.from(later));
+      expect(() => functionNames(module), String(id)).toThrow(new InstrumentError(`the name subsection ${String(id)} at byte ${String(at)} is repeated or out of increasing order`));
+    }
+    // In increasing order, gaps allowed: read.
+    expect([...functionNames(titled("name", [...subsection(0, encoded("m")), ...names, ...subsection(7, [])]))]).toStrictEqual([[0, "a"]]);
+  });
+  test("refuses a function's name not after the names of lower indices, a repeated index included, naming its byte", () => {
+    for (const [first, second] of [[1, 0], [1, 1]] as const) {
+      const later = [second, ...encoded("b")];
+      const module = titled("name", subsection(1, [0x02, first, ...encoded("a"), ...later]));
+      const at = Buffer.from(module).lastIndexOf(Buffer.from(later));
+      expect(() => functionNames(module), `${String(first)} then ${String(second)}`).toThrow(new InstrumentError(`the name of function ${String(second)} at byte ${String(at)} is not after the names of lower indices`));
+    }
+  });
   test("refuses a name that is not UTF-8, naming its byte", () => {
     const module = titled("name", subsection(1, [0x01, 0x00, 0x01, 0xff]));
     const at = Buffer.from(module).lastIndexOf(Buffer.from([0x01, 0xff]));
