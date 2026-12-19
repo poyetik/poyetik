@@ -201,7 +201,6 @@ mod tests {
         // of the WGSL proof suite: two seeds of the fuzz corpus declared no tier, which only the
         // full check's shader step refused. Every fixture is read here, so that a file added
         // without its tier fails the crate's own tests.
-        let invalid = ["endless.wgsl", "invalid.wgsl"];
         let mut names: Vec<String> = std::fs::read_dir(fixtures())
             .expect("the fixtures")
             .map(|entry| {
@@ -229,11 +228,28 @@ mod tests {
                 "{seed} read: {names:?}"
             );
         }
+        // Each output whole: a valid fixture, its tier declared, prints nothing; each invalid
+        // one its refusal, at its place, and the summary.
+        let summary = "error: 1 of 1 file(s) refused, listed above\n";
         for name in &names {
+            let expected = match name.as_str() {
+                "endless.wgsl" => (
+                    Some(1_i32),
+                    "endless.wgsl:6:5: invalid: a loop with no way out (no break of its own, \
+                     break if or return), which WGSL refuses as obviously infinite\n",
+                    summary,
+                ),
+                "invalid.wgsl" => (
+                    Some(1_i32),
+                    "invalid.wgsl:5:12: invalid: Function [0] 'f' is invalid: The `return` \
+                     expression Some([0]) does not match the declared return type Some([0]): at \
+                     `1u`\n",
+                    summary,
+                ),
+                _ => (Some(0_i32), "", ""),
+            };
             let (code, out, err) = binary(&["validate", name]);
-            assert!(!out.contains(": tier: "), "{name} declares its tier: {out}");
-            let refused = invalid.contains(&name.as_str());
-            assert_eq!(code, Some(i32::from(refused)), "{name}: {out}{err}");
+            assert_eq!((code, out.as_str(), err.as_str()), expected, "{name}");
         }
     }
 
