@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The visual module's conformance runner (`@poyetik/visual-wasm/testing/conformance`'s `visualConformance`) finds `conformance/visual/` in the checkout holding its caller only (`@poyetik/config`'s `inCheckout`), where it took the first such folder above it, an outer checkout's included, and names the file it started from when no checkout holds it.
 
 ### Removed
-- The playground's `oscillatorFrequency` and `sineFrequency`: the playground no longer reads the patch it plays in TypeScript, the engine staying the patch format's only reader, and the page names no frequency, leaving it to its measured readout; its tests take the sine's frequency from the conformance expectations.
+- The playground's `oscillatorFrequency` and `sineFrequency`: the page reads no patch, leaving the one it plays to the engine, and names no frequency, leaving it to its measured readout; its tests take the sine's frequency from the conformance expectations.
 
 ### Fixed
 - The build tool's test runner of hints (`@poyetik/wasm-build`'s `runHint`) runs each hint without the `npm_*` and `pnpm_*` variables of the run that started the test (`withoutPackageSettings`), which pnpm reads as settings, pnpm's home apart.

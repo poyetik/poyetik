@@ -134,8 +134,8 @@ function notice(state: PlayerState): string | null {
 
 /**
  * The page, driving `player`, and showing the square the page module `images` renders. It
- * names no frequency: the engine is the only reader of the patch it plays, and the readout
- * measures what it plays.
+ * names no frequency: it reads no patch, leaving the one it plays to the engine, and the
+ * readout measures what it plays.
  */
 export function App({ player, images }: { readonly player: Player; readonly images: () => Promise<SquareImages> }): JSX.Element {
   const subscribe = useCallback((listener: () => void) => player.subscribe(listener), [player]);
