@@ -120,8 +120,8 @@ pub const MAX_FIXED_CAPACITY: u32 = 65_535;
 
 /// The largest ceiling of the automatic capacity, in bytes (decision 4).
 ///
-/// The largest whose capacity, the ceiling divided by [`QUEUED_EVENT_BYTES`] and rounded down, is within
-/// [`MAX_FIXED_CAPACITY`], so that a frame's capacity has one range however it is set;
+/// The largest whose capacity, the ceiling divided by [`QUEUED_EVENT_BYTES`] and rounded down, is
+/// within [`MAX_FIXED_CAPACITY`], so that a frame's capacity has one range however it is set;
 /// [`Delivery::of`] refuses a ceiling past it ([`crate::CoreError::CeilingPastLimit`]).
 pub const MAX_CEILING_BYTES: u32 = MAX_FIXED_CAPACITY
     .saturating_add(1)
@@ -892,9 +892,9 @@ pub(crate) struct Limits {
 
 /// Admits the events `mine` of one box, sorted ([`order`]), over the frames `start..end` of a
 /// block, counting each frame's box events in `counts` (one per frame, shared by the boxes in
-/// execution order: the box events it delivered, and those deferred from it); the admitted
-/// go into `admitted`, the deferred past the block into `buffers`' `carried`, and its `later` and
-/// `next` are the scratch of the events deferred within it. Every deferral, drop and overload is counted
+/// execution order: the box events it delivered, and those deferred from it); the admitted go into
+/// `admitted`, the deferred past the block into `buffers`' `carried`, and its `later` and `next`
+/// are the scratch of the events deferred within it. Every deferral, drop and overload is counted
 /// into `report`.
 ///
 /// The backlog bounds the events deferred from each frame, every box's together, so that an
@@ -1358,10 +1358,10 @@ impl Events {
         }
         let (mut frame, mut place, mut latest) = (start, 0_u32, 0_u64);
         for event in events {
-            // Every event acts before the block's end, as the plan gives them. One acting before
-            // an event given earlier acts at the latest frame of those given before it, one
-            // running maximum over the list: the frames never go back, so that a place among a frame's events is exact; it is late only when
-            // that frame is before the block's.
+            // Every event acts before the block's end, as the plan gives them. One acting before an
+            // event given earlier acts at the latest frame of those given before it, one running
+            // maximum over the list: the frames never go back, so that a place among a frame's
+            // events is exact; it is late only when that frame is before the block's.
             latest = latest.max(quantum.acting(event.frame));
             let acting = latest.max(start);
             let late = latest < start;

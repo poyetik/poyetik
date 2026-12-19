@@ -923,8 +923,8 @@ fn judges_a_need_at_the_largest_block_the_patcher_offers() {
 #[test]
 fn tells_a_room_the_allocator_refuses_by_the_bytes_of_the_delivery() {
     // A token refusal, a room past the address space, which never reaches an allocator: the
-    // delivery discards its cause and names its own bytes, never the room's. A refusal through
-    // the plan's own path is `refuses_each_reservation_the_allocator_refuses_by_the_delivery_s_bytes`.
+    // delivery discards its cause and names its own bytes, never the room's. A refusal through the
+    // plan's own path is `refuses_each_reservation_the_allocator_refuses_by_the_delivery_s_bytes`.
     let refusal = Vec::<u64>::new()
         .try_reserve_exact(usize::MAX)
         .expect_err("a room past the address space");

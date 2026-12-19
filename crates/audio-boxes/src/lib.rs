@@ -158,10 +158,10 @@ impl<S: Sample, const N: usize> Object<S, N> for BuiltIn<S, N> {
         received: &[Arrival],
         outbox: &mut Outbox<'_, N>,
     ) {
-        // The registry's box types have no event port (held at compile time beside `Kind`), so their event
-        // bodies are their defaults, their own bodies: run as such, so that the module holds no
-        // second copy of them for a body a plan never runs for them. A new built-in box type
-        // chooses here; one with an event port forwards its event bodies (#12 step 16), or the
+        // The registry's box types have no event port (held at compile time beside `Kind`), so
+        // their event bodies are their defaults, their own bodies: run as such, so that the module
+        // holds no second copy of them for a body a plan never runs for them. A new built-in box
+        // type chooses here; one with an event port forwards its event bodies (#12 step 16), or the
         // bypass is measured again (`spec/benchmarks.md`).
         match self.0 {
             Kind::Other(ref mut instance) => {

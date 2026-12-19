@@ -1,14 +1,13 @@
 //! A reference for the order of events (`spec/engine-design.md`, decision 4).
 //!
-//! A graph of test boxes run one frame at a time, each event delivered by immediate
-//! depth-first recursion, the order decision 4 states. The engine, which processes a block box by box,
-//! cannot deliver that way (a receiver has not yet computed the frames before an event); the
+//! A graph of test boxes run one frame at a time, each event delivered by immediate depth-first
+//! recursion, the order decision 4 states. The engine, which processes a block box by box, cannot
+//! deliver that way (a receiver has not yet computed the frames before an event); the
 //! order-equivalence law (#12 step 15) holds its render and each box's events to this one.
-//! [`queued`] delivers as the engine will, and a law holds it to [`reference()`] over random
-//! graphs and blocks.
-//! [`limited`] delivers so under a frame's capacity of box events (decision 592), which
-//! defers or drops those past it, counted box by box in the graph's order: a law holds it
-//! alike at every block, and equal to [`reference()`] when no frame reaches it.
+//! [`queued`] delivers as the engine will, and a law holds it to [`reference()`] over random graphs
+//! and blocks. [`limited`] delivers so under a frame's capacity of box events (decision 592), which
+//! defers or drops those past it, counted box by box in the graph's order: a law holds it alike at
+//! every block, and equal to [`reference()`] when no frame reaches it.
 //!
 //! A test box keeps the sum of the values it received, which is its sample at each frame once
 //! the events of that frame have reached it. On each event it relays `sends` events,
@@ -314,8 +313,9 @@ pub fn cheated(
 /// The render of [`reference()`], delivered as the engine will, each frame delivering at most
 /// the box events `limit` allows, if any limit.
 ///
-/// Block by block, box by box in the graph's order, each box handling the events of each frame before computing it, in the
-/// order of their path in the cascade, a key of which each send extends its parent's.
+/// Block by block, box by box in the graph's order, each box handling the events of each frame
+/// before computing it, in the order of their path in the cascade, a key of which each send extends
+/// its parent's.
 ///
 /// # Errors
 ///

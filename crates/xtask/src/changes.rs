@@ -1894,9 +1894,9 @@ pub(crate) fn rust_mutants_of_changed_lines(
     Ok(())
 }
 
-/// Builds every mutant of the Rust lines changed since the merge base of
-/// [`MUTATION_BASES`], testing none, and refuses each unviable one `mutants-unviable.txt`
-/// does not review ([`Action::UnviableOfChangedLines`](crate::steps::Action::UnviableOfChangedLines)).
+/// Builds every mutant of the Rust lines changed since the merge base of [`MUTATION_BASES`],
+/// testing none, and refuses each unviable one `mutants-unviable.txt` does not review
+/// ([`Action::UnviableOfChangedLines`](crate::steps::Action::UnviableOfChangedLines)).
 ///
 /// The lines are those [`rust_mutants_of_changed_lines`] mutates, never widened: the changes
 /// of the tracked files, committed or not, and every new Rust file git does not ignore. The

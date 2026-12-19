@@ -41,16 +41,16 @@ pub(crate) enum Reach {
 /// Each cable `(from, to, reach)` names two boxes by their place in execution order and what
 /// its events reach.
 ///
-/// One pass in that order: a box sends its own events and, for each box event that reaches
-/// one of its event inlets, as many as it declares per event received; each of its event
-/// cables carries at most what it sends, counted once, which the box the cable names answers
-/// only when they reach an event inlet ([`Reach::Inlet`]), never a parameter. The sum of what every cable
-/// carries is the worst case, in saturating arithmetic: the largest count stands for every
-/// larger one. A cable that is not forward (to its own box or an earlier one), or that ends on
-/// a box the list lacks, still counts what its box sends, which reaches no box that answers
-/// later; a cable from a box the list lacks carries nothing, no box sending it. A plan gives
-/// neither. Host events are counted only as a plan counts them, as a box before every other
-/// (`delivery_of`): their quota is decision 19's.
+/// One pass in that order: a box sends its own events and, for each box event that reaches one of
+/// its event inlets, as many as it declares per event received; each of its event cables carries at
+/// most what it sends, counted once, which the box the cable names answers only when they reach an
+/// event inlet ([`Reach::Inlet`]), never a parameter. The sum of what every cable carries is the
+/// worst case, in saturating arithmetic: the largest count stands for every larger one. A cable
+/// that is not forward (to its own box or an earlier one), or that ends on a box the list lacks,
+/// still counts what its box sends, which reaches no box that answers later; a cable from a box the
+/// list lacks carries nothing, no box sending it. A plan gives neither. Host events are counted
+/// only as a plan counts them, as a box before every other (`delivery_of`): their quota is decision
+/// 19's.
 #[must_use]
 pub(crate) fn worst_case(declarations: &[Declared], cables: &[(usize, usize, Reach)]) -> u64 {
     let mut arrivals: alloc::vec::Vec<u64> = declarations.iter().map(|_| 0).collect();

@@ -27,8 +27,9 @@ pub enum CoreError {
     /// An offline render asks for more samples than memory can hold: the frames it asks
     /// for, as asked, on every target.
     RenderTooLong(u64),
-    /// [`crate::Delivery::of`] is given an automatic capacity's ceiling past [`crate::MAX_CEILING_BYTES`],
-    /// whose capacity would be past [`crate::MAX_FIXED_CAPACITY`]: the ceiling set, in bytes.
+    /// [`crate::Delivery::of`] is given an automatic capacity's ceiling past
+    /// [`crate::MAX_CEILING_BYTES`], whose capacity would be past [`crate::MAX_FIXED_CAPACITY`]:
+    /// the ceiling set, in bytes.
     CeilingPastLimit(u32),
     /// [`crate::Delivery::of`] is given a longest deferral past
     /// [`crate::MAX_DEFERRAL_MICROSECONDS`]: the longest deferral set, in microseconds.

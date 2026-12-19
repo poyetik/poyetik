@@ -870,22 +870,22 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
     }
 
     /// Runs every box once, as [`Plan::process_changes`] does with `changes`, delivering the
-    /// leading host events of `events` acting before the block's end, and returns how many of
-    /// each it took ([`Taken`]): the caller keeps the rest for a later block. A host event acting before
+    /// leading host events of `events` acting before the block's end, and returns how many of each
+    /// it took ([`Taken`]): the caller keeps the rest for a later block. A host event acting before
     /// one given earlier acts at the latest frame of those given before it, one running maximum
-    /// over the whole list, where a change follows only its own parameter's, so that an unsorted list
-    /// is delivered in the order given, and what follows an event past the block's end waits
+    /// over the whole list, where a change follows only its own parameter's, so that an unsorted
+    /// list is delivered in the order given, and what follows an event past the block's end waits
     /// with it.
     ///
     /// A host event reaches an event inlet of a box at the frame it acts at on its patch's grid, as
-    /// a change does, the host's events of a frame first among those that arise at it, after the events
-    /// deferred into it, in the order given; one acting before the
-    /// block's first frame is delivered at it and counted late; one to a box or an inlet that takes
-    /// no event is refused and counted ([`Plan::event_report`]), and so is one to an inlet that
-    /// took one at its frame or a later one: an event inlet takes at most one host event per frame,
-    /// the same at every engine block, until the control boundary bounds the host's events (#12
-    /// step 17). Every box event is delivered in decision 4's order through each box's queue, a
-    /// frame admitting at most its capacity (decisions 4 and 19). Does not use the heap.
+    /// a change does, the host's events of a frame first among those that arise at it, after the
+    /// events deferred into it, in the order given; one acting before the block's first frame is
+    /// delivered at it and counted late; one to a box or an inlet that takes no event is refused
+    /// and counted ([`Plan::event_report`]), and so is one to an inlet that took one at its frame
+    /// or a later one: an event inlet takes at most one host event per frame, the same at every
+    /// engine block, until the control boundary bounds the host's events (#12 step 17). Every box
+    /// event is delivered in decision 4's order through each box's queue, a frame admitting at most
+    /// its capacity (decisions 4 and 19). Does not use the heap.
     pub fn process_with(
         &mut self,
         out: &mut [Block<S, N>],

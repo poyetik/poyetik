@@ -34,14 +34,14 @@ pub struct ParamRef {
 /// `spec/engine-design.md`, "Event quantum"): `N` frames, 1 by default, every change and host
 /// event at its exact frame.
 ///
-/// With `N > 1`, a change or a host event stamped at frame `t` acts at the first multiple of `N` at or after
-/// it, `N · ⌈t / N⌉` ([`EventQuantum::acting`]), the multiples counted from frame 0 of the
-/// render, never from an engine block's or a host buffer's boundary, so that a render
-/// stays the same whatever its blocks and buffers. Its effect is delayed, not late: a change
-/// or a host event is late only when that grid frame was processed before it was given
-/// ([`crate::Plan::late`] counts the changes, [`crate::EventReport::late`] the host's
-/// events). A patch holds one ([`crate::Patch::quantized`]); each subpatch's
-/// own comes with subpatches (#12 step 26).
+/// With `N > 1`, a change or a host event stamped at frame `t` acts at the first multiple of
+/// `N` at or after it, `N · ⌈t / N⌉` ([`EventQuantum::acting`]), the multiples counted from
+/// frame 0 of the render, never from an engine block's or a host buffer's boundary, so that
+/// a render stays the same whatever its blocks and buffers. Its effect is delayed, not late:
+/// a change or a host event is late only when that grid frame was processed before it was
+/// given ([`crate::Plan::late`] counts the changes, [`crate::EventReport::late`] the host's
+/// events). A patch holds one ([`crate::Patch::quantized`]); each subpatch's own comes with
+/// subpatches (#12 step 26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EventQuantum(NonZeroU64);
 
@@ -320,12 +320,12 @@ impl Drive {
     /// parameters, each a parameter's place, its absolute frame and its value, acting at its
     /// exact frame in the order given, in decision 4's order at one frame: those deferred
     /// into it before the host's changes of that frame, the others after them (decision 4,
-    /// "Events into a parameter"): several at one frame, the last finite one wins its value (one that
-    /// is not finite is ignored), each starting from the value at the frame before, a box
-    /// event taking the parameter's own ramp. Returns whether every value
-    /// holds through the block, every block constant, so that the box may be given them
-    /// ([`Drive::untold`]) and render the block by its steady body, equal to its driven
-    /// body by the driven laws.
+    /// "Events into a parameter"): several at one frame, the last finite one wins its value
+    /// (one that is not finite is ignored), each starting from the value at the frame before,
+    /// a box event taking the parameter's own ramp. Returns whether every value holds through
+    /// the block, every block constant, so that the box may be given them
+    /// ([`Drive::untold`]) and render the block by its steady body, equal to its driven body
+    /// by the driven laws.
     pub(crate) fn fill<const N: usize>(
         &mut self,
         blocks: &mut [Block<Binary64, N>],

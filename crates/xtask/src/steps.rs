@@ -849,8 +849,9 @@ pub fn preflighted(steps: Vec<Step>, windows: Windows) -> Vec<Step> {
 /// `steps`, each preflight among them told whether one of them starts cargo-mutants
 /// ([`Action::starts_cargo_mutants`]).
 ///
-/// A preflight already told that its command starts them is kept so, for a command that runs its preflight before it chooses the steps that
-/// start them (the light check's opening, told by its gates).
+/// A preflight already told that its command starts them is kept so, for a command that runs its
+/// preflight before it chooses the steps that start them (the light check's opening, told by its
+/// gates).
 ///
 /// Every command's steps are, before they run ([`run_steps_then`](crate::run_steps_then)):
 /// what a command refuses for its mutation runs is derived from what it runs, never listed.

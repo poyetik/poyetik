@@ -127,7 +127,8 @@ pub struct Patch {
     /// Cables, in their canonical order (source, outlet, destination, inlet): the order
     /// in which the cables into an inlet are summed.
     connections: BTreeSet<Connection>,
-    /// The grid the host's changes and events act on, one frame unless given ([`Patch::quantized`]).
+    /// The grid the host's changes and events act on, one frame unless given
+    /// ([`Patch::quantized`]).
     quantum: EventQuantum,
 }
 
@@ -182,9 +183,10 @@ impl Patch {
         })
     }
 
-    /// This patch with the host's changes and events acting on the grid of `quantum` (decision
-    /// 4 of `spec/engine-design.md`, "Event quantum"), which a plan built from it applies
-    /// ([`crate::Plan::process_changes`], [`crate::Plan::process_with`]); its place in the patch format is #3 step 8.
+    /// This patch with the host's changes and events acting on the grid of `quantum` (decision 4 of
+    /// `spec/engine-design.md`, "Event quantum"), which a plan built from it applies
+    /// ([`crate::Plan::process_changes`], [`crate::Plan::process_with`]); its place in the patch
+    /// format is #3 step 8.
     #[must_use]
     pub fn quantized(self, quantum: EventQuantum) -> Self {
         Self { quantum, ..self }
