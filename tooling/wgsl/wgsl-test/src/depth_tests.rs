@@ -2360,6 +2360,11 @@ fn counts_a_matrix_built_by_elements_as_the_column_level_naga_builds() {
         ("material(x)", 1),
         ("mat2x2a(x)", 1),
         ("mat5x5(x)", 1),
+        // One size out of the range alone, at each side and each edge, is no matrix either.
+        ("mat2x5(x)", 1),
+        ("mat5x2(x)", 1),
+        ("mat1x2(x)", 1),
+        ("mat4x1(x)", 1),
         ("mat2x2fh(x)", 1),
         ("mat2x(x)", 1),
     ] {
