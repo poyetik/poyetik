@@ -6,6 +6,7 @@
 // here, for the visual library's benchmarks so far: the engine's are to come here at roadmap
 // #24 step 165.
 import { oneLine } from "@poyetik/config/one-line";
+import { filteredCommand } from "./cli.ts";
 import { COUNTER } from "./instrument.ts";
 
 /** One named count: what a benchmark measured, in its unit. */
@@ -202,7 +203,7 @@ function measuredOn(io: BenchIo, benchmarks: Benchmarks): readonly Measurement[]
   try {
     wasm = io.read(`${io.repository}/${benchmarks.moduleFile}`);
   } catch (error) {
-    failed(`cannot read ${benchmarks.moduleFile}`, error, errorCode(error) === "ENOENT" ? `: build it (see: pnpm --filter ${benchmarks.packageName} build:wasm)` : "");
+    failed(`cannot read ${benchmarks.moduleFile}`, error, errorCode(error) === "ENOENT" ? `: build it (see: ${filteredCommand(benchmarks.packageName, "build:wasm")})` : "");
   }
   let measurements: readonly Measurement[];
   try {
@@ -286,7 +287,7 @@ function restoreOrRewrite(benchmarks: Benchmarks): string {
  */
 function readRemedy(thrown: unknown, benchmarks: Benchmarks): string {
   const code = errorCode(thrown);
-  const again = `then check again (see: pnpm --filter ${benchmarks.packageName} benchmarks:check)`;
+  const again = `then check again (see: ${filteredCommand(benchmarks.packageName, "benchmarks:check")})`;
   if (code === "ENOENT") {
     return `: restore it ${restoreHint(benchmarks)}, or bless it (see: cargo xtask bless-benchmarks)`;
   }
@@ -326,7 +327,7 @@ function baselineOf(io: BenchIo, benchmarks: Benchmarks): Map<string, number> {
 
 /** The command line that runs the command, from any directory of the workspace. */
 function scriptCommand(benchmarks: Benchmarks): string {
-  return `pnpm --filter ${benchmarks.packageName} exec node scripts/benchmarks.ts`;
+  return filteredCommand(benchmarks.packageName, "exec node scripts/benchmarks.ts");
 }
 
 /** `check`: compares the measurements with the baseline and the laws. */

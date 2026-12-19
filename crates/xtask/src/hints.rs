@@ -144,7 +144,7 @@ const BLESS_COMMANDS: [&str; 5] = [
     "cargo xtask bless-benchmarks",
     "cargo run -p visual-cli -- bless",
     "pnpm --filter @poyetik/oracle settling-vectors",
-    "pnpm roadmap",
+    "pnpm -w roadmap",
 ];
 
 /// What follows `form` in `command`, if it starts with those words.

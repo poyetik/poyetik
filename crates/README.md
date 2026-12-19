@@ -8,7 +8,7 @@ The **two libraries** (the audio library and the visual library) and the project
 | `audio-boxes` | The boxes (`osc~`, `dac~`), each written once for both precisions, and their registry (`no_std`, no `unsafe`, no math function but the math layer's) |
 | `audio-battery` | The fingerprint battery (`spec/engine-design.md`, decision 29): the shared test matrix, the parameter sets and special inputs every box is tried with, and the fingerprint of a box type's outputs over them, which `audio-cli` records and the box laws share (no `unsafe`) |
 | `audio-testkit` | Test bench, for tests only: the laws every registered box must respect, and the objective measurements of a signal (`spec/measurements.md`) (no `unsafe`) |
-| `alloc-counter` | The global allocator counting heap operations (allocations and releases) in tests: the only `unsafe` of the test bench, audited and checked by Miri |
+| `alloc-counter` | The global allocator counting heap operations (allocations and releases) and the bytes they ask and keep, in tests: with `fpenv`'s control register, the only `unsafe` of the library's test crates, audited and checked by Miri |
 | `fpenv` | Runs native calls of either library in the CPU's default floating-point mode (no flush-to-zero, round to nearest), restoring the host's mode after, and forces a host's mode for their tests (`fpenv::host`): native only (`x86_64`, aarch64), the control register reached by audited inline assembly |
 | `audio-patch` | Reads the JSON patch format (`spec/patch-format.md`) (`no_std`, no `unsafe`) |
 | `audio-hash` | Canonical SHA-256 hash of a render, `render-hash/2`: its render format and arithmetic mode, then its samples (`no_std`, no `unsafe`) |

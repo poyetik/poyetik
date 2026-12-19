@@ -3,6 +3,9 @@
 // (`@poyetik/wasm-build/testing/scripts`), so that every package runs its scripts alike;
 // measured and mutated as the sources are (test/testing.test.ts).
 import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** The longest a process of these tests may run, in milliseconds: Node starts in well under a second. */
@@ -29,7 +32,16 @@ export interface Scripts {
    * `| head -0`); resolves to its exit code and its stderr.
    */
   readonly runClosed: (script: string, args: readonly string[]) => Promise<{ status: number | null; stderr: string }>;
+  /**
+   * Runs `hint` (a command a hint of the scripts names) as a user would: by a POSIX shell, from
+   * a subdirectory of a workspace whose path holds a space and quotes, the package linked into
+   * it, with a home of the workspace's own, where pnpm finds no user configuration.
+   */
+  readonly runHint: (hint: string) => Ran;
 }
+
+/** The folder a scratch workspace holds the package in, as its `pnpm-workspace.yaml` lists it. */
+const LINKED = "packages";
 
 /**
  * The scripts of the package whose directory is `root`, each process bounded in time, since
@@ -41,6 +53,26 @@ export function scriptsOf(root: URL): Scripts {
   const entryPoint = (script: string): string => fileURLToPath(new URL(`scripts/${script}`, root));
   return {
     entryPoint,
+    runHint: (hint) => {
+      // Its real path: the system's temporary folder may be a link.
+      const workspace = realpathSync(mkdtempSync(join(tmpdir(), "wasm-build-it's \"here\" ")));
+      try {
+        const subdirectory = join(workspace, "sub", "it's here");
+        mkdirSync(subdirectory, { recursive: true });
+        mkdirSync(join(workspace, LINKED));
+        writeFileSync(join(workspace, "pnpm-workspace.yaml"), `packages:\n  - ${LINKED}/*\n`);
+        symlinkSync(fileURLToPath(root), join(workspace, LINKED, "package"));
+        const { status, stdout, stderr } = spawnSync("sh", ["-c", hint], {
+          cwd: subdirectory,
+          env: { ...process.env, HOME: workspace, XDG_CONFIG_HOME: workspace },
+          encoding: "utf8",
+          timeout: LIMIT_MS,
+        });
+        return { status, stdout, stderr };
+      } finally {
+        rmSync(workspace, { recursive: true });
+      }
+    },
     run: (script, args, env) => {
       const { status, stdout, stderr } = spawnSync(process.execPath, [entryPoint(script), ...args], {
         env: { ...process.env, ...env },

@@ -1,10 +1,11 @@
 // The testing helpers other packages import (`@poyetik/wasm-build/testing/*`), proven here
 // like any source: the hand-assembled modules on what WebAssembly itself accepts and exports,
 // and the script runner on a real script of a package written in a temporary directory.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { MANIFEST } from "@poyetik/config/manifest";
 import { afterAll, describe, expect, test } from "vitest";
 import { assemble, bump, charge, COUNTER_ENTRY, I32_GLOBAL, leb, name, SCRATCH_ENTRY, section } from "../src/testing/assemble.ts";
 import { LIMIT_MS, scriptsOf } from "../src/testing/scripts.ts";
@@ -63,6 +64,7 @@ describe("scriptsOf", () => {
     // split in its middle.
     'process.stdout.on("error", (error) => { process.stderr.write(`stdout: ${error.code}\\n`); }); process.stdin.resume(); process.stdin.on("end", () => { process.stdout.write(`${process.argv.slice(2).join(" ")} ${process.env["PROBE"] ?? "unset"}\\n`); const note = Buffer.from("said \u{1F3B5}\\n"); process.stderr.write(note.subarray(0, 7)); process.stderr.write(note.subarray(7)); process.exitCode = Number(process.argv[2] ?? 0); });\n',
   );
+  writeFileSync(join(root, MANIFEST), `${JSON.stringify({ name: "@poyetik/probe", private: true, scripts: { probe: "node scripts/probe.mjs" } })}\n`);
   const scripts = scriptsOf(pathToFileURL(`${root}/`));
 
   afterAll(() => {
@@ -77,6 +79,17 @@ describe("scriptsOf", () => {
 
   test("runs a script whose stdout is closed, with no input: its exit code and its stderr, whole", async () => {
     expect(await scripts.runClosed("probe.mjs", ["4"])).toStrictEqual({ status: 4, stderr: "said \u{1F3B5}\nstdout: EPIPE\n" });
+  });
+
+  test("runs a hint by a shell from a subdirectory whose path holds a space and quotes, a home of its own, then removes it", () => {
+    const where = scripts.runHint('pwd; printf "%s\\n" "$HOME"; exit 6');
+    expect(where.status).toBe(6);
+    const [subdirectory = "", home = ""] = where.stdout.split("\n");
+    expect([subdirectory.endsWith(`/sub/it's here`), basename(home).startsWith(`wasm-build-it's "here" `), subdirectory.startsWith(`${home}/`)]).toStrictEqual([true, true, true]);
+    expect(existsSync(home), "removed once it ran").toBe(false);
+    // The package is linked into that workspace: pnpm finds it by its name, and runs its script there.
+    const filtered = scripts.runHint("pnpm --filter @poyetik/probe probe 0 y");
+    expect([filtered.status, filtered.stdout.endsWith("\n0 y unset\n")], filtered.stderr).toStrictEqual([0, true]);
   });
 
   test("bounds every process to half a minute", () => {

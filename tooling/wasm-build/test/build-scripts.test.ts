@@ -17,6 +17,9 @@ function reported(path: string, module: WasmModule): string {
   return `${JSON.stringify({ reason: "compiler-artifact", target: { name: targetName(module) }, filenames: [path] })}\n`;
 }
 
+/** The package the commands build for, as its usage and hints name it. */
+const PACKAGE = "@poyetik/m";
+
 /** The sysroot of the fake toolchain: outside the home directory, as `RUSTUP_HOME` may put it. */
 const SYSROOT = "/opt/rustup/toolchains/1.99.1";
 
@@ -99,7 +102,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
 
   test("builds the module reproducibly and copies it into dist", () => {
     const { io, log, out, err, runs } = fakeIo(() => `   Compiling\n${reported(artifact, module)}`);
-    expect(buildMain(io, [], "/pkg/dist", [module])).toBe(0);
+    expect(buildMain(io, [], "/pkg/dist", [module], PACKAGE)).toBe(0);
     // rustc is asked in the repository, so that it is the toolchain the repository pins.
     expect(runs).toStrictEqual([
       { command: "rustc", args: ["--print", "sysroot"], cwd: "/src/repo", env: { PATH: "/bin" } },
@@ -124,22 +127,22 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
       [["a\u202eb\nc"], "a\\u{202e}b\\u{a}c"],
     ] as const) {
       const { io, out, err, runs } = fakeIo(() => reported(artifact, module));
-      expect(buildMain(io, args, "/pkg/dist", [module]), quoted).toBe(2);
-      expect([out, err], quoted).toStrictEqual([[], [`error: build:wasm takes no argument but help or one of ${module.file}, --default, not "${quoted}" (see: pnpm build:wasm help)`]]);
+      expect(buildMain(io, args, "/pkg/dist", [module], PACKAGE), quoted).toBe(2);
+      expect([out, err], quoted).toStrictEqual([[], [`error: build:wasm takes no argument but help or one of ${module.file}, --default, not "${quoted}" (see: pnpm --filter @poyetik/m build:wasm help)`]]);
       expect(runs).toStrictEqual([]);
     }
     const long = fakeIo(() => reported(artifact, module));
-    expect(buildMain(long.io, ["x".repeat(3000)], "/pkg/dist", [module])).toBe(2);
-    expect(long.err[0]?.endsWith("… (see: pnpm build:wasm help)"), "cut short, its pointer kept").toBe(true);
-    expect(long.err[0]?.length).toBe("error: ".length + 1000 + " (see: pnpm build:wasm help)".length);
+    expect(buildMain(long.io, ["x".repeat(3000)], "/pkg/dist", [module], PACKAGE)).toBe(2);
+    expect(long.err[0]?.endsWith("… (see: pnpm --filter @poyetik/m build:wasm help)"), "cut short, its pointer kept").toBe(true);
+    expect(long.err[0]?.length).toBe("error: ".length + 1000 + " (see: pnpm --filter @poyetik/m build:wasm help)".length);
   });
 
   test("prints its usage for help, and builds nothing", () => {
     const { io, out, err, runs } = fakeIo(() => reported(artifact, module));
-    expect(buildMain(io, ["help"], "/pkg/dist", [module])).toBe(0);
+    expect(buildMain(io, ["help"], "/pkg/dist", [module], PACKAGE)).toBe(0);
     expect([out, err, runs]).toStrictEqual([
       [
-        `usage: pnpm build:wasm [help | <file> | --default]\n  build the ${module.label} reproducibly into /pkg/dist/${module.file}\n  given a module's file (${module.file}), build that module alone\n  given --default, build the default module alone (${module.file})`,
+        `usage: pnpm --filter @poyetik/m build:wasm [help | <file> | --default]\n  build the ${module.label} reproducibly into /pkg/dist/${module.file}\n  given a module's file (${module.file}), build that module alone\n  given --default, build the default module alone (${module.file})`,
       ],
       [],
       [],
@@ -148,7 +151,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
 
   test("builds the module named by its file alone, as it builds every one", () => {
     const { io, log, out, err, runs } = fakeIo(() => reported(artifact, module));
-    expect(buildMain(io, [module.file], "/pkg/dist", [module])).toBe(0);
+    expect(buildMain(io, [module.file], "/pkg/dist", [module], PACKAGE)).toBe(0);
     expect(runs.map(({ command }) => command)).toStrictEqual(["rustc", "rustc", "cargo"]);
     expect(runs[2]?.args).toStrictEqual(cargoArgs(module));
     expect(log).toStrictEqual(["mkdir /pkg/dist", `copy ${artifact} /pkg/dist/${module.file}`]);
@@ -157,7 +160,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
 
   test("remaps the Cargo home CARGO_HOME names", () => {
     const { io, runs } = fakeIo(() => reported(artifact, module), {}, { CARGO_HOME: "/opt/cargo" });
-    expect(buildMain(io, [], "/pkg/dist", [module])).toBe(0);
+    expect(buildMain(io, [], "/pkg/dist", [module], PACKAGE)).toBe(0);
     expect(runs[2]?.env).toStrictEqual({ PATH: "/bin", CARGO_HOME: "/opt/cargo", CARGO_ENCODED_RUSTFLAGS: flags("/opt/cargo"), CARGO_TARGET_DIR: `/src/repo/target/wasm-build/${module.file}` });
   });
 
@@ -169,7 +172,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
     const { io, log, out, err } = fakeIo(() => {
       throw thrown;
     });
-    expect(buildMain(io, [], "/pkg/dist", [module])).toBe(1);
+    expect(buildMain(io, [], "/pkg/dist", [module], PACKAGE)).toBe(1);
     expect([out, err, log]).toStrictEqual([[], [`error: cargo build of the ${module.label} ${why}`], ["mkdir /pkg/dist"]]);
   });
 
@@ -188,7 +191,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
         return TOOLCHAIN(args);
       },
     );
-    expect(buildMain(io, [], "/pkg/dist", [module])).toBe(1);
+    expect(buildMain(io, [], "/pkg/dist", [module], PACKAGE)).toBe(1);
     expect([out, err, log]).toStrictEqual([[], [line], []]);
     expect(runs.map((run) => run.command)).not.toContain("cargo");
   });
@@ -203,16 +206,16 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
       {},
       (args) => String(args[0] === "--print" ? sysroot : verbose),
     );
-    expect(buildMain(io, [], "/pkg/dist", [module])).toBe(1);
+    expect(buildMain(io, [], "/pkg/dist", [module], PACKAGE)).toBe(1);
     expect(err).toStrictEqual([line]);
   });
 
   test("explains a build that does not report the module, or not in JSON", () => {
     const { io, err } = fakeIo(() => "");
-    expect(buildMain(io, [], "/pkg/dist", [module])).toBe(1);
+    expect(buildMain(io, [], "/pkg/dist", [module], PACKAGE)).toBe(1);
     expect(err).toStrictEqual([`error: cargo did not report the ${module.label} (${target} .wasm)`]);
     const garbled = fakeIo(() => "{not JSON\n");
-    expect(buildMain(garbled.io, [], "/pkg/dist", [module])).toBe(1);
+    expect(buildMain(garbled.io, [], "/pkg/dist", [module], PACKAGE)).toBe(1);
     expect(garbled.err).toStrictEqual([expect.stringMatching(/^error: cargo printed a line that is not JSON \(SyntaxError: .+\)$/)]);
   });
 
@@ -227,7 +230,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
         throw Object.assign(new Error("failed"), { code: operation === "copy" ? "ENOSPC" : "ENOTDIR" });
       },
     };
-    expect(buildMain(broken, [], "/pkg/dist", [module])).toBe(1);
+    expect(buildMain(broken, [], "/pkg/dist", [module], PACKAGE)).toBe(1);
     expect([out, err]).toStrictEqual([[], [line]]);
   });
 
@@ -239,7 +242,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
         throw new TypeError("a bug");
       },
     };
-    expect(buildMain(broken, [], "/pkg/dist", [module])).toBe(1);
+    expect(buildMain(broken, [], "/pkg/dist", [module], PACKAGE)).toBe(1);
     expect(err).toStrictEqual(["error: rustc --print sysroot could not be run: TypeError: a bug"]);
     const strange: Io = {
       ...io,
@@ -247,7 +250,7 @@ describe.each(MODULES)("build:wasm of the $label", (module) => {
         throw new Error("no code");
       },
     };
-    expect(buildMain(strange, [], "/pkg/dist", [module])).toBe(1);
+    expect(buildMain(strange, [], "/pkg/dist", [module], PACKAGE)).toBe(1);
     expect(err.at(-1)).toBe(`error: cannot copy ${artifact} to /pkg/dist/${module.file}: Error: no code`);
   });
 });
@@ -267,7 +270,7 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
   test("builds twice in two fresh directories, removes them, and prints the digest", () => {
     const bytes = new Uint8Array([0, 97, 115, 109]);
     const { io, log, out, err, runs } = builds(bytes, bytes.slice());
-    expect(reproducibleMain(io, [], [module])).toBe(0);
+    expect(reproducibleMain(io, [], [module], PACKAGE)).toBe(0);
     expect(runs.filter((run) => run.command === "cargo").map((run) => run.env["CARGO_TARGET_DIR"])).toStrictEqual([dirA, dirB]);
     expect(log).toStrictEqual([`temp ${module.package}-a-`, `temp ${module.package}-b-`, `read ${dirA}/${target}.wasm`, `read ${dirB}/${target}.wasm`, `remove ${dirA}`, `remove ${dirB}`]);
     expect(out).toStrictEqual([`the ${module.label} is reproducible: sha256 ${createHash("sha256").update(bytes).digest("hex")}`]);
@@ -278,12 +281,12 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
 
   test("refuses any argument but help with a usage error, prints its usage for help, and creates nothing", () => {
     const refused = builds(new Uint8Array(), new Uint8Array());
-    expect(reproducibleMain(refused.io, ["now"], [module])).toBe(2);
-    expect([refused.err, refused.log]).toStrictEqual([['error: test:reproducible takes no argument but help, not "now" (see: pnpm test:reproducible help)'], []]);
+    expect(reproducibleMain(refused.io, ["now"], [module], PACKAGE)).toBe(2);
+    expect([refused.err, refused.log]).toStrictEqual([['error: test:reproducible takes no argument but help, not "now" (see: pnpm --filter @poyetik/m test:reproducible help)'], []]);
     const helped = builds(new Uint8Array(), new Uint8Array());
-    expect(reproducibleMain(helped.io, ["help"], [module])).toBe(0);
+    expect(reproducibleMain(helped.io, ["help"], [module], PACKAGE)).toBe(0);
     expect([helped.out, helped.err, helped.log]).toStrictEqual([
-      [`usage: pnpm test:reproducible [help]\n  build the ${module.label} twice, in two fresh target directories shared by the modules, the second time in reverse order, and check that both builds of each are the same bytes, holding no path of this machine`],
+      [`usage: pnpm --filter @poyetik/m test:reproducible [help]\n  build the ${module.label} twice, in two fresh target directories shared by the modules, the second time in reverse order, and check that both builds of each are the same bytes, holding no path of this machine`],
       [],
       [],
     ]);
@@ -294,7 +297,7 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
     // sysroot, outside the home directory here.
     const leaking = new TextEncoder().encode(`panic at /src/repo/crates/x.rs and /home/u/.cargo/registry/y.rs and ${SYSROOT}/lib/rustlib/src/rust/library/core/src/str/pattern.rs`);
     const { io, out, err } = builds(leaking, new Uint8Array([1]));
-    expect(reproducibleMain(io, [], [module])).toBe(1);
+    expect(reproducibleMain(io, [], [module], PACKAGE)).toBe(1);
     expect(out).toStrictEqual([
       `two builds of the ${module.label} differ`,
       `the ${module.label} contains the path /src/repo`,
@@ -310,7 +313,7 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
     const { io, log, err } = fakeIo(() => {
       throw failed(101, null);
     });
-    expect(reproducibleMain(io, [], [module])).toBe(1);
+    expect(reproducibleMain(io, [], [module], PACKAGE)).toBe(1);
     expect(err).toStrictEqual([`error: cargo build of the ${module.label} failed (exit 101)`]);
     expect(log).toStrictEqual([`temp ${module.package}-a-`, `temp ${module.package}-b-`, `remove ${dirA}`, `remove ${dirB}`]);
   });
@@ -328,7 +331,7 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
         return io.temporaryDirectory(prefix);
       },
     };
-    expect(reproducibleMain(broken, [], [module])).toBe(1);
+    expect(reproducibleMain(broken, [], [module], PACKAGE)).toBe(1);
     expect(err).toStrictEqual(["error: cannot create a temporary directory in /tmp: ENOENT"]);
     expect(log).toStrictEqual([`temp ${module.package}-a-`, `remove ${dirA}`]);
   });
@@ -344,7 +347,7 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
         throw Object.assign(new Error("rm failed"), { code: path === dirA ? "EBUSY" : "EPERM" });
       },
     };
-    expect(reproducibleMain(broken, [], [module])).toBe(1);
+    expect(reproducibleMain(broken, [], [module], PACKAGE)).toBe(1);
     expect(err).toStrictEqual([`error: cannot read ${dirA}/${target}.wasm: EACCES`, `error: cannot remove ${dirA}: EBUSY`, `error: cannot remove ${dirB}: EPERM`]);
     const kept = builds(new Uint8Array([1]), new Uint8Array([1]));
     const unremovable: Io = {
@@ -353,7 +356,7 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
         throw Object.assign(new Error("rm failed"), { code: "EBUSY" });
       },
     };
-    expect(reproducibleMain(unremovable, [], [module]), "reproducible, but a directory left").toBe(1);
+    expect(reproducibleMain(unremovable, [], [module], PACKAGE), "reproducible, but a directory left").toBe(1);
   });
 
   test("makes every error line safe on one line, whatever text it carries", () => {
@@ -365,7 +368,7 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
         throw Object.assign(new Error("failed"), { code: "ENOENT" });
       },
     };
-    expect(reproducibleMain(strange, [], [module])).toBe(1);
+    expect(reproducibleMain(strange, [], [module], PACKAGE)).toBe(1);
     expect(err).toStrictEqual(["error: cannot create a temporary directory in /tmp/a\\u{a}b\\u{202e}c: ENOENT"]);
   });
 
@@ -377,7 +380,7 @@ describe.each(MODULES)("test:reproducible of the $label", (module) => {
         throw new TypeError("a bug");
       },
     };
-    expect(reproducibleMain(broken, [], [module])).toBe(1);
+    expect(reproducibleMain(broken, [], [module], PACKAGE)).toBe(1);
     expect(err).toStrictEqual(["error: unexpected failure: TypeError: a bug"]);
   });
 });
@@ -400,7 +403,7 @@ describe("the modules of one package", () => {
       [{ CARGO_TARGET_DIR: "build/out" }, "/src/repo/build/out"],
     ] as const) {
       const { io, runs } = fakeIo(() => reported(artifact, SIZES[0]), {}, environment);
-      expect(buildMain(io, [], "/pkg/dist", SIZES)).toBe(0);
+      expect(buildMain(io, [], "/pkg/dist", SIZES, PACKAGE)).toBe(0);
       expect(runs.filter((run) => run.command === "cargo").map((run) => run.env["CARGO_TARGET_DIR"])).toStrictEqual([`${base}/wasm-build/engine-16.wasm`, `${base}/wasm-build/engine-64.wasm`]);
     }
   });
@@ -408,22 +411,22 @@ describe("the modules of one package", () => {
   test("builds only the module its file names, each of them, with its variables and its copies", () => {
     for (const [index, chosen] of SIZES.entries()) {
       const { io, log, out, err, runs } = fakeIo(() => reported(artifact, chosen));
-      expect(buildMain(io, [chosen.file], "/pkg/dist", SIZES), chosen.file).toBe(0);
+      expect(buildMain(io, [chosen.file], "/pkg/dist", SIZES, PACKAGE), chosen.file).toBe(0);
       expect(runs.filter((run) => run.command === "cargo").map((run) => run.env["POYETIK_ENGINE_BLOCK"]), chosen.file).toStrictEqual([index === 0 ? "16" : "64"]);
       expect(log, chosen.file).toStrictEqual(["mkdir /pkg/dist", ...[chosen.file, ...(chosen.copies ?? [])].map((file) => `copy ${artifact} /pkg/dist/${file}`)]);
       expect([out, err], chosen.file).toStrictEqual([[], []]);
     }
     // A copy's name is not a module's file: refused, nothing built.
     const copy = fakeIo(() => reported(artifact, SIZES[1]));
-    expect(buildMain(copy.io, ["engine.wasm"], "/pkg/dist", SIZES)).toBe(2);
-    expect(copy.err).toStrictEqual(['error: build:wasm takes no argument but help or one of engine-16.wasm, engine-64.wasm, --default, not "engine.wasm" (see: pnpm build:wasm help)']);
+    expect(buildMain(copy.io, ["engine.wasm"], "/pkg/dist", SIZES, PACKAGE)).toBe(2);
+    expect(copy.err).toStrictEqual(['error: build:wasm takes no argument but help or one of engine-16.wasm, engine-64.wasm, --default, not "engine.wasm" (see: pnpm --filter @poyetik/m build:wasm help)']);
     expect(copy.runs).toStrictEqual([]);
   });
 
   test("builds only the default module, the first, for --default, whichever module it is", () => {
     for (const modules of [SIZES, [SIZES[1], SIZES[0]]] as const) {
       const { io, log, out, err, runs } = fakeIo(() => reported(artifact, modules[0]));
-      expect(buildMain(io, ["--default"], "/pkg/dist", modules), modules[0].file).toBe(0);
+      expect(buildMain(io, ["--default"], "/pkg/dist", modules, PACKAGE), modules[0].file).toBe(0);
       expect(runs.filter((run) => run.command === "cargo").map((run) => run.env["CARGO_TARGET_DIR"]), modules[0].file).toStrictEqual([`/src/repo/target/wasm-build/${modules[0].file}`]);
       expect(log, modules[0].file).toStrictEqual(["mkdir /pkg/dist", ...[modules[0].file, ...(modules[0].copies ?? [])].map((file) => `copy ${artifact} /pkg/dist/${file}`)]);
       expect([out, err], modules[0].file).toStrictEqual([[], []]);
@@ -432,7 +435,7 @@ describe("the modules of one package", () => {
 
   test("builds each in turn with its own variables, whatever the environment holds, and copies each to its files", () => {
     const { io, log, out, err, runs } = fakeIo(() => reported(artifact, SIZES[0]), {}, { POYETIK_ENGINE_BLOCK: "48" });
-    expect(buildMain(io, [], "/pkg/dist", SIZES)).toBe(0);
+    expect(buildMain(io, [], "/pkg/dist", SIZES, PACKAGE)).toBe(0);
     const environment = { PATH: "/bin", POYETIK_ENGINE_BLOCK: "48" };
     expect(runs).toStrictEqual([
       { command: "rustc", args: ["--print", "sysroot"], cwd: "/src/repo", env: environment },
@@ -452,14 +455,14 @@ describe("the modules of one package", () => {
 
   test("names every module and every file in its usage", () => {
     const built = fakeIo(() => reported(artifact, SIZES[0]));
-    expect(buildMain(built.io, ["help"], "/pkg/dist", SIZES)).toBe(0);
+    expect(buildMain(built.io, ["help"], "/pkg/dist", SIZES, PACKAGE)).toBe(0);
     expect(built.out).toStrictEqual([
-      "usage: pnpm build:wasm [help | <file> | --default]\n  build the engine module of 16-frame engine blocks reproducibly into /pkg/dist/engine-16.wasm\n  build the engine module of 64-frame engine blocks reproducibly into /pkg/dist/engine-64.wasm and /pkg/dist/engine.wasm and /pkg/dist/default.wasm\n  given a module's file (engine-16.wasm, engine-64.wasm), build that module alone\n  given --default, build the default module alone (engine-16.wasm)",
+      "usage: pnpm --filter @poyetik/m build:wasm [help | <file> | --default]\n  build the engine module of 16-frame engine blocks reproducibly into /pkg/dist/engine-16.wasm\n  build the engine module of 64-frame engine blocks reproducibly into /pkg/dist/engine-64.wasm and /pkg/dist/engine.wasm and /pkg/dist/default.wasm\n  given a module's file (engine-16.wasm, engine-64.wasm), build that module alone\n  given --default, build the default module alone (engine-16.wasm)",
     ]);
     const checked = fakeIo(() => reported(artifact, SIZES[0]));
-    expect(reproducibleMain(checked.io, ["help"], SIZES)).toBe(0);
+    expect(reproducibleMain(checked.io, ["help"], SIZES, PACKAGE)).toBe(0);
     expect(checked.out).toStrictEqual([
-      "usage: pnpm test:reproducible [help]\n  build the engine module of 16-frame engine blocks, the engine module of 64-frame engine blocks twice, in two fresh target directories shared by the modules, the second time in reverse order, and check that both builds of each are the same bytes, holding no path of this machine",
+      "usage: pnpm --filter @poyetik/m test:reproducible [help]\n  build the engine module of 16-frame engine blocks, the engine module of 64-frame engine blocks twice, in two fresh target directories shared by the modules, the second time in reverse order, and check that both builds of each are the same bytes, holding no path of this machine",
     ]);
   });
 
@@ -469,7 +472,7 @@ describe("the modules of one package", () => {
       "/tmp/audio-wasm-a-1/audio_wasm.wasm": bytes,
       "/tmp/audio-wasm-b-2/audio_wasm.wasm": bytes.slice(),
     });
-    expect(reproducibleMain(io, [], SIZES)).toBe(0);
+    expect(reproducibleMain(io, [], SIZES, PACKAGE)).toBe(0);
     expect(runs.filter((run) => run.command === "cargo").map((run) => [run.env["POYETIK_ENGINE_BLOCK"], run.env["CARGO_TARGET_DIR"]])).toStrictEqual([
       // Built in the order of the list, then in the reverse order: the bytes of a module never
       // depend on the modules built before it in the same directory.
@@ -520,7 +523,7 @@ describe("the modules of one package", () => {
           return bytes[path] ?? new Uint8Array();
         },
       };
-      expect(reproducibleMain(sized, [], SIZES)).toBe(1);
+      expect(reproducibleMain(sized, [], SIZES, PACKAGE)).toBe(1);
       expect(out).toStrictEqual(["two builds of the engine module of 16-frame engine blocks differ", "the engine module of 16-frame engine blocks is not reproducible (1 problem(s))", ...verdict]);
       expect(err).toStrictEqual([`error: ${counted} module(s) not reproducible`]);
       expect(read).toHaveLength(4);
@@ -567,7 +570,7 @@ describe("test:ir", () => {
 
   test("builds each module, then again with its IR emitted in a directory of its own, and prints where its IR is", () => {
     const { io, log, out, err, runs } = world("/src/repo/target");
-    expect(irMain(io, [], SIZES)).toBe(0);
+    expect(irMain(io, [], SIZES, PACKAGE)).toBe(0);
     const environment = { PATH: "/bin" };
     const withIr = `${flags("/home/u/.cargo")}\u001f--emit=llvm-ir,link`;
     expect(runs).toStrictEqual([
@@ -590,7 +593,7 @@ describe("test:ir", () => {
       [{ CARGO_TARGET_DIR: "build/out" }, "/src/repo/build/out"],
     ] as const) {
       const { io, out, runs } = world(base, {}, environment);
-      expect(irMain(io, [], SIZES)).toBe(0);
+      expect(irMain(io, [], SIZES, PACKAGE)).toBe(0);
       expect(runs.filter((run) => run.command === "cargo").map((run) => run.env["CARGO_TARGET_DIR"])).toStrictEqual([
         `${base}/wasm-build/engine-16.wasm`,
         `${base}/ir/engine-16.wasm`,
@@ -611,20 +614,20 @@ describe("test:ir", () => {
       ],
     ] as const) {
       const { io, out, err } = world("/src/repo/target", differing);
-      expect(irMain(io, [], SIZES)).toBe(1);
+      expect(irMain(io, [], SIZES, PACKAGE)).toBe(1);
       expect([out, err]).toStrictEqual([verdicts, [`error: ${counted} module(s) differ when built with their IR emitted`]]);
     }
   });
 
   test("refuses any argument but help with a usage error, prints its usage for help, and builds nothing", () => {
     const refused = world("/src/repo/target");
-    expect(irMain(refused.io, ["now"], SIZES)).toBe(2);
-    expect([refused.out, refused.err, refused.runs]).toStrictEqual([[], ['error: test:ir takes no argument but help, not "now" (see: pnpm test:ir help)'], []]);
+    expect(irMain(refused.io, ["now"], SIZES, PACKAGE)).toBe(2);
+    expect([refused.out, refused.err, refused.runs]).toStrictEqual([[], ['error: test:ir takes no argument but help, not "now" (see: pnpm --filter @poyetik/m test:ir help)'], []]);
     const helped = world("/src/repo/target");
-    expect(irMain(helped.io, ["help"], SIZES)).toBe(0);
+    expect(irMain(helped.io, ["help"], SIZES, PACKAGE)).toBe(0);
     expect([helped.out, helped.err, helped.runs]).toStrictEqual([
       [
-        "usage: pnpm test:ir [help]\n  build the engine module of 16-frame engine blocks, the engine module of 64-frame engine blocks again with the IR of their crates emitted, check that each is the same bytes as its build, and print where its IR is",
+        "usage: pnpm --filter @poyetik/m test:ir [help]\n  build the engine module of 16-frame engine blocks, the engine module of 64-frame engine blocks again with the IR of their crates emitted, check that each is the same bytes as its build, and print where its IR is",
       ],
       [],
       [],
@@ -633,7 +636,7 @@ describe("test:ir", () => {
 
   test("explains in one line a module it cannot read, a failed build, and a build that does not report the module", () => {
     const unread = fakeIo(messages, {});
-    expect(irMain(unread.io, [], SIZES)).toBe(1);
+    expect(irMain(unread.io, [], SIZES, PACKAGE)).toBe(1);
     expect([unread.out, unread.err]).toStrictEqual([[], [`error: cannot read ${wasm("/src/repo/target/wasm-build/engine-16.wasm")}: Error: no file ${wasm("/src/repo/target/wasm-build/engine-16.wasm")}`]]);
     let builds = 0;
     const failing = world("/src/repo/target");
@@ -649,10 +652,10 @@ describe("test:ir", () => {
         return failing.io.run(command, args, options);
       },
     };
-    expect(irMain(second, [], SIZES)).toBe(1);
+    expect(irMain(second, [], SIZES, PACKAGE)).toBe(1);
     expect([failing.out, failing.err]).toStrictEqual([[], ["error: cargo build of the engine module of 16-frame engine blocks failed (exit 101)"]]);
     const silent = fakeIo((targetDir) => (String(targetDir).includes("/ir/") ? "" : messages(targetDir)), { [wasm("/src/repo/target/wasm-build/engine-16.wasm")]: new Uint8Array([1]) });
-    expect(irMain(silent.io, [], SIZES)).toBe(1);
+    expect(irMain(silent.io, [], SIZES, PACKAGE)).toBe(1);
     expect(silent.err).toStrictEqual(["error: cargo did not report the engine module of 16-frame engine blocks (audio_wasm .wasm)"]);
   });
 });

@@ -2,6 +2,6 @@
 import { fileURLToPath } from "node:url";
 import { buildMain, runEntryPoint } from "@poyetik/wasm-build/cli";
 import { PROCESS_ENTRY, PROCESS_IO } from "@poyetik/wasm-build/io";
-import { ENGINE_MODULES } from "./module.ts";
+import { ENGINE_MODULES, PACKAGE_NAME } from "./module.ts";
 
-runEntryPoint(PROCESS_ENTRY, () => buildMain(PROCESS_IO, process.argv.slice(2), fileURLToPath(new URL("../dist/", import.meta.url)), ENGINE_MODULES));
+runEntryPoint(PROCESS_ENTRY, () => buildMain(PROCESS_IO, process.argv.slice(2), fileURLToPath(new URL("../dist/", import.meta.url)), ENGINE_MODULES, PACKAGE_NAME));

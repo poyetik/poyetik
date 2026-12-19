@@ -9,6 +9,7 @@
 // its size.
 import { type Benchmarks, call, countedInstance, exact, forBenchmark, type Measurement } from "@poyetik/wasm-build/bench";
 import { instrument } from "@poyetik/wasm-build/instrument";
+import { PACKAGE_NAME } from "../scripts/module.ts";
 
 /** The smallest size measured, a thumbnail, the first of {@link SIZES}, where the placement at its slowest inputs is measured. */
 export const SMALLEST = [64, 36] as const;
@@ -314,7 +315,7 @@ export function visualLaws(measurements: readonly Measurement[]): string[] {
 export const VISUAL_BENCHMARKS: Benchmarks = {
   baselineFile: "spec/visual-benchmark-baseline.json",
   moduleFile: "bindings/visual-wasm/dist/visual.wasm",
-  packageName: "@poyetik/visual-wasm",
+  packageName: PACKAGE_NAME,
   tolerancePercent: TOLERANCE_PERCENT,
   measure,
   laws: visualLaws,

@@ -123,19 +123,28 @@ function reported(io: Io, action: () => number): number {
 }
 
 /**
- * Reads the arguments of `command`, which takes none but `help` or one of `alone`:
- * `undefined` when there are none or one of `alone` only, else its exit code, after printing
- * `usage` on stdout for `help`, or one usage error naming the argument refused (the first,
- * or the one after it), made safe on one line and pointing to the help.
+ * The command that runs the script `command` of the package `packageName` from any directory
+ * of the workspace: the form every usage line and hint of these commands names.
  */
-function usage(io: Io, command: string, args: readonly string[], text: string, alone: readonly string[] = []): number | undefined {
+export function filteredCommand(packageName: string, command: string): string {
+  return `pnpm --filter ${packageName} ${command}`;
+}
+
+/**
+ * Reads the arguments of `command` (a script of the package `packageName`), which takes none
+ * but `help` or one of `alone`: `undefined` when there are none or one of `alone` only, else
+ * its exit code, after printing `usage` on stdout for `help`, or one usage error naming the
+ * argument refused (the first, or the one after it), made safe on one line and pointing to the
+ * help as it runs from any directory of the workspace ({@link filteredCommand}).
+ */
+function usage(io: Io, command: string, packageName: string, args: readonly string[], text: string, alone: readonly string[] = []): number | undefined {
   const [first, second] = args;
   if (first === undefined) {
     return undefined;
   }
   const takes = alone.length === 0 ? "no argument but help" : `no argument but help or one of ${alone.join(", ")}`;
   const refuse = (refused: string): number => {
-    io.err(`error: ${oneLine(`${command} takes ${takes}, not "${refused}"`)} (see: pnpm ${command} help)`);
+    io.err(`error: ${oneLine(`${command} takes ${takes}, not "${refused}"`)} (see: ${filteredCommand(packageName, command)} help)`);
     return 2;
   };
   if (first !== "help" && !alone.includes(first)) {
@@ -177,16 +186,17 @@ function cargoTargetOf(io: Io): string {
  * `pnpm build:wasm [<file> | --default]`: builds each of `modules` in turn, or only the one
  * whose file is `<file>`, or only the default one (the first), each in a target directory of
  * its own ({@link targetDirOf}), and copies each into `dist`, to its file and its copies, as
- * it is built; returns the exit code.
+ * it is built; returns the exit code. `packageName` is the package's, which its usage names.
  */
-export function buildMain(io: Io, args: readonly string[], dist: string, modules: Modules): number {
+export function buildMain(io: Io, args: readonly string[], dist: string, modules: Modules, packageName: string): number {
   const files = modules.map((module) => module.file);
   const lines = modules.map((module) => `\n  build the ${module.label} reproducibly into ${filesOf(module).map((file) => join(dist, file)).join(" and ")}`);
   const answered = usage(
     io,
     "build:wasm",
+    packageName,
     args,
-    `usage: pnpm build:wasm [help | <file> | --default]${lines.join("")}\n  given a module's file (${files.join(", ")}), build that module alone\n  given --default, build the default module alone (${modules[0].file})`,
+    `usage: ${filteredCommand(packageName, "build:wasm")} [help | <file> | --default]${lines.join("")}\n  given a module's file (${files.join(", ")}), build that module alone\n  given --default, build the default module alone (${modules[0].file})`,
     [...files, "--default"],
   );
   if (answered !== undefined) {
@@ -219,14 +229,15 @@ export function buildMain(io: Io, args: readonly string[], dist: string, modules
  * builds are the same bytes and that neither holds a path of this machine. Prints, for each
  * module, the SHA-256 of a reproducible one, to compare across machines, or each problem of
  * one that is not, then that it is not; then, when any is not, one `error:` line counting
- * them. Returns the exit code.
+ * them. Returns the exit code. `packageName` is the package's, which its usage names.
  */
-export function reproducibleMain(io: Io, args: readonly string[], modules: Modules): number {
+export function reproducibleMain(io: Io, args: readonly string[], modules: Modules, packageName: string): number {
   const answered = usage(
     io,
     "test:reproducible",
+    packageName,
     args,
-    `usage: pnpm test:reproducible [help]\n  build the ${modules.map((module) => module.label).join(", the ")} twice, in two fresh target directories shared by the modules, the second time in reverse order, and check that both builds of each are the same bytes, holding no path of this machine`,
+    `usage: ${filteredCommand(packageName, "test:reproducible")} [help]\n  build the ${modules.map((module) => module.label).join(", the ")} twice, in two fresh target directories shared by the modules, the second time in reverse order, and check that both builds of each are the same bytes, holding no path of this machine`,
   );
   if (answered !== undefined) {
     return answered;
@@ -285,14 +296,15 @@ export function reproducibleMain(io: Io, args: readonly string[], modules: Modul
  * prints, for each module that is, one JSON line: its file, the path of its build with the
  * IR and the paths of that IR ({@link irFilesOf}), which `cargo xtask check`'s zero tests
  * gate reads; for each that is not, why. When any is not, one `error:` line counting them.
- * Returns the exit code.
+ * Returns the exit code. `packageName` is the package's, which its usage names.
  */
-export function irMain(io: Io, args: readonly string[], modules: Modules): number {
+export function irMain(io: Io, args: readonly string[], modules: Modules, packageName: string): number {
   const answered = usage(
     io,
     "test:ir",
+    packageName,
     args,
-    `usage: pnpm test:ir [help]\n  build the ${modules.map((module) => module.label).join(", the ")} again with the IR of their crates emitted, check that each is the same bytes as its build, and print where its IR is`,
+    `usage: ${filteredCommand(packageName, "test:ir")} [help]\n  build the ${modules.map((module) => module.label).join(", the ")} again with the IR of their crates emitted, check that each is the same bytes as its build, and print where its IR is`,
   );
   if (answered !== undefined) {
     return answered;

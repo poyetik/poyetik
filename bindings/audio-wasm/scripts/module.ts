@@ -26,3 +26,6 @@ function engineModule(block: EngineBlock): WasmModule {
  * smallest first.
  */
 export const ENGINE_MODULES: Modules = [engineModule(DEFAULT_ENGINE_BLOCK), ...ENGINE_BLOCKS.filter((block) => block !== DEFAULT_ENGINE_BLOCK).map(engineModule)];
+
+/** This package's name, as its manifest gives it (held equal by test/scripts.test.ts, whose hints find the package by it): the usage and hints of its scripts name it, so that they run from any directory of the workspace. */
+export const PACKAGE_NAME = "@poyetik/audio-wasm";

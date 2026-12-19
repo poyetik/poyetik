@@ -11,7 +11,7 @@ use crate::{
     workspace::{Reading, sources_where},
 };
 
-/// The roadmap board, written only by `pnpm roadmap` (`apps/roadmap/`).
+/// The roadmap board, written only by `pnpm -w roadmap` (`apps/roadmap/`).
 pub const ROADMAP_BOARD: &str = "apps/roadmap/board.json";
 
 /// The tracked files the citation gate reads (git pathspecs): every kind of

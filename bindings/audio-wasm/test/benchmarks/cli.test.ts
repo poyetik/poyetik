@@ -210,7 +210,7 @@ describe("benchMain", () => {
     const help = new Fake();
     expect(benchMain(help, ["help"])).toBe(0);
     expect([help.printed, help.errors]).toStrictEqual([[USAGE], []]);
-    expect(USAGE.split("\n")[0]).toBe("usage: node scripts/benchmarks.ts <check|bless|profile <benchmark>|help> (in bindings/audio-wasm)");
+    expect(USAGE.split("\n")[0]).toBe("usage: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts <check|bless|profile <benchmark>|help>");
     for (const [args, reason] of [
       [[], "no command given"],
       [["nope"], 'unknown command "nope"'],
@@ -259,7 +259,7 @@ describe("benchMain", () => {
     // this package (tested in `@poyetik/wasm-build`, its test/build-scripts.test.ts), which is MODULE_FILE.
     expect(BUILD_SCRIPT).toBe("build:wasm");
     expect(manifestScripts(new URL("../../", import.meta.url))["build:wasm"]).toMatch(/^[a-z]+ scripts\/build-wasm\.ts$/);
-    expect(readFileSync(new URL("../../scripts/build-wasm.ts", import.meta.url), "utf8")).toContain('buildMain(PROCESS_IO, process.argv.slice(2), fileURLToPath(new URL("../dist/", import.meta.url)), ENGINE_MODULES)');
+    expect(readFileSync(new URL("../../scripts/build-wasm.ts", import.meta.url), "utf8")).toContain('buildMain(PROCESS_IO, process.argv.slice(2), fileURLToPath(new URL("../dist/", import.meta.url)), ENGINE_MODULES, PACKAGE_NAME)');
     expect(MODULE_FILE).toBe("bindings/audio-wasm/dist/engine.wasm");
   });
 });

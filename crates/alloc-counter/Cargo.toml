@@ -1,6 +1,6 @@
 [package]
 name = "alloc-counter"
-description = "The global allocator counting heap operations (allocations and releases) in tests: the only unsafe of the test bench, audited and checked by Miri"
+description = "The global allocator counting heap operations (allocations and releases) and the bytes they ask and keep, in tests: with fpenv's control register, the only unsafe of the library's test crates, audited and checked by Miri"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

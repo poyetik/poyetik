@@ -671,7 +671,7 @@ fn refuses_a_bless_no_row_of_the_specification_writes_the_file_by() {
     // a tool's own bless, which the project's rule replaces by one command.
     let problem = "names a bless that is none of the commands writing a file only a tool writes \
                    (spec/README.md): cargo xtask bless, cargo xtask bless-benchmarks, cargo run \
-                   -p visual-cli -- bless, pnpm --filter @poyetik/oracle settling-vectors, pnpm \
+                   -p visual-cli -- bless, pnpm --filter @poyetik/oracle settling-vectors, pnpm -w \
                    roadmap";
     for (path, text, command) in [
         (

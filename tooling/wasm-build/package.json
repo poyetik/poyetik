@@ -14,7 +14,7 @@
     "./testing/scripts": "./src/testing/scripts.ts",
     "./bench": "./src/bench.ts"
   },
-  "description": "Builds a WebAssembly module of the project reproducibly and proves it, for the engine's and the visual library's packages alike: each names its module and wires two entry points to it; holds the instrumenter and the command of the cost benchmarks",
+  "description": "Builds the WebAssembly modules of the engine, the visual library and the page reproducibly and proves it: each package names its modules and wires three entry points (build, reproducibility, the IR the zero tests gate reads); holds the instrumenter, the count by function and the benchmarks' command",
   "scripts": {
     "typecheck": "tsc --noEmit",
     "lint": "eslint . --max-warnings 0",

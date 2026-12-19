@@ -5,7 +5,9 @@
 // it moves (spec/benchmarks.md, "Explaining a count"). Everything
 // it touches is injected, so that it is tested; the entry point wires the real process.
 import { oneLine } from "@poyetik/config/one-line";
+import { filteredCommand } from "@poyetik/wasm-build/cli";
 import { profile, type FunctionCount, type Profile } from "@poyetik/wasm-build/profile";
+import { PACKAGE_NAME } from "../scripts/module.ts";
 import { countedEngine } from "./counter.ts";
 import {
   BOX_BENCHMARKS,
@@ -75,8 +77,11 @@ export const MODULE_FILE = "bindings/audio-wasm/dist/engine.wasm";
 /** The script of this package that builds {@link MODULE_FILE}, named when it cannot be read. */
 export const BUILD_SCRIPT = "build:wasm";
 
+/** This command as it runs from any directory of the workspace, as its usage and hints name it. */
+const COMMAND = filteredCommand(PACKAGE_NAME, "exec node scripts/benchmarks.ts");
+
 /** The usage, printed by `help` only. */
-export const USAGE = `usage: node scripts/benchmarks.ts <check|bless|profile <benchmark>|help> (in bindings/audio-wasm)
+export const USAGE = `usage: ${COMMAND} <check|bless|profile <benchmark>|help>
   check   count the instructions of every benchmark on ${MODULE_FILE}, and its size: fails on a count
           beyond the tolerance of ${THRESHOLDS_FILE} from ${BASELINE_FILE},
           either way, on a benchmark missing from either, or on plans growing faster than n log n
@@ -125,7 +130,7 @@ function builtModule(io: BenchIo): Uint8Array {
   try {
     return io.read(`${io.repository}/${MODULE_FILE}`);
   } catch (error) {
-    failed(`cannot read ${MODULE_FILE} (build it (see: pnpm --filter @poyetik/audio-wasm ${BUILD_SCRIPT}))`, error);
+    failed(`cannot read ${MODULE_FILE} (build it (see: ${filteredCommand(PACKAGE_NAME, BUILD_SCRIPT)}))`, error);
   }
 }
 
@@ -243,7 +248,7 @@ function byShare(first: Share, second: Share): number {
 function profiled(io: BenchIo, suite: Suite, name: string, profiler: Profiler): number {
   const runs = runsOf(name, suite.boxes, suite.mixes, suite.patches, suite.sizes);
   if (runs === undefined) {
-    io.err(`error: ${oneLine(`no benchmark is named "${name}"`)}: name one as check prints it (see: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts help)`);
+    io.err(`error: ${oneLine(`no benchmark is named "${name}"`)}: name one as check prints it (see: ${COMMAND} help)`);
     return 2;
   }
   const wasm = builtModule(io);
@@ -278,7 +283,7 @@ export function benchMain(io: BenchIo, args: readonly string[], suite: Suite = S
   if (command === "profile") {
     const [name, ...more] = rest;
     if (name === undefined || more.length > 0) {
-      io.err("error: `profile` takes one benchmark's name (see: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts help)");
+      io.err(`error: \`profile\` takes one benchmark's name (see: ${COMMAND} help)`);
       return 2;
     }
     try {
@@ -289,11 +294,11 @@ export function benchMain(io: BenchIo, args: readonly string[], suite: Suite = S
     }
   }
   if (command !== "check" && command !== "bless" && command !== "help") {
-    io.err(`error: ${command === undefined ? "no command given" : oneLine(`unknown command "${command}"`)} (see: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts help)`);
+    io.err(`error: ${command === undefined ? "no command given" : oneLine(`unknown command "${command}"`)} (see: ${COMMAND} help)`);
     return 2;
   }
   if (rest.length > 0) {
-    io.err(`error: \`${command}\` takes no argument (see: pnpm --filter @poyetik/audio-wasm exec node scripts/benchmarks.ts help)`);
+    io.err(`error: \`${command}\` takes no argument (see: ${COMMAND} help)`);
     return 2;
   }
   try {
