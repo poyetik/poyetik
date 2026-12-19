@@ -6,6 +6,7 @@
   },
   "mutate": [
     "checkout.ts",
+    "collections.ts",
     "eslint.ts",
     "gates.ts",
     "imports.ts",

@@ -233,6 +233,7 @@ fn builds_what_the_playground_reads_for_its_part() {
             "Package(\"apps/playground\"): pnpm run typecheck",
             "Package(\"apps/playground\"): pnpm run lint",
             "Package(\"apps/playground\"): pnpm run test",
+            "Package(\"apps/playground\"): pnpm run test:allocation",
             "Package(\"apps/playground\"): pnpm run build",
             "Package(\"apps/playground\"): pnpm run test:e2e",
             "Package(\"apps/playground\"): pnpm exec stryker run stryker.config.json --incremental --incrementalFile reports/stryker-incremental.json --force",
@@ -276,7 +277,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
     assert_eq!(
         steps_run,
         (23 + added_packages()) * 4
-            + (128 + visual_steps() + added_package_steps() - 4 - 8 - 2)
+            + (129 + visual_steps() + added_package_steps() - 4 - 8 - 2)
             // The unoptimized build of visual-cli for the oracle's differential test.
             + 1
             + 12 * 2
@@ -296,7 +297,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
             + ORACLE.mutation_halves.len() * (4 + 3 + 4)
             + 1
             + 1,
-        "each part's frame (four steps); every other step of the 127 (more with the visual \
+        "each part's frame (four steps); every other step of the 128 (more with the visual \
          library's) once, but the eight preparations (and each build prepared for the packages \
          beyond the engine's, a step and a preparation both), the mutation run and its unviable \
          gate; in each of the twelve shards, the report emptied and the shard's run; the report \

@@ -179,6 +179,7 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "Package(\"apps/playground\"): pnpm run typecheck",
     "Package(\"apps/playground\"): pnpm run lint",
     "Package(\"apps/playground\"): pnpm run test",
+    "Package(\"apps/playground\"): pnpm run test:allocation",
     "Package(\"apps/playground\"): pnpm run build",
     "Package(\"apps/playground\"): pnpm run test:e2e",
     "Package(\"apps/playground\"): pnpm exec stryker run stryker.config.json --incremental --incrementalFile reports/stryker-incremental.json",
@@ -375,6 +376,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Playground checks: typecheck",
     "Playground checks: lint",
     "Playground checks: test",
+    "Playground checks: test:allocation",
     "Playground checks: build",
     "Playground checks: test:e2e",
     "Mutation testing of apps/playground (what changed since the last run)",
@@ -1023,9 +1025,10 @@ fn runs_every_step_and_reports_success() {
     // build.
     // One more command than the 84: the unoptimized build of visual-cli for the oracle's
     // differential test.
-    // And one more: the unit tests of the vendored crates' patches.
+    // And one more: the unit tests of the vendored crates' patches; and one more: the
+    // playground's allocation tests.
     let commands =
-        84 + 1 + 1 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
+        84 + 1 + 1 + 1 + 2 * (visual_crates() + visual_binaries()) + crate::needed_builds().len();
     let read = counted_reads()
         + tied_reads()
         // It reads the two license statements, README.md and CLAUDE.md, and CLAUDE.md, a

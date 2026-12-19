@@ -2316,7 +2316,7 @@ pub(crate) fn visual_steps() -> usize {
 pub(crate) fn expected_checks(full: bool) -> usize {
     // The steps the other addends do not name (the visual corpus's export for the oracle
     // among them), two fewer in the full check.
-    let engine: usize = if full { 117 } else { 119 };
+    let engine: usize = if full { 118 } else { 120 };
     // The GPU workspace's formatting, lints, documentation, tests, its vendored crates' tests,
     // supply chain, vendored crates, CPU reference and time benchmark, and in the full check its
     // mutation testing.

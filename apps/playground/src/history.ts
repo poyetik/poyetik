@@ -7,16 +7,6 @@ export class SampleHistory {
   /** Number of samples received, capped at the ring size. */
   #filled = 0;
   /**
-   * Writes `sample` into the ring, over the oldest. A render quantum longer than the ring is written
-   * whole, its last samples overwriting its first: the ring keeps the same samples as if
-   * only those were written, so no test could tell a skip of the first ones apart.
-   */
-  readonly #keep = (sample: number): void => {
-    this.#ring[this.#next] = sample;
-    this.#next = (this.#next + 1) % this.#ring.length;
-  };
-
-  /**
    * Keeps the last `size` samples.
    * @throws {RangeError} when `size` is not a whole number of samples from 1: a ring of none
    * would place its samples at no index (a remainder by 0).
@@ -28,10 +18,21 @@ export class SampleHistory {
     this.#ring = new Float32Array(size);
   }
 
-  /** Appends samples, dropping the oldest ones beyond the ring size. */
+  /**
+   * Appends samples, dropping the oldest ones beyond the ring size: each written into the
+   * ring over the oldest, so that a render quantum longer than the ring is written whole, its
+   * last samples overwriting its first, and the ring keeps the same samples as if only those
+   * were written. Nothing is allocated once V8 optimizes it: an index loop, no view, no
+   * iterator and no callback (`forEach` with a callback made once, and `for…of`, made V8
+   * collect: test/allocation, 2026-12-19).
+   */
   push(samples: Float32Array): void {
-    // No view of the samples, no iterator, and a callback made once: nothing allocated.
-    samples.forEach(this.#keep);
+    const ring = this.#ring;
+    for (let index = 0; index < samples.length; index += 1) {
+      // Every index is in range: `Number` only types what the loop's bound proves.
+      ring[(this.#next + index) % ring.length] = Number(samples[index]);
+    }
+    this.#next = (this.#next + samples.length) % ring.length;
     this.#filled = Math.min(this.#ring.length, this.#filled + samples.length);
   }
 

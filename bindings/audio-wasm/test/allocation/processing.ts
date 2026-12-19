@@ -6,7 +6,7 @@ import { PROTECTED_OUTPUT, RAW_OUTPUT, type Output, type OutputMode } from "../.
 import { ENGINE_PROCESSOR, TAP_PROCESSOR } from "../../ts/protocol.ts";
 import { READY, SINE_PATCH, wasmBytes } from "../fixtures.ts";
 import { loadProcessors, processorClass } from "../worklet.ts";
-import { collections, repeat } from "./collections.ts";
+import { collections, repeat } from "@poyetik/config/collections";
 
 /** The sample rate of the fake worklet scope, in hertz. */
 const RATE = 44_100;
@@ -36,7 +36,7 @@ export async function processing(size: number, frames: number, alongside: () => 
     repeat(10, () => node.process(inputs, outputs));
     node.port.onmessage?.({ data: command });
   }
-  const count = await collections(() => {
+  const count = collections(() => {
     repeat(Math.ceil(frames / size), () => {
       if (!node.process(inputs, outputs)) {
         throw new Error("the processor stopped");
@@ -53,7 +53,7 @@ export async function tapping(quanta: number): Promise<number> {
   const TapProcessor = processorClass(await loadProcessors(RATE), TAP_PROCESSOR);
   const node = new TapProcessor();
   const inputs = [[new Float32Array(128), new Float32Array(128)]];
-  const count = await collections(() => {
+  const count = collections(() => {
     repeat(quanta, () => {
       node.process(inputs, []);
     });

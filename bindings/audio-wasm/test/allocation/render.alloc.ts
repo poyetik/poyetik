@@ -3,12 +3,12 @@
 import { expect, test } from "vitest";
 import { WasmEngine } from "../../ts/engine.ts";
 import { SINE_PATCH, wasmBytes } from "../fixtures.ts";
-import { collections, repeat } from "./collections.ts";
+import { collections, repeat } from "@poyetik/config/collections";
 
-test("the collection counter sees garbage: a loop allocating 64 MB collects", async () => {
+test("the collection counter sees garbage: a loop allocating 64 MB collects", () => {
   let kept: number[] = [];
   expect(
-    await collections(() => {
+    collections(() => {
       repeat(1_000_000, () => {
         kept = [kept.length, 1, 2, 3, 4, 5, 6, 7];
       });
@@ -17,7 +17,7 @@ test("the collection counter sees garbage: a loop allocating 64 MB collects", as
   expect(kept).toHaveLength(8);
 });
 
-test.each(["binary64-as-binary32", "binary32"] as const)("rendering in %s does not allocate: no garbage collection over 500 000 renders", async (format) => {
+test.each(["binary64-as-binary32", "binary32"] as const)("rendering in %s does not allocate: no garbage collection over 500 000 renders", (format) => {
   const engine = WasmEngine.create(new WebAssembly.Module(wasmBytes()), SINE_PATCH, 48_000, format);
   const outputs = [new Float32Array(128), new Float32Array(128)];
   // Warm up first: compiling the code allocates once.
@@ -25,7 +25,7 @@ test.each(["binary64-as-binary32", "binary32"] as const)("rendering in %s does n
     engine.render(outputs);
   });
   expect(
-    await collections(() => {
+    collections(() => {
       repeat(500_000, () => {
         engine.render(outputs);
       });
