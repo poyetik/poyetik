@@ -11,7 +11,7 @@ import { encodeOnGpu } from "./display-encoding.ts";
 import { BUFFER, BYTES, DISPLAY_BINDINGS, ERROR_FILTERS, WORKGROUPS, displayGroups, displayParams } from "../src/gpu-square.ts";
 import { keepGpuCanvases } from "./gpu-canvas.ts";
 import { BUTTON_LABELS, FAILURE_DETAILS as SOUND_DETAILS, REFUSED, REPLACED } from "../src/App.tsx";
-import { DASH_MEANS } from "../src/Oscilloscope.tsx";
+import { dashMeans, STOPPED_LOGGED, stoppedMessage } from "../src/Oscilloscope.tsx";
 import { explain } from "../src/player.ts";
 import { MAX_FREQUENCY_RATIO } from "../src/scope.ts";
 import { COARSE_CLOCK_FROM, RENDER_QUANTUM, frameAt } from "../src/audio-clock.ts";
@@ -209,7 +209,9 @@ test("plays the 440 Hz sine of the engine and shows it live, saying when the bro
   await expect(page).toHaveTitle("Playground · Poyetik");
   await expect(page.getByRole("status")).toHaveText("Stopped");
   await expect(page.getByTestId("frequency")).toHaveText("—");
-  await expect(page.getByText(DASH_MEANS)).toBeVisible();
+  await expect(page.getByText(dashMeans("stopped", false))).toBeVisible();
+  // The canvas is described by the readout and by what its dashes mean.
+  await expect(page.getByRole("img", { name: "Waveform of the engine output" })).toHaveAccessibleDescription(`Frequency — Sample peak (engine output) — Sample rate — ${dashMeans("stopped", false)}`);
 
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
@@ -408,7 +410,7 @@ function refusingGpu(): void {
   });
 }
 
-/** The length of the reasons {@link refusingUnbreakably} and {@link refusingSound} give: 120 characters without a space, wider than a line of details at 320 px in any monospace font. */
+/** The length of the reasons {@link refusingUnbreakably}, {@link refusingStrokes} and {@link refusingSound} give: 120 characters without a space, wider than a line of details at 320 px in any monospace font. */
 const UNBREAKABLE = 120;
 
 /**
@@ -422,6 +424,17 @@ function refusingUnbreakably(): void {
     configurable: true,
     value: { requestAdapter: () => Promise.resolve({ requestDevice: () => Promise.reject(new Error("https://gpu.invalid/".padEnd(120, "x"))) }) },
   });
+}
+
+/**
+ * A 2D canvas whose strokes throw an error of {@link UNBREAKABLE} characters and no space:
+ * the oscilloscope's first drawing fails, and it shows that it stopped, with that detail. Run
+ * before the page's scripts, so the length is written in it.
+ */
+function refusingStrokes(): void {
+  CanvasRenderingContext2D.prototype.stroke = () => {
+    throw new Error("https://scope.invalid/".padEnd(120, "x"));
+  };
 }
 
 /**
@@ -448,7 +461,7 @@ function refusingSound(): void {
  * browser that cannot play. A `Record`,
  * so that each is named.
  */
-const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "the widest count" | "both failed" | "why not the GPU" | "an unbreakable detail" | "an unbreakable sound detail" | "unsupported", { readonly controls: number; readonly expected?: RegExp; readonly reach: (page: Page) => Promise<void> }>> = {
+const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "the widest count" | "both failed" | "why not the GPU" | "an unbreakable detail" | "an unbreakable sound detail" | "the oscilloscope stopped" | "unsupported", { readonly controls: number; readonly expected?: RegExp; readonly reach: (page: Page) => Promise<void> }>> = {
   opened: {
     controls: 1,
     reach: async (page) => {
@@ -520,6 +533,22 @@ const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "the widest count"
       await expect(page.getByRole("alert")).toHaveText(explain("device"));
       const reason = await page.getByRole("group").locator("code").textContent();
       expect(reason, "the reason, its part without a space as long as given").toBe(`Error: ${"https://audio.invalid/".padEnd(UNBREAKABLE, "x")}`);
+    },
+  },
+  "the oscilloscope stopped": {
+    controls: 2,
+    expected: new RegExp(`^console error: ${STOPPED_LOGGED}`, "u"),
+    reach: async (page) => {
+      await page.addInitScript(refusingStrokes);
+      await page.goto("./?muted");
+      const stopped = page.getByTestId("scope-stopped");
+      await expect(stopped).toHaveText(stoppedMessage("stopped"));
+      // Said in the page's color for failures, in a live region, and the dashes explained by the stop.
+      await expect(stopped).toHaveCSS("color", "rgb(255, 138, 138)");
+      await expect(page.getByTestId("scope-status")).toHaveAttribute("aria-live", "polite");
+      await expect(page.getByText(dashMeans("stopped", true))).toBeVisible();
+      const reason = await page.getByTestId("scope-stopped").locator("xpath=../following-sibling::details[1]").locator("code").textContent();
+      expect(reason, "the reason, its part without a space as long as given").toBe(`Error: ${"https://scope.invalid/".padEnd(UNBREAKABLE, "x")}`);
     },
   },
   unsupported: {
@@ -1326,7 +1355,7 @@ test("gives the oscilloscope one backing pixel per device pixel", async ({ page 
     const { width, expected: wanted } = await size();
     return width === wanted;
   }).toBe(true);
-  await expect(canvas).toHaveAttribute("aria-describedby", "scope-readout");
+  await expect(canvas).toHaveAttribute("aria-describedby", "scope-readout scope-note");
 });
 
 /** A browser engine Playwright runs: the key of every per-engine table, so that an engine added has its row. */

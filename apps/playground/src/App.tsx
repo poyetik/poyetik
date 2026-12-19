@@ -203,7 +203,7 @@ export function App({ player, images, frequency }: { readonly player: Player; re
         {replaced === undefined ? null : <p>{REPLACED}</p>}
       </div>
       {replaced === undefined ? null : <p>{replacedNotice(replaced, LIVE[state.kind])}</p>}
-      <Oscilloscope active={state.kind === "playing"} signal={signal} />
+      <Oscilloscope sound={state.kind} signal={signal} />
       <Square images={images} state={state.kind} frame={frame} />
     </main>
   );

@@ -5,6 +5,7 @@ import type { Replaced, SubnormalArithmetic } from "@poyetik/audio-wasm/web";
 import { App, BUTTON_LABELS, FLUSHING, grouped, REFUSED, REPLACED, replacedNotice } from "../src/App.tsx";
 import { sineFrequency } from "../src/sine.ts";
 import { explain, type AudioFrame, type Failure, type Missing, type Player, type PlayerState, type Signal } from "../src/player.ts";
+import { stoppedMessage } from "../src/Oscilloscope.tsx";
 import { LIVE_REGIONS } from "./live-regions.ts";
 
 /** The page module of the square, never loaded: the square's own tests show it. */
@@ -18,6 +19,8 @@ class FakePlayer implements Player {
   readonly calls: string[] = [];
   /** What {@link FakePlayer.latest} returns: the test sets it to feed the oscilloscope. */
   signal: Signal | undefined = undefined;
+  /** Whether {@link FakePlayer.latest} throws: the test sets it to stop the oscilloscope. */
+  broken = false;
   /** What {@link FakePlayer.arithmetic} returns: the test sets it, before the change of state that shows it. */
   subnormals: SubnormalArithmetic | undefined = undefined;
   /** What {@link FakePlayer.replaced} returns: set by {@link FakePlayer.replace}. */
@@ -66,8 +69,11 @@ class FakePlayer implements Player {
     };
   }
 
-  /** The signal the test set, or undefined. */
+  /** The signal the test set, or undefined; throws when the test set {@link FakePlayer.broken}, as a defect of the page would. */
   latest(): Signal | undefined {
+    if (this.broken) {
+      throw new Error("no signal");
+    }
     return this.signal;
   }
 
@@ -608,7 +614,7 @@ test.each(Object.values(EVERY_STATE).flat())("is accessible in %o", async (state
  * and a failure's details, opened (only a failed state has them). A record, so that an element
  * added to it is audited in every state; each returns whether it is on.
  */
-const OPTIONAL_BLOCKS: Readonly<Record<"replaced" | "flushing" | "details", (player: FakePlayer) => boolean>> = {
+const OPTIONAL_BLOCKS: Readonly<Record<"replaced" | "flushing" | "scope stopped" | "details", (player: FakePlayer) => boolean | number>> = {
   replaced: (player) => {
     const report = { count: 2, first: { frame: 1, channel: 1 } };
     player.replace(report);
@@ -621,21 +627,27 @@ const OPTIONAL_BLOCKS: Readonly<Record<"replaced" | "flushing" | "details", (pla
     player.become({ ...player.state() });
     return screen.queryByText(FLUSHING) !== null;
   },
+  // The player broke the oscilloscope's first drawing (set before the page rendered): its message, worded for the state.
+  "scope stopped": (player) => screen.getByTestId("scope-stopped").textContent === stoppedMessage(player.state().kind),
+  // Every disclosure, opened: how many there are.
   details: () => {
-    const details = screen.queryByRole("group");
-    if (details instanceof HTMLDetailsElement) {
-      details.open = true;
+    const details = [...document.querySelectorAll("details")];
+    for (const each of details) {
+      each.open = true;
     }
-    return details instanceof HTMLDetailsElement;
+    return details.length;
   },
 };
 
 test.each(Object.values(EVERY_STATE).flat())("is accessible in %o with every optional element on", async (state) => {
   const player = new FakePlayer();
+  player.broken = true;
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
   render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
   player.become(state);
   const on = Object.entries(OPTIONAL_BLOCKS).map(([name, turnOn]) => [name, turnOn(player)] as const);
-  expect(Object.fromEntries(on)).toStrictEqual({ replaced: true, flushing: true, details: state.kind === "failed" });
+  // The oscilloscope's details, and the sound's when it failed.
+  expect(Object.fromEntries(on)).toStrictEqual({ replaced: true, flushing: true, "scope stopped": true, details: state.kind === "failed" ? 2 : 1 });
   expect(await audit()).toStrictEqual({ violations: [], incomplete: UNDECIDED });
 });
 

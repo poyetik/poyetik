@@ -11,7 +11,7 @@
 import { useEffect, useState, type JSX } from "react";
 import { backingStore, drawScope, type ScopeCanvas } from "./draw.ts";
 import { failure } from "./failure.ts";
-import type { Signal } from "./player.ts";
+import type { PlayerState, Signal } from "./player.ts";
 import { NONE, formatFrequency, formatPeak, formatRate } from "./readout.ts";
 import { scopeScene } from "./scope.ts";
 
@@ -24,8 +24,25 @@ export const HEIGHT = 300;
 /** Duration shown across the canvas, in seconds: four periods and part of a fifth of the played sine (`sineFrequency` of sine.ts; its test computes it). */
 export const WINDOW_SECONDS = 0.01;
 
-/** What the page says once a repaint failed, a defect of the page's own: the sound plays on. */
-export const STOPPED = "The oscilloscope stopped after an error of the page; the sound plays on. Reload the page; if it happens again, its details say what failed.";
+/** What the sound does in each state of the player, as the oscilloscope's texts say it. */
+const SOUND_NOW: Readonly<Record<PlayerState["kind"], string>> = {
+  stopped: "no sound plays",
+  starting: "the sound is starting",
+  playing: "the sound plays on",
+  suspended: "the sound is suspended",
+  resuming: "the sound is resuming",
+  stopping: "the sound is stopping",
+  failed: "the sound failed",
+  unsupported: "this browser cannot play the sound",
+};
+
+/**
+ * What the page says once a repaint failed, a defect of the page's own, while the player is
+ * in state `sound`: the oscilloscope stopped, and what the sound does meanwhile.
+ */
+export function stoppedMessage(sound: PlayerState["kind"]): string {
+  return `The oscilloscope stopped after an error of the page; ${SOUND_NOW[sound]}. Reload the page; if it happens again, its details say what failed.`;
+}
 
 /** The summary of the details of a failed repaint. */
 export const STOPPED_DETAILS = "What stopped the oscilloscope";
@@ -36,8 +53,18 @@ export const STOPPED_LOGGED = "The oscilloscope stopped: ";
 /** The id of the measurements, which describe the canvas to assistive technologies. */
 const READOUT = "scope-readout";
 
-/** What a dash in the readout means: shown under it, so that "—" is never left to guess. */
-export const DASH_MEANS = `${NONE} means nothing to measure: no sound yet, or, for the frequency, no steady tone the oscilloscope can measure.`;
+/** The id of what a dash means, which describes the canvas after the measurements. */
+const NOTE = "scope-note";
+
+/**
+ * What a dash in the readout means while the player is in state `sound`, or once the
+ * oscilloscope `stopped` (it then shows dashes whatever plays): shown under the readout and
+ * read with it, so that "—" is never left to guess.
+ */
+export function dashMeans(sound: PlayerState["kind"], stopped: boolean): string {
+  const cause = stopped ? "the oscilloscope stopped" : sound === "playing" ? "no samples yet, or, for the frequency, no steady tone the oscilloscope can measure" : SOUND_NOW[sound];
+  return `${NONE} means nothing to measure: ${cause}.`;
+}
 
 /** Calls `repaint` before every repaint until the returned function is called. */
 export function animationFrames(repaint: () => void): () => void {
@@ -60,10 +87,11 @@ function context2d(canvas: HTMLCanvasElement): ScopeCanvas | null {
 /** Properties of the oscilloscope. */
 export interface OscilloscopeProps {
   /**
-   * Whether there is something to show: while active, the canvas is drawn before every
-   * repaint; inactive, it is drawn once (the grid and dashes) and nothing is repainted.
+   * The state of the player: while it plays, the canvas is drawn before every repaint; in
+   * any other state, it is drawn once (the grid and dashes) and nothing is repainted. Its
+   * texts say what the sound does in it.
    */
-  readonly active: boolean;
+  readonly sound: PlayerState["kind"];
   /** The signal to show, read at every repaint. */
   readonly signal: () => Signal | undefined;
   /** Gets the drawing context of the canvas (replaceable in tests). */
@@ -101,13 +129,14 @@ function paint(canvas: HTMLCanvasElement, drawing: ScopeCanvas, current: Signal 
  * text changes. While inactive, it is drawn once: a page with nothing playing repaints
  * nothing (a resize then scales the last drawing until the next start).
  */
-export function Oscilloscope({ active, signal, context = context2d, schedule = animationFrames, density = screenDensity }: OscilloscopeProps): JSX.Element {
+export function Oscilloscope({ sound, signal, context = context2d, schedule = animationFrames, density = screenDensity }: OscilloscopeProps): JSX.Element {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null);
   const [frequency, setFrequency] = useState(NONE);
   const [level, setLevel] = useState(NONE);
   const [rate, setRate] = useState(NONE);
   // The details of the error that stopped the repaints, if one did: nothing repaints after.
   const [stopped, setStopped] = useState<string | undefined>(undefined);
+  const active = sound === "playing";
   useEffect(() => {
     // Repaints start once the canvas exists (right after the first render), and never
     // after an error stopped them.
@@ -149,7 +178,7 @@ export function Oscilloscope({ active, signal, context = context2d, schedule = a
   }, [active, canvas, stopped, signal, context, schedule, density]);
   return (
     <section aria-label="Oscilloscope">
-      <canvas ref={setCanvas} width={WIDTH} height={HEIGHT} role="img" aria-label="Waveform of the engine output" aria-describedby={READOUT} />
+      <canvas ref={setCanvas} width={WIDTH} height={HEIGHT} role="img" aria-label="Waveform of the engine output" aria-describedby={`${READOUT} ${NOTE}`} />
       <dl id={READOUT}>
         <dt>Frequency</dt>
         <dd data-testid="frequency">{frequency}</dd>
@@ -158,15 +187,20 @@ export function Oscilloscope({ active, signal, context = context2d, schedule = a
         <dt>Sample rate</dt>
         <dd data-testid="rate">{rate}</dd>
       </dl>
-      <p className="note">{DASH_MEANS}</p>
+      <p id={NOTE}>{dashMeans(sound, stopped !== undefined)}</p>
+      {/* Present from the first render, so that the message is announced when it appears. */}
+      <div aria-live="polite" data-testid="scope-status">
+        {stopped === undefined ? null : (
+          <p className="failure" data-testid="scope-stopped">
+            {stoppedMessage(sound)}
+          </p>
+        )}
+      </div>
       {stopped === undefined ? null : (
-        <>
-          <p data-testid="scope-stopped">{STOPPED}</p>
-          <details>
-            <summary>{STOPPED_DETAILS}</summary>
-            <code>{stopped}</code>
-          </details>
-        </>
+        <details>
+          <summary>{STOPPED_DETAILS}</summary>
+          <code>{stopped}</code>
+        </details>
       )}
     </section>
   );

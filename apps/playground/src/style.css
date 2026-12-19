@@ -153,11 +153,8 @@ dd {
   margin: 0;
 }
 
-/* A note about the readout, under it: quieter than the values it explains. */
-.note {
-  color: var(--muted);
-}
-
-[role="alert"] {
+/* A failure, said in the page's one color for failures, announced or not. */
+[role="alert"],
+.failure {
   color: #ff8a8a;
 }

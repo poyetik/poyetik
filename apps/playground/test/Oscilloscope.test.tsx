@@ -2,8 +2,8 @@ import { act, render, screen } from "@testing-library/react";
 import type { JSX } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ScopeCanvas } from "../src/draw.ts";
-import type { Signal } from "../src/player.ts";
-import { DASH_MEANS, HEIGHT, Oscilloscope, STOPPED, STOPPED_DETAILS, STOPPED_LOGGED, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
+import type { PlayerState, Signal } from "../src/player.ts";
+import { dashMeans, HEIGHT, Oscilloscope, STOPPED_DETAILS, STOPPED_LOGGED, stoppedMessage, WIDTH, WINDOW_SECONDS, animationFrames } from "../src/Oscilloscope.tsx";
 import { sineFrequency } from "../src/sine.ts";
 import { manual } from "./schedule.ts";
 
@@ -30,23 +30,49 @@ function counter(): { canvas: ScopeCanvas; clears: number[][]; points: () => num
 /** A 100 Hz square wave at 4 kHz (within the measured domain: a fortieth of the rate). */
 const SQUARE: Signal = { samples: Float32Array.from({ length: 4000 }, (_empty, index) => (index % 40 < 20 ? 1 : -1)), rate: 4000 };
 
+/**
+ * In each state of the player: what a dash means while the oscilloscope runs, what it means
+ * once it stopped, and what the page says then, so that the note and the message never
+ * contradict each other (a sound said to play on while none plays).
+ */
+const NOTES: Readonly<Record<PlayerState["kind"], readonly [string, string, string]>> = {
+  stopped: ["— means nothing to measure: no sound plays.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; no sound plays. Reload the page; if it happens again, its details say what failed."],
+  starting: ["— means nothing to measure: the sound is starting.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound is starting. Reload the page; if it happens again, its details say what failed."],
+  playing: [
+    "— means nothing to measure: no samples yet, or, for the frequency, no steady tone the oscilloscope can measure.",
+    "— means nothing to measure: the oscilloscope stopped.",
+    "The oscilloscope stopped after an error of the page; the sound plays on. Reload the page; if it happens again, its details say what failed.",
+  ],
+  suspended: ["— means nothing to measure: the sound is suspended.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound is suspended. Reload the page; if it happens again, its details say what failed."],
+  resuming: ["— means nothing to measure: the sound is resuming.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound is resuming. Reload the page; if it happens again, its details say what failed."],
+  stopping: ["— means nothing to measure: the sound is stopping.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound is stopping. Reload the page; if it happens again, its details say what failed."],
+  failed: ["— means nothing to measure: the sound failed.", "— means nothing to measure: the oscilloscope stopped.", "The oscilloscope stopped after an error of the page; the sound failed. Reload the page; if it happens again, its details say what failed."],
+  unsupported: [
+    "— means nothing to measure: this browser cannot play the sound.",
+    "— means nothing to measure: the oscilloscope stopped.",
+    "The oscilloscope stopped after an error of the page; this browser cannot play the sound. Reload the page; if it happens again, its details say what failed.",
+  ],
+};
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe("Oscilloscope", () => {
-  test("says what a dash means, under the readout", () => {
-    expect(DASH_MEANS).toBe("— means nothing to measure: no sound yet, or, for the frequency, no steady tone the oscilloscope can measure.");
+  test("says what a dash means under the readout, in each state of the player, and describes the canvas with it", () => {
     const { schedule } = manual();
-    render(<Oscilloscope active signal={() => undefined} context={() => null} schedule={schedule} />);
-    const note = screen.getByText(DASH_MEANS);
+    render(<Oscilloscope sound="playing" signal={() => undefined} context={() => null} schedule={schedule} />);
+    const note = screen.getByText(NOTES.playing[0]);
     expect([note.tagName, note.previousElementSibling?.tagName]).toStrictEqual(["P", "DL"]);
+    const described = (screen.getByRole("img").getAttribute("aria-describedby") ?? "").split(" ").map((id) => document.getElementById(id)?.tagName);
+    expect(described, "the readout, then the note").toStrictEqual(["DL", "P"]);
   });
+
 
   test("shows dashes before the first frame", () => {
     const { schedule } = manual();
-    render(<Oscilloscope active signal={() => SQUARE} context={() => counter().canvas} schedule={schedule} />);
+    render(<Oscilloscope sound="playing" signal={() => SQUARE} context={() => counter().canvas} schedule={schedule} />);
     expect(screen.getByTestId("frequency").textContent).toBe("—");
     expect(screen.getByTestId("peak").textContent).toBe("—");
     expect(screen.getByTestId("rate").textContent).toBe("—");
@@ -58,7 +84,7 @@ describe("Oscilloscope", () => {
   test("draws the signal and shows its measurements at every frame", () => {
     const { schedule, tick } = manual();
     const drawn = counter();
-    render(<Oscilloscope active signal={() => SQUARE} context={() => drawn.canvas} schedule={schedule} />);
+    render(<Oscilloscope sound="playing" signal={() => SQUARE} context={() => drawn.canvas} schedule={schedule} />);
     tick();
     expect(drawn.clears).toStrictEqual([[0, 0, WIDTH, HEIGHT]]);
     // The grid (3 lines), then 10 ms at 4 kHz = 40 samples: 39 segments.
@@ -73,7 +99,7 @@ describe("Oscilloscope", () => {
   test("draws only the grid and shows dashes with no signal", () => {
     const { schedule, tick } = manual();
     const drawn = counter();
-    render(<Oscilloscope active signal={() => undefined} context={() => drawn.canvas} schedule={schedule} />);
+    render(<Oscilloscope sound="playing" signal={() => undefined} context={() => drawn.canvas} schedule={schedule} />);
     tick();
     expect(drawn.points()).toBe(3);
     expect(screen.getByTestId("frequency").textContent).toBe("—");
@@ -83,7 +109,7 @@ describe("Oscilloscope", () => {
   test("gives the canvas one backing pixel per device pixel", async () => {
     const { schedule, tick } = manual();
     let density = 2;
-    render(<Oscilloscope active signal={() => SQUARE} context={() => counter().canvas} schedule={schedule} density={() => density} />);
+    render(<Oscilloscope sound="playing" signal={() => SQUARE} context={() => counter().canvas} schedule={schedule} density={() => density} />);
     const canvas = screen.getByRole("img");
     expect(canvas).toMatchObject({ width: WIDTH, height: HEIGHT });
     tick();
@@ -100,28 +126,28 @@ describe("Oscilloscope", () => {
     tick();
     await Promise.resolve();
     expect(resized).toStrictEqual([]);
-    expect(canvas.getAttribute("aria-describedby")).toBe("scope-readout");
-    expect(document.getElementById("scope-readout")?.tagName).toBe("DL");
+    expect(canvas.getAttribute("aria-describedby")).toBe("scope-readout scope-note");
+    expect([document.getElementById("scope-readout")?.tagName, document.getElementById("scope-note")?.tagName]).toStrictEqual(["DL", "P"]);
   });
 
   test("reads the density of the screen by default", () => {
     vi.stubGlobal("devicePixelRatio", 1.5);
     const { schedule, tick } = manual();
-    render(<Oscilloscope active signal={() => SQUARE} context={() => counter().canvas} schedule={schedule} />);
+    render(<Oscilloscope sound="playing" signal={() => SQUARE} context={() => counter().canvas} schedule={schedule} />);
     tick();
     expect(screen.getByRole("img")).toMatchObject({ width: 1350, height: 450 });
   });
 
   test("still measures without a drawing context", () => {
     const { schedule, tick } = manual();
-    render(<Oscilloscope active signal={() => SQUARE} context={() => null} schedule={schedule} />);
+    render(<Oscilloscope sound="playing" signal={() => SQUARE} context={() => null} schedule={schedule} />);
     tick();
     expect(screen.getByTestId("peak").textContent).toBe("0.0 dBFS");
   });
 
   test("stops its frames when unmounted", () => {
     const { schedule, cancelled } = manual();
-    const { unmount } = render(<Oscilloscope active signal={() => SQUARE} context={() => null} schedule={schedule} />);
+    const { unmount } = render(<Oscilloscope sound="playing" signal={() => SQUARE} context={() => null} schedule={schedule} />);
     const before = cancelled();
     unmount();
     expect(cancelled()).toBe(before + 1);
@@ -130,14 +156,14 @@ describe("Oscilloscope", () => {
   test("uses the 2D context of its canvas by default", () => {
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const { schedule } = manual();
-    render(<Oscilloscope active signal={() => SQUARE} schedule={schedule} />);
+    render(<Oscilloscope sound="playing" signal={() => SQUARE} schedule={schedule} />);
     expect(getContext).toHaveBeenCalledWith("2d");
   });
 
   test("draws one frame and schedules none while inactive: nothing to show, nothing to repaint", () => {
     const { schedule, scheduled } = manual();
     const drawn = counter();
-    render(<Oscilloscope active={false} signal={() => undefined} context={() => drawn.canvas} schedule={schedule} />);
+    render(<Oscilloscope sound="stopped" signal={() => undefined} context={() => drawn.canvas} schedule={schedule} />);
     expect(scheduled()).toBe(0);
     expect(drawn.clears).toStrictEqual([[0, 0, WIDTH, HEIGHT]]);
     expect(drawn.points()).toBe(3);
@@ -148,7 +174,7 @@ describe("Oscilloscope", () => {
     const { schedule, tick, scheduled, cancelled } = manual();
     const drawn = counter();
     let signal: Signal | undefined = SQUARE;
-    const view = (active: boolean): JSX.Element => <Oscilloscope active={active} signal={() => signal} context={() => drawn.canvas} schedule={schedule} />;
+    const view = (active: boolean): JSX.Element => <Oscilloscope sound={active ? "playing" : "stopped"} signal={() => signal} context={() => drawn.canvas} schedule={schedule} />;
     const { rerender } = render(view(true));
     tick();
     expect(screen.getByTestId("frequency").textContent).toBe("100.0 Hz");
@@ -166,8 +192,7 @@ describe("Oscilloscope", () => {
   });
 
   test("says once that it stopped when a repaint throws, logs it once, and repaints nothing more", () => {
-    expect([STOPPED, STOPPED_DETAILS, STOPPED_LOGGED]).toStrictEqual([
-      "The oscilloscope stopped after an error of the page; the sound plays on. Reload the page; if it happens again, its details say what failed.",
+    expect([STOPPED_DETAILS, STOPPED_LOGGED]).toStrictEqual([
       "What stopped the oscilloscope",
       "The oscilloscope stopped: ",
     ]);
@@ -189,11 +214,11 @@ describe("Oscilloscope", () => {
       }
       return SQUARE;
     };
-    render(<Oscilloscope active signal={signal} context={() => counter().canvas} schedule={schedule} />);
+    render(<Oscilloscope sound="playing" signal={signal} context={() => counter().canvas} schedule={schedule} />);
     act(() => repaint?.());
     expect([screen.getByTestId("frequency").textContent, screen.queryByTestId("scope-stopped")]).toStrictEqual(["100.0 Hz", null]);
     act(() => repaint?.());
-    expect(screen.getByTestId("scope-stopped").textContent).toBe(STOPPED);
+    expect(screen.getByTestId("scope-stopped").textContent).toBe(NOTES.playing[2]);
     expect(screen.getByText(STOPPED_DETAILS).tagName).toBe("SUMMARY");
     expect(screen.getByText("Error: no samples").tagName).toBe("CODE");
     expect([screen.getByTestId("frequency").textContent, screen.getByTestId("peak").textContent, screen.getByTestId("rate").textContent]).toStrictEqual(["—", "—", "—"]);
@@ -208,7 +233,7 @@ describe("Oscilloscope", () => {
     const { schedule, scheduled } = manual();
     render(
       <Oscilloscope
-        active={false}
+        sound="stopped"
         signal={() => {
           throw new TypeError("not a signal");
         }}
@@ -216,7 +241,7 @@ describe("Oscilloscope", () => {
         schedule={schedule}
       />,
     );
-    expect(screen.getByTestId("scope-stopped").textContent).toBe(STOPPED);
+    expect(screen.getByTestId("scope-stopped").textContent).toBe(NOTES.stopped[2]);
     expect(screen.getByText("TypeError: not a signal").tagName).toBe("CODE");
     expect([logged.mock.calls, scheduled()]).toStrictEqual([[[`${STOPPED_LOGGED}TypeError: not a signal`]], 0]);
   });
@@ -265,9 +290,38 @@ describe("animationFrames", () => {
     const cancel = vi.fn();
     vi.stubGlobal("requestAnimationFrame", request);
     vi.stubGlobal("cancelAnimationFrame", cancel);
-    const { unmount } = render(<Oscilloscope active signal={() => undefined} context={() => null} />);
+    const { unmount } = render(<Oscilloscope sound="playing" signal={() => undefined} context={() => null} />);
     expect(request).toHaveBeenCalled();
     unmount();
     expect(cancel).toHaveBeenCalledWith(7);
+  });
+});
+
+describe("the texts of each state", () => {
+  test.each(Object.entries(NOTES))("words the note and the stopped message by what the sound does: %s", (kind, [running, stopped, message]) => {
+    const sound = Object.keys(NOTES).find((key): key is PlayerState["kind"] => key === kind) ?? "stopped";
+    expect([dashMeans(sound, false), dashMeans(sound, true), stoppedMessage(sound)]).toStrictEqual([running, stopped, message]);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { schedule, tick } = manual();
+    // Running: the note of the state, the live region present and empty.
+    const { unmount } = render(<Oscilloscope sound={sound} signal={() => undefined} context={() => null} schedule={schedule} />);
+    const status = screen.getByTestId("scope-status");
+    expect([screen.getByRole("img").nextElementSibling?.nextElementSibling?.textContent, status.getAttribute("aria-live"), status.textContent]).toStrictEqual([running, "polite", ""]);
+    unmount();
+    // Stopped by a failing drawing: the note says so, and the message says what the sound does, in the live region, styled as a failure.
+    render(
+      <Oscilloscope
+        sound={sound}
+        signal={() => {
+          throw new Error("x");
+        }}
+        context={() => null}
+        schedule={schedule}
+      />,
+    );
+    // Playing, the first drawing comes at the first repaint; in any other state, at once.
+    act(tick);
+    const failed = screen.getByTestId("scope-stopped");
+    expect([screen.getByText(stopped).tagName, failed.textContent, failed.className, failed.parentElement?.getAttribute("aria-live")]).toStrictEqual(["P", message, "failure", "polite"]);
   });
 });
