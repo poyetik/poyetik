@@ -8,9 +8,9 @@
 //! tests with each `compile_fail` code checked, and their coverage; and, for the TypeScript
 //! packages they reach ([`reached_packages`]), every setup they need (the builds they read,
 //! the conformance export), their checks, and their coverage with every source measured or
-//! reviewed; and the WGSL gate when a shader or the WGSL tools changed. It runs no mutation
-//! testing, Rust or TypeScript, no Miri, no conformance, no fused build, no GPU time benchmark
-//! and no fuzzing of the WGSL tools: a pull request's full CI run proves them before `main`. So a green light check proves the changed parts' static checks, builds, tests and
+//! reviewed; and the WGSL gate when a shader, the gate's own module or the WGSL tools
+//! changed. It runs no mutation testing, Rust or TypeScript, no Miri, no conformance, no
+//! fused build, no GPU time benchmark and no fuzzing of the WGSL tools: a pull request's full CI run proves them before `main`. So a green light check proves the changed parts' static checks, builds, tests and
 //! coverage, and **no mutant**.
 //!
 //! It selects crates by `--package`, so cargo unifies their features over the selection,
@@ -279,9 +279,9 @@ pub(crate) fn package_uses(
 
 /// The crates and packages the changes since the merge base with `main` reach
 /// ([`reached_crates`], [`reached_packages`]), each said on `out` with the path that reaches
-/// it, or that none is; and whether the WGSL gate runs: a tracked `.wgsl` file changed, each
-/// said, or a crate of the WGSL tools workspace is reached, whose reader can refuse a shader
-/// unchanged. The changes are those of the working tree against the base,
+/// it, or that none is; and whether the WGSL gate runs: a tracked `.wgsl` file or the gate's
+/// own module ([`GATE_SOURCE`](crate::wgsl::GATE_SOURCE)) changed, each said, or a crate of
+/// the WGSL tools workspace is reached, whose reader can refuse a shader unchanged. The changes are those of the working tree against the base,
 /// committed or not, of tracked files (`changes::changed_since`): the pre-push hook checks
 /// committed work only, refusing anything else first.
 ///
@@ -324,11 +324,11 @@ pub(crate) fn light_selection(
     for (package, why) in &packages {
         say(out, &safe_message(&format!("  {}: {why}", package.dir)))?;
     }
-    // A shader changed, or the tools that read one, which can refuse a shader unchanged (a
-    // tier reader made stricter): the WGSL gate runs.
+    // A shader changed, the gate's own inputs held in xtask, or the tools that read a shader,
+    // which can refuse one unchanged (a tier reader made stricter): the WGSL gate runs.
     let shaders: Vec<&String> = changed
         .iter()
-        .filter(|path| pathspec_matches(SHADERS, path))
+        .filter(|path| pathspec_matches(SHADERS, path) || *path == crate::wgsl::GATE_SOURCE)
         .collect();
     for path in &shaders {
         say(

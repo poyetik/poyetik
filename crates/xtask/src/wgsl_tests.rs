@@ -427,3 +427,9 @@ fn reads_a_tier_refusal_at_a_place_of_two_numbers_or_none_alone() {
     .collect();
     assert_eq!(misread, Vec::new(), "each form read as it is");
 }
+
+#[test]
+fn names_the_module_of_the_gate_s_inputs_by_its_path_from_the_root() {
+    // The path the light check compares the changed paths with, written as the fact it is.
+    assert_eq!(super::GATE_SOURCE, "crates/xtask/src/wgsl.rs");
+}

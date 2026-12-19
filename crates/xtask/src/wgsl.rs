@@ -13,6 +13,11 @@ use crate::{
 #[path = "wgsl_tests.rs"]
 mod tests;
 
+/// This module, by the path the compiler read it from, relative to the workspace's root: it
+/// holds the gate's own inputs (its command, [`INVALID_SHADERS`], its tier remedy), so that
+/// the light check runs the gate when it changes, as when a shader does.
+pub(crate) const GATE_SOURCE: &str = file!();
+
 /// The shaders invalid on purpose, fixtures of `wgsl-test`'s own tests, each with where
 /// naga's validator refuses it (`<line>:<column>`).
 ///

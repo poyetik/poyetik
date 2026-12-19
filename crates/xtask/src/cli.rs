@@ -69,7 +69,8 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         since the merge base with origin/main, else main, reach, and
                         of every crate depending on them, and the checks and
                         coverage of the TypeScript packages they reach, and the WGSL
-                        gate when a shader or the WGSL tools changed; no mutation
+                        gate when a shader, the gate's own module or the WGSL tools
+                        changed; no mutation
                         testing and no fuzzing, which a pull request's full CI run
                         proves before main; stopping at the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with

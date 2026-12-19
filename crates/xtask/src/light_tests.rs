@@ -1197,6 +1197,19 @@ fn runs_the_wgsl_gate_when_a_shader_or_the_wgsl_tools_change_and_only_then() {
         (true, true),
         "the tier reader changed, which can refuse an unchanged shader: {reader}"
     );
+    // The gate's own inputs held in xtask (the invalid fixtures and the places naga refuses
+    // them, the command, the tier remedy), which xtask's tests read from the constant
+    // itself: the targeted review of the fixes of the fourth deep review of the WGSL proof
+    // suite found a change there green in the light check and red in the full one.
+    let (_, _, module, runs) = selected_wgsl(&["crates/xtask/src/wgsl.rs"]);
+    assert_eq!(
+        (
+            runs,
+            module.contains("  crates/xtask/src/wgsl.rs changed: the WGSL gate runs\n")
+        ),
+        (true, true),
+        "the gate's inputs in xtask changed: {module}"
+    );
     assert!(!selected_wgsl(&["README.md"]).3, "the control: neither");
 }
 
