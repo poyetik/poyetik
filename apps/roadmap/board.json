@@ -625,7 +625,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-18",
+      "updatedAt": "2026-12-19",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1840,6 +1840,10 @@
         },
         {
           "title": "Give the visual benchmarks a profile command, as the engine's have (#24 step 165 moves those onto the shared harness): a benchmark's count split by function through the shared profile of @poyetik/wasm-build, so that a per-function record in spec/benchmarks.md (the instant's admission, #35 step 21) names the command that redoes it",
+          "done": false
+        },
+        {
+          "title": "Read the true-peak limiter's rest figures in the specification: a test reads the percentages and seconds that `spec/measurements.md` (step 6, *When*) and `spec/limitations.md` state for the switch's lead over every path's rest, the rest, the gain back to 1 and the switch, derives each from the rest table of audio-core's `rests_some_time_after_every_window_and_its_input_given_back` with the same rounding, and refuses a specification stating another, from a test whose reading of the two files widens no crate's mutation testing",
           "done": false
         }
       ]

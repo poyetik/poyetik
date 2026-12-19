@@ -4681,10 +4681,14 @@ fn rests_some_time_after_every_window_and_its_input_given_back() {
     // the last gain below 1, of the first frame from which every path holds only zeros, and
     // of the switch, exactly. The switch comes `K + 1` frames after the last need whatever
     // the burst, `K = round(71/c) + 2`, `c = 1 - e^(-1/f)` for the default release of `f`
-    // frames, computed apart; every path is at rest some 2.5% of that earlier after the
-    // sustained over, its slow stage near its largest value, and some 14.6% earlier after the
-    // one-frame graze, whose slow stage barely rose (the count assumes a stage of 2, step 6);
-    // the gain is back to 1, the input given bit for bit, seconds before.
+    // frames, computed apart; the switch comes later than the frame from which every path is
+    // at rest, by a lead the least after the sustained over, its slow stage near its largest
+    // value, and the most after the one-frame graze, whose slow stage barely rose (the count
+    // assumes a stage of 2, step 6); the gain is back to 1, the input given bit for bit,
+    // seconds before. The record's figures, derived below from the frames: each lead in
+    // percent to one decimal, each time in seconds to two, as Rust's formatting rounds the
+    // exact binary value (to nearest; no figure here lies near a tie). The specification's
+    // copies of them are read by #24 step 303.
     let over = |decibels: f64| CEILING * libm::pow(10.0_f64, decibels / 20.0_f64);
     let count = |hz: u32| {
         let share = 1.0_f64 - libm::exp(-1.0_f64 / (f64::from(hz) / 10.0_f64));
@@ -4695,18 +4699,74 @@ fn rests_some_time_after_every_window_and_its_input_given_back() {
             .expect("a count")
     };
     let low = SampleRate::new(8_000).expect("a rate");
-    for (rate, frames, decibels, (reduced, zero)) in [
-        (SampleRate::HZ_48000, 1, 0.1_f64, (138_420, 297_275)),
-        (SampleRate::HZ_48000, 1, 1.0_f64, (149_226, 308_081)),
-        (SampleRate::HZ_48000, 48_000, 20.0_f64, (179_434, 332_685)),
-        (low, 1, 0.1_f64, (23_170, 49_578)),
-        (low, 8_000, 20.0_f64, (29_906, 55_448)),
+    let seconds = |frames: usize, hz: u32| {
+        format!(
+            "{:.2} s",
+            f64::from(u32::try_from(frames).expect("small")) / f64::from(hz)
+        )
+    };
+    for (rate, frames, decibels, (reduced, zero), figures) in [
+        (
+            SampleRate::HZ_48000,
+            1,
+            0.1_f64,
+            (138_420, 297_275),
+            ("14.7%", "6.19 s", "2.88 s"),
+        ),
+        (
+            SampleRate::HZ_48000,
+            1,
+            1.0_f64,
+            (149_226, 308_081),
+            ("10.6%", "6.42 s", "3.11 s"),
+        ),
+        (
+            SampleRate::HZ_48000,
+            48_000,
+            20.0_f64,
+            (179_434, 332_685),
+            ("2.5%", "6.93 s", "3.74 s"),
+        ),
+        (
+            low,
+            1,
+            0.1_f64,
+            (23_170, 49_578),
+            ("14.6%", "6.20 s", "2.90 s"),
+        ),
+        (
+            low,
+            8_000,
+            20.0_f64,
+            (29_906, 55_448),
+            ("2.5%", "6.93 s", "3.74 s"),
+        ),
     ] {
+        let hz = rate.hz();
+        let switch = count(hz);
         assert_eq!(
             rest_after_a_burst::<Binary64>(rate, frames, over(decibels)),
-            (reduced, zero, count(rate.hz())),
-            "{} Hz, {frames} frames {decibels} dB over",
-            rate.hz()
+            (reduced, zero, switch),
+            "{hz} Hz, {frames} frames {decibels} dB over"
+        );
+        let lead = f64::from(u32::try_from(switch).expect("small"))
+            / f64::from(u32::try_from(zero).expect("small"))
+            - 1.0_f64;
+        assert_eq!(
+            (
+                format!("{:.1}%", lead * 100.0_f64),
+                seconds(zero, hz),
+                seconds(reduced, hz),
+                seconds(switch, hz)
+            ),
+            (
+                alloc::string::String::from(figures.0),
+                alloc::string::String::from(figures.1),
+                alloc::string::String::from(figures.2),
+                alloc::string::String::from("7.10 s")
+            ),
+            "{hz} Hz, {frames} frames {decibels} dB over: the switch's lead over every path's \
+             rest, the rest, the gain back to 1 and the switch"
         );
     }
 }
