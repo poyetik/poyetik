@@ -13,6 +13,7 @@ import { keepGpuCanvases } from "./gpu-canvas.ts";
 import { BUTTON_LABELS, FAILURE_DETAILS as SOUND_DETAILS, REFUSED, REPLACED } from "../src/App.tsx";
 import { dashMeans, STOPPED_LOGGED, stoppedMessage } from "../src/Oscilloscope.tsx";
 import { explain } from "../src/player.ts";
+import { oscillatorFrequency } from "../src/patch.ts";
 import { MAX_FREQUENCY_RATIO } from "../src/scope.ts";
 import { COARSE_CLOCK_FROM, RENDER_QUANTUM, frameAt } from "../src/audio-clock.ts";
 import { SQUARE } from "../src/settings.ts";
@@ -169,24 +170,59 @@ const FLUSHING = /^This browser rounds the smallest numbers to zero while it pla
 const CEILING = 10 ** (-1 / 20);
 
 /**
- * The lowest sample peak allowed, as a fraction of the ceiling: a period of the 440 Hz sine
- * is longer than the limiter's default window, where no bound is derived yet
- * (roadmap #24 step 112), so the allowance is twice the shortfall measured at every rate of
- * the test matrix (spec/measurements.md, "A period longer than the window").
+ * The ceiling as the limiter holds it in binary32, the format the page renders in: its
+ * amplitude rounded toward zero (spec/measurements.md, "The ceiling, with no slack"), every
+ * sample at or below it exactly.
  */
-const LOWEST_PEAK = 0.98;
+const CEILING_32 = towardZero32(CEILING);
 
-/** Waits until the page shows the sample peak of the limited sine: within the ceiling and the lowest peak allowed, in dBFS to a tenth. */
+/** `value`, a positive finite number, rounded toward zero to binary32: the nearest, or the binary32 just below it when the nearest is above. */
+function towardZero32(value: number): number {
+  const bits = new Uint32Array(1);
+  const nearest = new Float32Array(bits.buffer);
+  nearest[0] = value;
+  const [rounded = Number.NaN] = nearest;
+  if (rounded > value) {
+    const [word = 0] = bits;
+    bits[0] = word - 1;
+  }
+  const [result = Number.NaN] = nearest;
+  return result;
+}
+
+/** The frequency of the sine the page plays, in hertz, read from the corpus's patch as the page reads it. */
+const SINE_FREQUENCY = oscillatorFrequency(JSON.parse(readFileSync(new URL("../../../conformance/patches/sine-440.json", import.meta.url), "utf8")));
+
+/** The readout of {@link SINE_FREQUENCY}, to a tenth of a hertz. */
+const SINE_HERTZ = `${SINE_FREQUENCY.toFixed(1)} Hz`;
+
+/**
+ * The largest shortfall of the sample peak below the ceiling measured at every rate of the
+ * test matrix, as a fraction of the ceiling (2026-11-15, spec/measurements.md, "A period
+ * longer than the window").
+ */
+const SHORTFALL = 0.0094;
+
+/**
+ * The lowest sample peak allowed, as a fraction of the ceiling: a period of the sine is
+ * longer than the limiter's default window, where no bound is derived yet
+ * (roadmap #24 step 112), so the allowance is twice the shortfall measured, unrounded.
+ */
+const LOWEST_PEAK = 1 - 2 * SHORTFALL;
+
+/**
+ * Waits until the page shows the sample peak of the limited sine: its exact linear value
+ * (the oscilloscope canvas's `data-peak`) within the ceiling and the lowest peak allowed, never the shown level,
+ * whose tenth of a decibel would let a peak 0.05 dB above the ceiling pass; and that level
+ * shown in its form.
+ */
 async function expectLimitedPeak(page: Page): Promise<void> {
-  const decibels = (amplitude: number): number => 20 * Math.log10(amplitude);
-  // Not a number until the peak shows in its form, so that the poll waits for it (a dash
-  // first, while the first samples come).
-  const shown = async (): Promise<number> => {
-    const text = (await page.getByTestId("peak").textContent()) ?? "";
-    return /^-?\d+\.\d dBFS$/u.test(text) ? Number(text.slice(0, -" dBFS".length)) : Number.NaN;
-  };
-  await expect.poll(shown).toBeLessThanOrEqual(Number(decibels(CEILING).toFixed(1)));
-  await expect.poll(shown).toBeGreaterThanOrEqual(Number(decibels(LOWEST_PEAK * CEILING).toFixed(1)));
+  const canvas = page.getByRole("img", { name: "Waveform of the engine output" });
+  // Not a number until the page measured a peak, so that the poll waits for it.
+  const peak = async (): Promise<number> => Number((await canvas.getAttribute("data-peak")) ?? Number.NaN);
+  await expect.poll(peak).toBeLessThanOrEqual(CEILING_32);
+  await expect.poll(peak).toBeGreaterThanOrEqual(LOWEST_PEAK * CEILING);
+  await expect(page.getByTestId("peak")).toHaveText(/^-\d+\.\d dBFS$/u);
 }
 
 /** The color `value` (a CSS color or variable) computes to on `page`, as getComputedStyle writes colors. */
@@ -204,7 +240,7 @@ async function computedColor(page: Page, value: string): Promise<string> {
 /** Whether `browserName` flushes subnormals on its audio thread on the machine running the tests, as measured. */
 const flushesSubnormals = (browserName: string): boolean => browserName === "firefox" && process.arch === "x64";
 
-test("plays the 440 Hz sine of the engine and shows it live, saying when the browser flushes subnormals", async ({ page, browserName }) => {
+test(`plays the ${String(SINE_FREQUENCY)} Hz sine of the engine and shows it live, saying when the browser flushes subnormals`, async ({ page, browserName }) => {
   await page.goto("./?muted");
   await expect(page).toHaveTitle("Playground · Poyetik");
   await expect(page.getByRole("status")).toHaveText("Stopped");
@@ -215,7 +251,7 @@ test("plays the 440 Hz sine of the engine and shows it live, saying when the bro
 
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
-  await expect(page.getByTestId("frequency")).toHaveText("440.0 Hz");
+  await expect(page.getByTestId("frequency")).toHaveText(SINE_HERTZ);
   await expectLimitedPeak(page);
   await expect(page.getByTestId("rate")).toHaveText(/^\d+ Hz$/);
   await expect(page.getByText(FLUSHING)).toHaveCount(flushesSubnormals(browserName) ? 1 : 0);
@@ -225,7 +261,7 @@ test("plays the 440 Hz sine of the engine and shows it live, saying when the bro
   await expect(page.getByTestId("frequency")).toHaveText("—");
 
   await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByTestId("frequency")).toHaveText("440.0 Hz");
+  await expect(page.getByTestId("frequency")).toHaveText(SINE_HERTZ);
 });
 
 test("draws the limited waveform on the oscilloscope: its height, full width", async ({ page }) => {
@@ -255,7 +291,7 @@ test("draws the limited waveform on the oscilloscope: its height, full width", a
       return { top: top / height, bottom: (bottom + 1) / height, columns: columns.size / width };
     });
   await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByTestId("frequency")).toHaveText("440.0 Hz");
+  await expect(page.getByTestId("frequency")).toHaveText(SINE_HERTZ);
   // A full-scale sine reaches ±0.9 of the half height; the limited sine, ±0.9 times its
   // peak, at least the lowest allowed: from 0.5 - 0.45 p to 0.5 + 0.45 p of the height,
   // within 2% of it for the drawing. The trace spans the width but for the sub-sample shift
@@ -531,7 +567,7 @@ const KEYBOARD_STATES: Readonly<Record<"opened" | "playing" | "the widest count"
       await page.getByRole("button", { name: "Start" }).click();
       await expect(page.getByRole("status")).toHaveText("Failed");
       await expect(page.getByRole("alert")).toHaveText(explain("device"));
-      const reason = await page.getByRole("group").locator("code").textContent();
+      const reason = await page.getByRole("group").filter({ has: page.locator("summary", { hasText: SOUND_DETAILS }) }).locator("code").textContent();
       expect(reason, "the reason, its part without a space as long as given").toBe(`Error: ${"https://audio.invalid/".padEnd(UNBREAKABLE, "x")}`);
     },
   },
@@ -647,7 +683,7 @@ test("is accessible when the browser pauses the audio, and resumes", async ({ pa
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
   await page.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByRole("status")).toHaveText("Playing");
-  await expect(page.getByTestId("frequency")).toHaveText("440.0 Hz");
+  await expect(page.getByTestId("frequency")).toHaveText(SINE_HERTZ);
 });
 
 test("is accessible while starting, the engine still loading", async ({ page }) => {
@@ -671,7 +707,7 @@ test("is accessible while starting, the engine still loading", async ({ page }) 
   await expect(page.getByRole("status")).toHaveText("Playing");
 });
 
-test("explains, accessibly, that a browser without AudioWorklet cannot play", async ({ page }) => {
+test("explains, accessibly, that a browser without AudioWorklet cannot play", async ({ page, isMobile }) => {
   await page.addInitScript(() => {
     Reflect.deleteProperty(window, "AudioWorkletNode");
   });
@@ -686,10 +722,19 @@ test("explains, accessibly, that a browser without AudioWorklet cannot play", as
   await expect(button).toHaveAttribute("aria-disabled", "true");
   await expect(button).toHaveAttribute("aria-describedby", "player-alert");
   // Nothing to wait for and nothing to answer: the pointer says it never acts, and a hover
-  // leaves the button as it was.
+  // (where a pointer hovers) or a tap (on a touch screen) leaves the button as it was. Only
+  // the hover can light it: the rule applies where a pointer hovers alone (a cheat lighting
+  // a button that cannot act, `:not([aria-disabled="true"])` dropped, fails here in
+  // chromium, firefox and webkit, recorded 2026-12-19; the phone has no hover to light it).
   await expect(button).toHaveCSS("cursor", "not-allowed");
   await expect(button).toHaveCSS("border-color", await computedColor(page, "var(--border)"));
-  await button.hover();
+  if (isMobile) {
+    // At the button's center: `tap` waits for a button that can act, which this one is not.
+    const box = await button.boundingBox();
+    await page.touchscreen.tap((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+  } else {
+    await button.hover();
+  }
   await expect(button).toHaveCSS("border-color", await computedColor(page, "var(--border)"));
   expect((await new AxeBuilder({ page }).analyze()).violations).toStrictEqual([]);
 });
@@ -706,8 +751,19 @@ test("lights a button that can act under a hovering pointer, never on a touch sc
   // The control: the two colors differ, so the hover's effect shows.
   expect(accent).not.toBe(border);
   await expect(button).toHaveCSS("border-color", border);
-  await button.hover();
-  await expect(button).toHaveCSS("border-color", isMobile ? border : accent);
+  if (!isMobile) {
+    await button.hover();
+    await expect(button).toHaveCSS("border-color", accent);
+    return;
+  }
+  // A touch screen reports its last tap as a hover: tapped to play, then to stop, the button
+  // is left unlit (a cheat lighting it wherever a pointer hovers, `@media (hover: hover)`
+  // dropped, fails here in mobile-webkit, recorded 2026-12-19).
+  await button.tap();
+  await expect(page.getByRole("status")).toHaveText("Playing");
+  await page.getByRole("button", { name: "Stop" }).tap();
+  await expect(page.getByRole("status")).toHaveText("Stopped");
+  await expect(button).toHaveCSS("border-color", border);
 });
 
 test("says, accessibly, when the browser keeps the audio paused after Resume", async ({ page }) => {
@@ -810,14 +866,17 @@ function isScheduled(value: unknown): value is Scheduled {
  * Records, in the page, every call scheduling the gain of a Web Audio node `GainNode` built with a gain of 0
  * (the player's gain stage, and its mute), in `window.scheduled`; the text of the status at
  * each change, with the button's `aria-disabled`, cursor and opacity at that moment, joined
- * by `|`, in `window.statuses`; and the audio clock's time when the page closes a context, in
- * `window.closedAt`.
+ * by `|`, in `window.statuses`, and how many contexts the page had closed then, in
+ * `window.closesAtStatus`, each at the index of its status; and the audio clock's time when
+ * the page closes a context, in `window.closedAt`.
  */
 async function recordTheGain(page: Page): Promise<void> {
   await page.addInitScript(() => {
     const scheduled: { call: string; value: number; time: number }[] = [];
     const statuses: string[] = [];
     const closedAt: number[] = [];
+    const closesAtStatus: number[] = [];
+    Reflect.set(window, "closesAtStatus", closesAtStatus);
     Reflect.set(window, "scheduled", scheduled);
     Reflect.set(window, "statuses", statuses);
     Reflect.set(window, "closedAt", closedAt);
@@ -884,6 +943,7 @@ async function recordTheGain(page: Page): Promise<void> {
       if (status !== null && button !== null) {
         const style = getComputedStyle(button);
         statuses.push([status.textContent, button.getAttribute("aria-disabled"), style.cursor, style.opacity].join("|"));
+        closesAtStatus.push(closedAt.length);
       }
     }).observe(document, { subtree: true, childList: true, characterData: true });
   });
@@ -893,7 +953,7 @@ async function recordTheGain(page: Page): Promise<void> {
  * The list {@link recordTheGain} (or, under `said` and `noticed`, {@link recordTheLiveRegion})
  * recorded in the page under `name`.
  */
-async function recorded(page: Page, name: "scheduled" | "statuses" | "closedAt" | "said" | "noticed"): Promise<readonly unknown[]> {
+async function recorded(page: Page, name: "scheduled" | "statuses" | "closesAtStatus" | "closedAt" | "said" | "noticed"): Promise<readonly unknown[]> {
   const value = await page.evaluate((key): unknown => Reflect.get(window, key), name);
   if (!Array.isArray(value)) {
     throw new Error(`no ${name} recorded: the init script did not run`);
@@ -919,12 +979,31 @@ async function clockNow(page: Page): Promise<number> {
 }
 
 /**
- * Whether each engine closes a context whose audio clock has not moved yet when asked to:
- * Playwright's WebKit may leave it running, its close pending (`spec/limitations.md`, "A
- * context closed before its clock moved, in WebKit", seen in runs of the cancel below), so
- * a cancel there is proven by the close it asks for, not by the context's state.
+ * Whether each engine, on each platform, closes a context whose audio clock has not moved
+ * yet when asked to: Playwright's WebKit on macOS may leave it running, its close pending
+ * (`spec/limitations.md`, "A context closed before its clock moved, in WebKit", seen
+ * 2026-12-08 in runs of the cancel below), so a cancel there is proven by the close it asks
+ * for, not by the context's state. Every pair has its row, so that a platform added has
+ * one: on Linux, where CI runs, WebKit had not been observed before this row, and the
+ * cancel holds it to closing.
  */
-const CLOSES_UNRENDERED: Readonly<Record<Engine, boolean>> = { chromium: true, firefox: true, webkit: false };
+const CLOSES_UNRENDERED: Readonly<Record<`${Engine} on ${Platform}`, boolean>> = {
+  "chromium on darwin": true,
+  "chromium on linux": true,
+  "firefox on darwin": true,
+  "firefox on linux": true,
+  "webkit on darwin": false,
+  "webkit on linux": true,
+};
+
+/** Whether `browserName` closes an unrendered context on the platform running the tests ({@link CLOSES_UNRENDERED}); fails on a platform with no row, asking to record it. */
+function closesUnrendered(browserName: Engine): boolean {
+  const row = Object.entries(CLOSES_UNRENDERED).find(([pair]) => pair === `${browserName} on ${process.platform}`);
+  if (row === undefined) {
+    throw new Error(`no row for ${browserName} on ${process.platform} in CLOSES_UNRENDERED: record whether it closes a context whose clock has not moved`);
+  }
+  return row[1];
+}
 
 test("cancels a start: it closes its context at once, and never plays it", async ({ page, browserName }) => {
   await trackAudio(page);
@@ -946,7 +1025,7 @@ test("cancels a start: it closes its context at once, and never plays it", async
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("status")).toHaveText("Stopped");
   await expect.poll(() => closes(page)).toHaveLength(1);
-  if (CLOSES_UNRENDERED[browserName]) {
+  if (closesUnrendered(browserName)) {
     await expect.poll(() => page.evaluate((): unknown => Reflect.get(Object(Reflect.get(window, "audio")), "state"))).toBe("closed");
   }
   release();
@@ -1109,6 +1188,10 @@ test("fails while playing by fading out, then closing the context, saying so at 
   });
   await expect(page.getByRole("status")).toHaveText("Failed");
   await expect(page.getByRole("alert")).toHaveText(explain("engine"));
+  // Said at once: "Failed" was first shown before any context closed.
+  const statuses = await recorded(page, "statuses");
+  const failedAt = statuses.findIndex((each) => typeof each === "string" && each.startsWith("Failed|"));
+  expect([failedAt >= 0, (await recorded(page, "closesAtStatus"))[failedAt]]).toStrictEqual([true, 0]);
   const [, , , cancelOut, setOut, rampOut] = await scheduledCalls(page);
   expect([cancelOut?.call, setOut?.call, setOut?.value, rampOut?.call, rampOut?.value]).toStrictEqual(["cancel", "set", 0.25, "ramp", 0]);
   await expect.poll(() => closes(page)).toHaveLength(1);
@@ -1292,7 +1375,7 @@ test("declares its Content Security Policy and breaks none of it while playing",
   await page.goto("./?muted");
   await expect(page.locator('meta[http-equiv="Content-Security-Policy"]')).toHaveAttribute("content", CSP);
   await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByTestId("frequency")).toHaveText("440.0 Hz");
+  await expect(page.getByTestId("frequency")).toHaveText(SINE_HERTZ);
   await page.getByRole("button", { name: "Stop" }).click();
   await expect(page.getByRole("status")).toHaveText("Stopped");
   const violations = (): Promise<unknown> => page.evaluate((): unknown => Reflect.get(window, "violations"));
@@ -1342,7 +1425,7 @@ test("refuses a string given to a sink of HTML, under Trusted Types, and lets te
 test("gives the oscilloscope one backing pixel per device pixel", async ({ page }) => {
   await page.goto("./?muted");
   await page.getByRole("button", { name: "Start" }).click();
-  await expect(page.getByTestId("frequency")).toHaveText("440.0 Hz");
+  await expect(page.getByTestId("frequency")).toHaveText(SINE_HERTZ);
   const canvas = page.getByRole("img", { name: "Waveform of the engine output" });
   const size = (): Promise<{ width: number; expected: number }> =>
     canvas.evaluate((element) => {
@@ -1394,14 +1477,14 @@ test("keeps the colors of the oscilloscope and the square in forced colors (high
 });
 
 for (const rate of SAMPLE_RATES) {
-  test(`plays the 440 Hz sine on a device at ${String(rate)} Hz`, async ({ page }) => {
+  test(`plays the ${String(SINE_FREQUENCY)} Hz sine on a device at ${String(rate)} Hz`, async ({ page }) => {
     await trackAudio(page, rate);
     await page.goto("./?muted");
     await page.getByRole("button", { name: "Start" }).click();
     await expect(page.getByTestId("rate")).toHaveText(`${String(rate)} Hz`);
     await expectLimitedPeak(page);
-    // Measured only up to a twentieth of the rate: not at 8 kHz, where 440 Hz is above 400 Hz.
-    await expect(page.getByTestId("frequency")).toHaveText(440 <= rate * MAX_FREQUENCY_RATIO ? "440.0 Hz" : "—");
+    // Measured only up to a twentieth of the rate: not at 8 kHz, where the sine is above 400 Hz.
+    await expect(page.getByTestId("frequency")).toHaveText(SINE_FREQUENCY <= rate * MAX_FREQUENCY_RATIO ? SINE_HERTZ : "—");
   });
 }
 

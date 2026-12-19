@@ -13,7 +13,7 @@ import { backingStore, drawScope, type ScopeCanvas } from "./draw.ts";
 import { failure } from "./failure.ts";
 import type { PlayerState, Signal } from "./player.ts";
 import { NONE, formatFrequency, formatPeak, formatRate } from "./readout.ts";
-import { scopeScene } from "./scope.ts";
+import { peak, scopeScene } from "./scope.ts";
 
 /** Width of the canvas, in pixels (the page scales it). */
 export const WIDTH = 900;
@@ -108,6 +108,20 @@ function screenDensity(): number {
 }
 
 /**
+ * Gives `canvas` the exact sample peak of `current`, the samples it draws, linear, as
+ * `data-peak` (none without samples): the shown level is rounded to a tenth of a decibel,
+ * and a test bounding the peak needs the value itself. Written outside React, at every
+ * repaint, without a render, like the drawing.
+ */
+function setPeak(canvas: HTMLCanvasElement, current: Signal | undefined): void {
+  if (current === undefined || current.samples.length === 0) {
+    canvas.removeAttribute("data-peak");
+  } else {
+    canvas.setAttribute("data-peak", String(peak(current.samples)));
+  }
+}
+
+/**
  * Draws `current` (nothing: the grid only) on `canvas` through `drawing`, with one backing
  * pixel per device pixel for the size the canvas has now. The backing store is resized
  * only when that changes (resizing clears the canvas); the height follows the width.
@@ -156,6 +170,7 @@ export function Oscilloscope({ sound, signal, context = context2d, schedule = an
         if (drawing !== null) {
           paint(canvas, drawing, current, density());
         }
+        setPeak(canvas, current);
         setFrequency(formatFrequency(current));
         setLevel(formatPeak(current));
         setRate(formatRate(current));
@@ -164,6 +179,7 @@ export function Oscilloscope({ sound, signal, context = context2d, schedule = an
         failed = true;
         const detail = failure(error);
         console.error(`${STOPPED_LOGGED}${detail}`);
+        setPeak(canvas, undefined);
         setFrequency(NONE);
         setLevel(NONE);
         setRate(NONE);

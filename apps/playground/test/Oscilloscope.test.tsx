@@ -118,11 +118,12 @@ describe("Oscilloscope", () => {
     density = 3;
     tick();
     expect(canvas).toMatchObject({ width: 3 * WIDTH, height: 3 * HEIGHT });
-    // At the same density, the canvas is left alone (resizing would clear it).
+    // At the same density, the canvas is left alone (resizing would clear it): its size is
+    // observed, since the repaint also sets its `data-peak`.
     const resized: string[] = [];
     new MutationObserver((records) => {
       records.forEach((record) => resized.push(String(record.attributeName)));
-    }).observe(canvas, { attributes: true });
+    }).observe(canvas, { attributeFilter: ["width", "height"] });
     tick();
     await Promise.resolve();
     expect(resized).toStrictEqual([]);
@@ -246,6 +247,39 @@ describe("Oscilloscope", () => {
     expect([logged.mock.calls, scheduled()]).toStrictEqual([[[`${STOPPED_LOGGED}TypeError: not a signal`]], 0]);
   });
 
+  test("gives the canvas the exact linear peak of what it draws at every repaint, none without samples or once stopped", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { schedule, tick } = manual();
+    // 0.8913 is no tenth of a decibel: its binary32 value, written whole.
+    let current: Signal | undefined = { samples: new Float32Array([0.25, -0.8913, 0.5]), rate: 4000 };
+    let throws = false;
+    const signal = (): Signal | undefined => {
+      if (throws) {
+        throw new Error("no samples");
+      }
+      return current;
+    };
+    render(<Oscilloscope sound="playing" signal={signal} context={() => null} schedule={schedule} />);
+    const cell = screen.getByRole("img");
+    expect(cell.dataset["peak"]).toBeUndefined();
+    act(tick);
+    expect([cell.dataset["peak"], screen.getByTestId("peak").textContent]).toStrictEqual([String(Math.fround(0.8913)), "-1.0 dBFS"]);
+    current = { samples: new Float32Array(), rate: 4000 };
+    act(tick);
+    expect(cell.dataset["peak"]).toBeUndefined();
+    current = { samples: new Float32Array([-2]), rate: 4000 };
+    act(tick);
+    expect(cell.dataset["peak"]).toBe("2");
+    current = undefined;
+    act(tick);
+    expect(cell.dataset["peak"]).toBeUndefined();
+    current = { samples: new Float32Array([0.5]), rate: 4000 };
+    act(tick);
+    throws = true;
+    act(tick);
+    expect(cell.dataset["peak"]).toBeUndefined();
+  });
+
   test("shows four periods and part of a fifth of the played sine", () => {
     expect(WINDOW_SECONDS).toBe(0.01);
     expect(Math.floor(WINDOW_SECONDS * sineFrequency())).toBe(4);
@@ -306,7 +340,7 @@ describe("the texts of each state", () => {
     // Running: the note of the state, the live region present and empty.
     const { unmount } = render(<Oscilloscope sound={sound} signal={() => undefined} context={() => null} schedule={schedule} />);
     const status = screen.getByTestId("scope-status");
-    expect([screen.getByRole("img").nextElementSibling?.nextElementSibling?.textContent, status.getAttribute("aria-live"), status.textContent]).toStrictEqual([running, "polite", ""]);
+    expect([screen.getByRole("img").nextElementSibling?.nextElementSibling?.textContent, status.getAttribute("aria-live"), status.textContent, screen.queryByRole("group")]).toStrictEqual([running, "polite", "", null]);
     unmount();
     // Stopped by a failing drawing: the note says so, and the message says what the sound does, in the live region, styled as a failure.
     render(

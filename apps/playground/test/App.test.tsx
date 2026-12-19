@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, expect, test, vi } from "vitest";
 import type { Replaced, SubnormalArithmetic } from "@poyetik/audio-wasm/web";
-import { App, BUTTON_LABELS, FLUSHING, grouped, REFUSED, REPLACED, replacedNotice } from "../src/App.tsx";
+import { App, BUTTON_LABELS, FAILURE_DETAILS, FLUSHING, grouped, REFUSED, REPLACED, replacedNotice } from "../src/App.tsx";
 import { sineFrequency } from "../src/sine.ts";
 import { explain, type AudioFrame, type Failure, type Missing, type Player, type PlayerState, type Signal } from "../src/player.ts";
 import { stoppedMessage } from "../src/Oscilloscope.tsx";
@@ -114,6 +114,14 @@ class FakePlayer implements Player {
       });
     });
   }
+}
+
+/**
+ * The disclosure of the sound's failure, found by its summary, not as the page's only group:
+ * the oscilloscope may show one of its own.
+ */
+function soundDetails(): HTMLElement | null {
+  return screen.queryAllByRole("group").find((group) => group.querySelector("summary")?.textContent === FAILURE_DETAILS) ?? null;
 }
 
 /** The single button of the page; throws when there is none or several. */
@@ -246,14 +254,14 @@ test("explains a failure next to the button, and describes the button with it; t
   expect(alert.textContent).toBe(explain("load"));
   expect(alert.id).toBe("player-alert");
   expect(button().getAttribute("aria-describedby")).toBe(alert.id);
-  const details = screen.getByRole("group");
-  expect(details.tagName).toBe("DETAILS");
-  expect(details.hasAttribute("open")).toBe(false);
-  expect(details.textContent).toBe("Details of the sound's failureError: cannot load the engine from engine.wasm (HTTP 404)");
+  const details = soundDetails();
+  expect(details?.tagName).toBe("DETAILS");
+  expect(details?.hasAttribute("open")).toBe(false);
+  expect(details?.textContent).toBe("Details of the sound's failureError: cannot load the engine from engine.wasm (HTTP 404)");
   expect(alert.textContent).not.toContain("HTTP 404");
   player.become({ kind: "starting" });
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.queryByRole("group")).toBeNull();
+  expect(soundDetails()).toBeNull();
   expect(button().hasAttribute("aria-describedby")).toBe(false);
 });
 
@@ -263,7 +271,7 @@ test("explains on load what the browser lacks, with no way to start", () => {
   render(<App player={player} images={UNLOADED} frequency={sineFrequency()} />);
   expect(screen.getByRole("alert").textContent).toBe(explain("secure-context"));
   expect(button().getAttribute("aria-disabled")).toBe("true");
-  expect(screen.queryByRole("group")).toBeNull();
+  expect(soundDetails()).toBeNull();
   expect(click()).toStrictEqual([]);
   expect(player.calls).toStrictEqual([]);
 });
@@ -599,7 +607,7 @@ test.each(Object.values(EVERY_STATE).flat())("is accessible in %o", async (state
   player.become(state);
   expect(await audit()).toStrictEqual({ violations: [], incomplete: UNDECIDED });
   // A failure also shows its detail on demand: audited open too.
-  const details = screen.queryByRole("group");
+  const details = soundDetails();
   expect(details !== null).toBe(state.kind === "failed");
   if (details instanceof HTMLDetailsElement) {
     details.open = true;
