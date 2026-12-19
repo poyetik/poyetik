@@ -100,7 +100,8 @@ shared with other work.
   levels; `validate` alone, 7,384 and 40,590. In release, about 600 bytes a level of an expression
   and 1,748 a link. Each of those levels is one expression of naga's tree; `+ - / %` and an
   assignment by an operator, which may hold two (a splat naga inserts under the operation), count
-  two levels, so that no level counts more than one expression of its tree. So the 64 KiB a level of
+  two levels, so that no level counts more than one expression of its tree (every level the scan
+  counts is listed in `Depth`'s doc). So the 64 KiB a level of
   `STACK_PER_LEVEL` is 2.5 times an expression's level and 6.4 times a link's four levels in a debug
   build (each rounded down to a tenth), declarations and braces not measured, and an expression at
   the depth's limit inside a chain at its own needs 1.82 times less than the depth's stack. Not

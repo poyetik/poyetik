@@ -848,10 +848,30 @@ fn holds_a_matrix_built_by_elements_to_its_counts() {
     // the WGSL proof suite found that naga 30.0.2 builds a column level under a matrix built
     // from its elements, which the scan did not count, so that its tree passed the bound its
     // counts gave (4 past 3, and 7 past 6 nested in a determinant).
+    // The fifth deep review of the WGSL proof suite found the same column level under a
+    // name `alias` declares for a matrix type (its finding M1): naga resolves the name to the
+    // matrix, the scan read it as any word, so that the tree passed the bound (4 past 3, 7 past
+    // 5, 19 past 14 six deep, and 7 past 6 in the module's own arena). An alias may be used
+    // before its declaration, and name another alias.
+    let mut nested = "x".to_owned();
+    for _ in 0..6_u32 {
+        nested = format!("determinant(M({nested}, x, x, x))");
+    }
+    let six = format!("alias M = mat2x2f;\nfn f(x: f32) -> f32 {{ return {nested}; }}");
     for source in [
         "fn f() { var v = 1.0; let m = mat2x2(v, v, v, v); }",
         "fn f(x: f32) -> f32 { return determinant(mat2x2(determinant(mat2x2(x, x, x, x)), x, x, \
          x)); }",
+        "alias M = mat2x2f;\nfn f() { var v = 1.0; let m = M(v, v, v, v); }",
+        "alias M = mat2x2f;\nfn f(x: f32) -> f32 { return determinant(M(determinant(M(x, x, x, \
+         x)), x, x, x)); }",
+        "fn f(x: f32) -> f32 { return determinant(M(determinant(M(x, x, x, x)), x, x, x)); }\nalias \
+         M = mat2x2f;",
+        "alias N = M;\nalias M = mat2x2<f32>;\nfn f(x: f32) -> f32 { return \
+         determinant(N(determinant(N(x, x, x, x)), x, x, x)); }",
+        "alias M = mat2x2f;\noverride p: f32 = 1.0;\noverride o: f32 = \
+         determinant(M(determinant(M(p, p, p, p)), p, p, p));\n",
+        &six,
     ] {
         assert_eq!(
             super::naga_held_within(source, Depth::MOST, Breadth::DEFAULT).map(|(_, held)| held),

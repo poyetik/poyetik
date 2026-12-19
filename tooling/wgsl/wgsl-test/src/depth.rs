@@ -6,20 +6,21 @@
 //! loop into a tree as deep as the chain; a chain of `else if`, folded into nested `if`s no
 //! brace counts; a chain of declarations each using the next, and types nested by
 //! declarations or by inference. Past the stack of the thread, the process aborts. This scan
-//! reads the source's tokens once, with no recursion, and refuses a source past a depth, so
+//! reads the source's tokens twice, with no recursion, and refuses a source past a depth, so
 //! that naga never meets one (finding C6 of the first deep review of WGSL block 1 (#46)).
 //!
 //! Every level naga 30.0.2's tree of an expression holds above its leaves is a level the scan
-//! counts (an operator, `+ - / %` and an assignment by an operator two, an index two, a bracket), a
-//! name a `let` gives read as a leaf; every chain of `else if` is at most the chain count long and
-//! every walk of declarations at most the declaration count deep, whatever follows: a source within
-//! them may be refused for less, never accepted for more. The scan reads WGSL's tokens as naga
-//! 30.0.2 reads them (its blanks, its line breaks, its nested block comments, its words, `_` or an
-//! `XID_Start` character then `XID_Continue` ones, read with the `unicode-ident` naga uses, numbers
-//! never past naga's), and a count goes down only where naga's tree returns. Two laws over
-//! generated sources hold it: to a model of naga's recursion
+//! counts, as [`Depth`] lists them, a name a `let` gives read as a leaf; every chain of `else if`
+//! is at most the chain count long and every walk of declarations at most the declaration count
+//! deep, whatever follows: a source within them may be refused for less, never accepted for more.
+//! The scan reads WGSL's tokens as naga 30.0.2 reads them (its blanks, its line breaks, its nested
+//! block comments, its words, `_` or an `XID_Start` character then `XID_Continue` ones, read with
+//! the `unicode-ident` naga uses, numbers never past naga's), and a count goes down only where
+//! naga's tree returns. Two laws over generated sources hold it: to a model of naga's recursion
 //! (`never_counts_less_than_naga_recurses_whatever_the_source`), and to naga's own lowered tree
 //! (`never_counts_less_than_naga_lowers_whatever_the_source`).
+
+use alloc::collections::BTreeSet;
 
 #[cfg(test)]
 #[path = "depth_tests.rs"]
@@ -29,11 +30,12 @@ mod tests;
 ///
 /// Its expressions at most this deep, an operator, a prefix, a postfix and a bracket one level
 /// each, `+ - / %` and an assignment by an operator two (the operation and the splat naga may
-/// insert under it), an index two (a load of an access); its chains of `else if` at most a quarter
-/// of it, its declarations and type constructors at most this many in all. So that a small depth
-/// refuses ordinary shaders too: below 4 levels any `else if`, and below 5 a kernel binding a
-/// storage array (`var<storage, read_write> o: array<u32>`) and writing to it, its templates and
-/// its index (two levels, a load of an access in naga's tree) counted.
+/// insert under it), an index two (a load of an access), a matrix type's word or a name `alias`
+/// declares one (the column vectors naga builds of a matrix given its elements); its chains of
+/// `else if` at most a quarter of it, its declarations and type constructors at most this many in
+/// all. So that a small depth refuses ordinary shaders too: below 4 levels any `else if`, and below
+/// 5 a kernel binding a storage array (`var<storage, read_write> o: array<u32>`) and writing to it,
+/// its templates and its index (two levels, a load of an access in naga's tree) counted.
 ///
 /// naga reads a source on a stack of 64 KiB a level it reaches, at least 2 MiB: the levels of its
 /// deepest expression, of its longest chain of `else if`, of its braces and of its declarations,
@@ -346,25 +348,18 @@ pub(crate) struct Counted {
     pub(crate) declared: u32,
 }
 
-/// Checks `source` within `depth` and `breadth`, in one pass with no recursion, and returns
-/// what it counted of it ([`Counted`]).
+/// Checks `source` within `depth` and `breadth`, in two passes with no recursion, and returns
+/// what it counted of it ([`Counted`]): the first gathers the names `alias` declares
+/// ([`aliases`]), the second counts.
 ///
 /// # Errors
 ///
 /// Returns where the first limit is passed.
 pub(crate) fn counted(source: &str, depth: u32, breadth: Breadth) -> Result<Counted, Deep> {
-    let mut counts = Counts::new(depth);
+    let mut counts = Counts::new(depth, aliases(source));
     let mut spread = Spread::new(breadth);
-    let mut rest = source;
-    let tokens = core::iter::from_fn(|| {
-        let (token, at, after) = next_token(source, rest)?;
-        rest = after;
-        Some((token, at))
-    });
     let mut previous = None;
-    // Every token holds a byte at least, so a source has no more tokens than bytes: the
-    // bound ends the scan by construction, whatever the reading of a token does.
-    for (token, at) in tokens.take(source.len()) {
+    for (token, at) in tokens(source) {
         counts.read(token, at, previous)?;
         spread.read(token, at)?;
         previous = Some(token);
@@ -374,6 +369,38 @@ pub(crate) fn counted(source: &str, depth: u32, breadth: Breadth) -> Result<Coun
         expression: counts.most.expression,
         declared: counts.declared,
     })
+}
+
+/// The tokens of `source`, each with the byte it starts at, as naga 30.0.2's lexer reads them.
+///
+/// Every token holds a byte at least, so a source has no more tokens than bytes: the bound
+/// ends a scan by construction, whatever the reading of a token does.
+fn tokens(source: &str) -> impl Iterator<Item = (Token<'_>, usize)> {
+    let mut rest = source;
+    core::iter::from_fn(move || {
+        let (token, at, after) = next_token(source, rest)?;
+        rest = after;
+        Some((token, at))
+    })
+    .take(source.len())
+}
+
+/// The names `alias` declares in `source`, wherever they are declared: a name may be used
+/// before its declaration, and an alias may name another, which only a pass over the whole
+/// source sees. Each is read as a matrix type's word ([`is_matrix`]), whatever type it names,
+/// so that the scan never counts less than naga builds under a matrix an alias names (finding
+/// M1 of the fifth deep review of the WGSL proof suite): a name of another type counts a
+/// level more than naga builds, the side a count may err on.
+fn aliases(source: &str) -> BTreeSet<&str> {
+    let mut names = BTreeSet::new();
+    let mut previous = None;
+    for (token, _) in tokens(source) {
+        if let (Some(Token::Word("alias")), Token::Word(name)) = (previous, token) {
+            let _ = names.insert(name);
+        }
+        previous = Some(token);
+    }
+    names
 }
 
 /// Whether `count` of `construct` is within `limit`, at byte `at`.
@@ -590,7 +617,10 @@ impl Bracket {
 /// The depths counted so far. A count goes down at four return points only, each where
 /// naga's tree returns: a bracket closed, an argument ended by a comma outside any template
 /// list, a statement ended, a chain of `else if` ended.
-struct Counts {
+struct Counts<'source> {
+    /// The names `alias` declares in the source ([`aliases`]), each counted as a matrix
+    /// type's word.
+    aliases: BTreeSet<&'source str>,
     /// The deepest expression allowed.
     depth: u32,
     /// The longest chain of `else if` allowed.
@@ -626,10 +656,11 @@ struct Most {
     braces: u32,
 }
 
-impl Counts {
-    /// Nothing counted yet, under `depth`.
-    fn new(depth: u32) -> Self {
+impl<'source> Counts<'source> {
+    /// Nothing counted yet, under `depth`, the names `aliases` read as matrix types' words.
+    fn new(depth: u32, aliases: BTreeSet<&'source str>) -> Self {
         Self {
+            aliases,
             depth,
             else_ifs: links_within(depth),
             top: Bracket::default(),
@@ -742,8 +773,9 @@ impl Counts {
             // A matrix type's word: naga 30.0.2 lowers a matrix built from its elements to a
             // matrix of column vectors (its `front/wgsl/lower/construction.rs`), a level no
             // token pays for, counted here whatever follows, so that a matrix built from its
-            // columns, or the type named alone, counts one more than naga builds.
-            Token::Word(word) if is_matrix(word) => self.level(at),
+            // columns, or the type named alone, counts one more than naga builds. A name an
+            // alias declares counts as one ([`aliases`]).
+            Token::Word(word) if is_matrix(word) || self.aliases.contains(word) => self.level(at),
             Token::Word(word) if DECLARING.contains(&word) => {
                 self.declared = self.declared.saturating_add(1);
                 limited(Construct::Declarations, self.declared, self.depth, at)

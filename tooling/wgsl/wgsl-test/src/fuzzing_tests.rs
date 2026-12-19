@@ -338,6 +338,11 @@ fn measures_every_seed_of_the_validate_target() {
             "xid-word.wgsl",
             include_str!("../tests/fixtures/xid-word.wgsl"),
         ),
+        (
+            "matrix-elements.wgsl",
+            include_str!("../tests/fixtures/matrix-elements.wgsl"),
+        ),
+        ("valid.wgsl", include_str!("../tests/fixtures/valid.wgsl")),
     ] {
         assert_eq!(
             validate_holds(seed.as_bytes()),

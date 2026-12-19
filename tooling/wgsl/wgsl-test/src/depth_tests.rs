@@ -1821,7 +1821,8 @@ fn lowered_expression(choices: &mut Choices, budget: usize, lets: &[&str]) -> St
         // past the room the bound leaves a load from two on. Reduced to a scalar again through
         // a comparison, which no value overflows.
         10 => {
-            let matrix = choices.of(&["mat2x2", "mat2x2f", "mat2x2<f32>"]);
+            // `M` and `N` names `alias` declares ([`LAW_ALIASES`]), `N` through `M`.
+            let matrix = choices.of(&["mat2x2", "mat2x2f", "mat2x2<f32>", "M", "N"]);
             let mut nested = format!("f32({})", lowered_expression(choices, below, lets));
             for _ in 0..=choices.below(4) {
                 nested = format!("determinant({matrix}({nested}, 1.0, 1.0, 1.0))");
@@ -1951,7 +1952,7 @@ fn naga_law() -> (Reached, Vec<String>) {
     let mut reached = Reached::default();
     let mut failures = Vec::new();
     let names = ["k0", "k1", "k2"];
-    for _ in 0..400_u32 {
+    for drawn in 0..400_u32 {
         // A quarter shallow, with no `let` and no assignment by an operator, so that a load or
         // a copy, not a deep expression, decides how far naga's tree passes the scan's count.
         let shallow = choices.below(4) == 0;
@@ -2008,8 +2009,21 @@ fn naga_law() -> (Reached, Vec<String>) {
         } else {
             ""
         };
-        let source = law_source(&format!("{globals}{constant}"), &lets, &expression);
+        // The aliases declared after the function in every other source, used before their
+        // declaration there.
+        let aliases_after = drawn % 2 == 1;
+        let source = law_source(
+            &format!("{globals}{constant}"),
+            &lets,
+            &expression,
+            aliases_after,
+        );
         reached.read(&body, &written, &expression, reads_a_let, nesting);
+        let aliased = ["determinant(M(", "determinant(N("]
+            .iter()
+            .any(|used| body.contains(used));
+        tally(&mut reached.aliased, aliased && !aliases_after);
+        tally(&mut reached.aliased_after, aliased && aliases_after);
         let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
         let height = crate::height::of(&module);
         match counted(&source, Depth::MOST.levels(), Breadth::MOST) {
@@ -2085,6 +2099,10 @@ struct Reached {
     matrices: u32,
     /// With three or more of them.
     matrices_nested: u32,
+    /// Building one through a name `alias` declares before the function.
+    aliased: u32,
+    /// Through one declared after it.
+    aliased_after: u32,
     /// Reading constants of nested structs at module scope.
     seen_through: u32,
     /// Whose functions' tree passes the scan's deepest count and one.
@@ -2148,6 +2166,8 @@ impl Reached {
                 && self.assigned >= 50
                 && self.matrices >= 50
                 && self.matrices_nested >= 20
+                && self.aliased >= 60
+                && self.aliased_after >= 60
                 && self.seen_through >= 50
                 // Sources whose tree passes the scan's deepest count and one, the old bound:
                 // the law reaches the room the bound leaves a load and a copy.
@@ -2161,7 +2181,7 @@ impl Reached {
              {} with a let reading another, {} with a < after such a word, \
              {} reading a variable, {} a constant, {} a splat, {} \
              assigning by an operator, {} a matrix built from its elements, \
-             {} three or more, \
+             {} three or more, {} through an alias before the function, {} after it, \
              {} a module-scope read of nested structs, {} past the scan's \
              count and one, {} a module-scope tree past it, {} a function's tree at the \
              bound held, {} refused under the depth naga's tree needs",
@@ -2176,6 +2196,8 @@ impl Reached {
             self.assigned,
             self.matrices,
             self.matrices_nested,
+            self.aliased,
+            self.aliased_after,
             self.seen_through,
             self.at_bound,
             self.globals_past,
@@ -2268,14 +2290,25 @@ fn never_measures_a_chain_past_its_source_s_bound() {
 
 /// A source of the naga-height law: `declared` at module scope after a storage binding, then
 /// a function of the words its expressions read, holding an array, a reference to it, a
-/// variable `v`, `lets` and returning `expression`.
-fn law_source(declared: &str, lets: &str, expression: &str) -> String {
+/// variable `v`, `lets` and returning `expression`; [`LAW_ALIASES`] before `declared`, or
+/// after the function where `aliases_after`.
+fn law_source(declared: &str, lets: &str, expression: &str, aliases_after: bool) -> String {
+    let (before, after) = if aliases_after {
+        ("", LAW_ALIASES)
+    } else {
+        (LAW_ALIASES, "")
+    };
     format!(
-        "{STORAGE}{declared}\
+        "{STORAGE}{before}{declared}\
          fn f(\u{2118}: u32, e\u{301}: u32, a\u{203f}b: u32, x: u32) -> u32 {{\n\
-         var l: array<u32, 4>;\nlet p = &l;\nvar v = 1u;\n{lets}return {expression};\n}}\n"
+         var l: array<u32, 4>;\nlet p = &l;\nvar v = 1u;\n{lets}return {expression};\n}}\n{after}"
     )
 }
+
+/// The names of matrix types the laws' sources declare with `alias`, `N` naming `M` before
+/// `M` is declared: naga resolves both to the matrix (finding M1 of the fifth deep review of the
+/// WGSL proof suite).
+const LAW_ALIASES: &str = "alias N = M;\nalias M = mat2x2f;\n";
 
 /// A chain of `if` along `else` branches [`drawn_chain`] draws, and what it holds.
 struct Drawn {
@@ -2373,6 +2406,47 @@ fn counts_a_matrix_built_by_elements_as_the_column_level_naga_builds() {
 }
 
 #[test]
+fn counts_a_name_alias_declares_as_a_matrix_type_s_word() {
+    // Finding M1 of the fifth deep review of the WGSL proof suite: naga 30.0.2 resolves a
+    // name `alias` declares to its type, and builds the column level under a matrix built from
+    // its elements whatever spells it. Every name `alias` declares counts as a matrix type's
+    // word, whatever it names, declared before its use or after it, or naming another alias;
+    // a word that is no alias's name, or only near one, counts none. Each use stands in
+    // parentheses, three levels with the word's, so that it is deeper than any declaration
+    // (the name and the type it names, two at most).
+    let expression = |source: &str| {
+        counted(source, Depth::MOST.levels(), Breadth::MOST).map(|counted| counted.expression)
+    };
+    for (source, expected) in [
+        ("fn f(x: f32) { let m = (mat2x2(x, x, x, x)); }", 3),
+        (
+            "alias M = mat2x2f;\nfn f(x: f32) { let m = (M(x, x, x, x)); }",
+            3,
+        ),
+        (
+            "fn f(x: f32) { let m = (M(x, x, x, x)); }\nalias M = mat2x2f;",
+            3,
+        ),
+        (
+            "alias N = M;\nalias M = mat2x2f;\nfn f(x: f32) { let m = (N(x, x, x, x)); }",
+            3,
+        ),
+        ("alias U = u32;\nfn f(x: u32) { let m = (U(x)); }", 3),
+        ("fn f(x: f32) { let m = (M(x, x, x, x)); }", 2),
+        (
+            "alias M = mat2x2f;\nfn f(x: f32) { let m = (Ma(x, x, x, x)); }",
+            2,
+        ),
+        (
+            "alias M = mat2x2f;\nfn f(x: f32) { let alias_m = x; let m = (alias_m(x)); }",
+            2,
+        ),
+    ] {
+        assert_eq!(expression(source), Ok(expected), "{source}");
+    }
+}
+
+#[test]
 fn gives_validation_s_verdict_on_every_source_the_laws_draw_and_the_corpus() {
     // Finding C4b-14 of the fourth deep review of the WGSL proof suite: measuring naga's tree
     // of a source gives the verdict validating it gives, refusals compared whole, over the
@@ -2383,6 +2457,7 @@ fn gives_validation_s_verdict_on_every_source_the_laws_draw_and_the_corpus() {
         include_str!("../tests/fixtures/endless.wgsl"),
         include_str!("../tests/fixtures/invalid.wgsl"),
         include_str!("../tests/fixtures/let-chain.wgsl"),
+        include_str!("../tests/fixtures/matrix-elements.wgsl"),
         include_str!("../tests/fixtures/nested-index.wgsl"),
         include_str!("../tests/fixtures/valid.wgsl"),
         include_str!("../tests/fixtures/xid-word.wgsl"),
@@ -2399,7 +2474,7 @@ fn gives_validation_s_verdict_on_every_source_the_laws_draw_and_the_corpus() {
             .map(|(_, source)| source),
     );
     let mut choices = Choices(0x6a09_e667_f3bc_c908);
-    for _ in 0..200_u32 {
+    for drawn in 0..200_u32 {
         let budget = 1 + choices.below(12);
         let written = lowered_expression(&mut choices, budget, &[]);
         let expression = spaced(&mut choices, &written);
@@ -2407,6 +2482,7 @@ fn gives_validation_s_verdict_on_every_source_the_laws_draw_and_the_corpus() {
             "const w = vec4(vec3(vec2(1, 2), 3), 4);\n",
             "",
             &expression,
+            drawn % 2 == 1,
         ));
         let chain = drawn_chain(&mut choices).chain;
         sources.push(format!("fn f(p: bool, q: bool) {{ {chain} }}"));
