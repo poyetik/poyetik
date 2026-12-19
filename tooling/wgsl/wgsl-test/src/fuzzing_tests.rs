@@ -309,3 +309,44 @@ fn refuses_a_chain_its_derived_depth_does_not_pay_for() {
     let data = format!("{source}{}", " ".repeat(68 - source.len()));
     assert_eq!(validate_holds(data.as_bytes()), Ok(Held::Refused));
 }
+
+#[test]
+fn measures_every_seed_of_the_validate_target() {
+    // The targeted review of the fixes of the fourth deep review of the WGSL proof suite
+    // found the seeds read by the binary alone: each is measured by the target's oracle, and
+    // the chains seed holds each form of chain it names, its chain of `if` and its `else`
+    // blocks derived by hand: 5 `if` (`if p`, `else if q`, `if p && q` and `if p || q` each
+    // in an `else` block, and the short-circuit of the innermost, which naga lowers to an
+    // `if`); 6 `else` read as blocks, the 3 of its code and the 3 words `else` of its leading
+    // comment, which `else_blocks`, reading the text alone, counts too.
+    let chains = include_str!("../tests/fixtures/chains.wgsl");
+    for (name, seed) in [
+        ("chains.wgsl", chains),
+        (
+            "let-chain.wgsl",
+            include_str!("../tests/fixtures/let-chain.wgsl"),
+        ),
+        (
+            "nested-index.wgsl",
+            include_str!("../tests/fixtures/nested-index.wgsl"),
+        ),
+        (
+            "xid-word.wgsl",
+            include_str!("../tests/fixtures/xid-word.wgsl"),
+        ),
+    ] {
+        assert_eq!(
+            validate_holds(seed.as_bytes()),
+            Ok(Held::Measured),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        (
+            crate::naga_height(chains).map(crate::NagaHeight::if_chain),
+            else_blocks(chains)
+        ),
+        (Ok(5), 6),
+        "the chains seed's chain of `if` and its `else` blocks"
+    );
+}

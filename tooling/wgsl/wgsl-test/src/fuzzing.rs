@@ -19,8 +19,11 @@ const DEPTHS: u32 = 64;
 /// The largest breadth tried, as small for the same reason.
 const BREADTHS: u32 = 4_096;
 
-/// What the `validate` target held of an input: what it could check of it, so that a run that
-/// checked nothing is told from one that held all.
+/// What the `validate` target held of an input: what it could check of it.
+///
+/// The crate's tests tell an input that checked nothing from one that held all, every seed
+/// of the target held to [`Held::Measured`]; a fuzz run reads only whether an input broke the
+/// target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Held {
