@@ -1599,7 +1599,7 @@
           "done": false
         },
         {
-          "title": "Read a review's bare finding ids (M46, G4) in commit messages when a qualifying word stands beside them",
+          "title": "Read a review's bare finding ids (M46, G4) in commit messages when a qualifying word stands beside them, and read a review named \"the catch-up review of …\", with or without an ordinal (\"the fifth catch-up review of …\"), as a review named in full, as a deep review is, so that the commits of main that cite such a review stay accepted; the gate's doc names both forms. Done with #24 step 296, which teaches the gate every kind of review named in full",
           "done": false
         },
         {
@@ -1815,7 +1815,7 @@
           "done": false
         },
         {
-          "title": "Teach the commit-citation gate every kind of review named in full, whatever its kind (`<ordinal> deep review`, `<ordinal> light review`, `<ordinal> catch-up review`): its findings resolved as a deep review's are, the qualified form the first time a commit cites that review, then its short ids (L1-2), a short id of a review the message has not qualified refused, and a D<n> id cited after such a review's name read as that review's finding, not a bare decision. The citation rule in CLAUDE.md names every kind of review in the same words, and the gate's fixtures hold each form, qualified and bare, refused and accepted, with the two messages that met it.",
+          "title": "Teach the commit-citation gate every kind of review named in full, whatever its kind (`<ordinal> deep review`, `<ordinal> light review`, `[<ordinal>] catch-up review`): its findings resolved as a deep review's are, the qualified form the first time a commit cites that review, then its short ids (L1-2), a short id of a review the message has not qualified refused, and a D<n> id cited after such a review's name read as that review's finding, not a bare decision. The citation rule in CLAUDE.md names every kind of review in the same words, and the gate's fixtures hold each form, qualified and bare, refused and accepted, with the two messages that met it. Done with #24 step 242, which reads the same catch-up name and bare ids beside a qualifying word",
           "done": false
         },
         {
