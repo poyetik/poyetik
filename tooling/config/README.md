@@ -15,7 +15,7 @@
 | `imports.ts` | `testCodeRule`, the policy's own rule `poyetik/test-code-imports`: code that is no test code (`TEST_FILES`, and the runners' configurations, `RUNNER_CONFIGS`) opens no test code, by any literal module reference a bundler or a runtime follows, read on the TypeScript compiler's syntax tree, a subpath import (`#…`) refused whatever it names |
 | `inferred.ts` | `inferredRule`, the policy's own rule `poyetik/inferred-type-parameters`: a type parameter of an exported function, or of a public method of an exported class, is carried by a required argument, read on the TypeScript compiler's syntax tree, within the limits the header of `inferred.ts` states, each with its roadmap step |
 | `gates.ts` | `citations`, `uncited` and `unmatched`: the rules of `CLAUDE.md` the lint messages cite, and the reviewed patterns a test still matches, measured and mutated here |
-| `test/policy/` | The lint fixtures, linted by glob in every folder: one or more per lint rule, each refused by its rule alone, and fixtures that break none (`clean.ts`, and the near misses each rule must let pass); `ts/` holds a module driver's code (`MODULE_DRIVERS`) |
+| `test/policy/` | The lint fixtures, linted by glob in every folder: one or more per lint rule, each refused by exactly the rules it breaks, and fixtures that break none (`clean.ts`, and the near misses each rule must let pass); `ts/` holds a module driver's code (`MODULE_DRIVERS`) |
 | `test/compiler/` | One fixture per strict compiler setting, each breaking it |
 | `test/linted.test.ts` | Every tracked TypeScript or JavaScript file of the repository is linted by its package's configuration, but for a reviewed list, each with what proves it instead |
 

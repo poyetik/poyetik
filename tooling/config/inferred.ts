@@ -10,9 +10,9 @@
 // It reads the functions a file exports by their declaration, by a list of its own or as its
 // default, and the public methods of the classes it exports so; a variable by its declared
 // function type or call signatures, else by its initializer, a function or an alias of a
-// function or variable the file declares. It does not resolve a type or a function by a name
-// the file does not declare as one (a variable typed `Loader`, an alias of an import: #24
-// step 306). It does not read yet a
+// function or variable the file declares. It does not resolve a named type (a variable typed
+// `Loader`, even one the file declares) nor an alias of an import (#24 step 306). It does not
+// read yet a
 // class's own type parameters, which its constructor's arguments carry, its properties
 // holding a function, or a class a constant holds (#24 step 208); and it finds a parameter by
 // its name, through a nested signature or a mapped type that declares the same name, counts

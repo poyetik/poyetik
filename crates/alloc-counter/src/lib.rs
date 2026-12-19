@@ -6,8 +6,8 @@
 //! and `dealloc` all go through the system allocator, which may take a lock, so freeing
 //! memory on the audio thread is as forbidden as allocating it.
 //!
-//! A crate of its own, and the only `unsafe` code of the test bench: implementing
-//! `GlobalAlloc` is unsafe by definition. Every operation is delegated unchanged to the
+//! A crate of its own, and, with `fpenv`'s control register, the only `unsafe` code of the
+//! library's test crates: implementing `GlobalAlloc` is unsafe by definition. Every operation is delegated unchanged to the
 //! system allocator. Its tests run under Miri in `cargo xtask check`.
 
 #![expect(
