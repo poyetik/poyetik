@@ -1928,10 +1928,28 @@ fn nested_indices(expression: &str) -> u32 {
 /// initializer reads, and blanks and comments,
 /// some holding characters no word holds, between every two tokens (findings L4-1, L4-6 and L4-12
 /// of the light review of that review's fixes), each counted so that the law cannot pass by never
-/// reaching it. Planted, the old word rule (`char::is_alphanumeric` to start and continue a word)
-/// fails it, which the light review found it could not.
+/// reaching it. The scan refuses each source one and two levels under the depth naga's tree of it
+/// needs. Its sources are valid, so that it cannot tell a scan reading fewer words than naga's
+/// lexer, which counts the same where no template list follows the word it misses: every `<`
+/// after a word with a `>` naga would close a template list with is a parse error after a word
+/// of the source (`char::is_alphanumeric` to start and continue a word passes it, probed
+/// 2026-12-19). The words themselves are held where they are read
+/// (`reads_every_word_naga_reads_however_it_is_written`).
 #[test]
 fn never_counts_less_than_naga_lowers_whatever_the_source() {
+    let (reached, failures) = naga_law();
+    reached.assert_reached();
+    let shown: Vec<&String> = failures.iter().take(3).collect();
+    assert_eq!(
+        failures.len(),
+        0,
+        "{} failures, the first: {shown:#?}",
+        failures.len()
+    );
+}
+
+/// Runs the naga-height law over its seeded sources: what they reached, and every failure.
+fn naga_law() -> (Reached, Vec<String>) {
     let mut choices = Choices(0x2545_f491_4f6c_dd1d);
     let mut reached = Reached::default();
     let mut failures = Vec::new();
@@ -1941,16 +1959,16 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         // a copy, not a deep expression, decides how far naga's tree passes the scan's count.
         let shallow = choices.below(4) == 0;
         let budget = if shallow {
-            1 + choices.below(2)
+            choices.below(2).saturating_add(1)
         } else {
-            3 + choices.below(12)
+            choices.below(12).saturating_add(3)
         };
         let mut lets = String::new();
         let mut reads_a_let = false;
         let count = if shallow {
             0
         } else {
-            choices.below(names.len() + 1)
+            choices.below(names.len().saturating_add(1))
         };
         for (index, name) in names.iter().enumerate().take(count) {
             let before = &names[..index];
@@ -1963,7 +1981,7 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         if !shallow && choices.below(2) == 0 {
             let value = lowered_expression(&mut choices, budget, &names[..count]);
             writeln!(lets, "v += {value};").expect("written");
-            reached.assigned += 1;
+            tally(&mut reached.assigned, true);
         }
         // Up to seven: the storage binding's template lists count 4 levels of one statement,
         // so that four products of loads or more, 6 tall or more, reach the functions' bound
@@ -1982,7 +2000,7 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
         let nesting = if choices.below(2) == 0 {
             0
         } else {
-            1 + choices.below(6)
+            choices.below(6).saturating_add(1)
         };
         let globals = nested_structs(nesting);
         let body = format!("{lets}{expression}");
@@ -1994,51 +2012,54 @@ fn never_counts_less_than_naga_lowers_whatever_the_source() {
             ""
         };
         let source = law_source(&format!("{globals}{constant}"), &lets, &expression);
-        reached.chained += u32::from(reads_a_let);
-        reached.loaded += u32::from(
-            body.split(|character: char| !character.is_ascii_alphanumeric())
-                .any(|word| word == "v"),
-        );
-        reached.copied += u32::from(body.contains("w[x]"));
-        reached.splat += u32::from(body.contains("dot("));
-        reached.matrices += u32::from(body.contains("determinant("));
-        reached.matrices_nested += u32::from(body.matches("determinant(").count() >= 3);
-        reached.seen_through += u32::from(nesting > 1);
+        reached.read(&body, &written, &expression, reads_a_let, nesting);
         let module = naga::front::wgsl::parse_str(&source).expect("a source naga lowers");
         let height = crate::height::of(&module);
-        reached.indices += u32::from(expression.contains('['));
-        reached.nested += u32::from(nested_indices(&expression) > 1);
-        reached.templated += u32::from(
-            ["\u{2118} <", "e\u{301} <", "a\u{203f}b <"]
-                .iter()
-                .any(|word| written.contains(word)),
-        );
-        reached.words += u32::from(!expression.is_ascii());
         match counted(&source, Depth::MOST.levels(), Breadth::MOST) {
             Ok(counted) => {
                 if let Err(past) = crate::height::held(height, counted) {
                     failures.push(format!("{past}: {source:?}"));
                 }
-                reached.at_bound += u32::from(height.tallest_expression() > counted.expression + 1);
-                reached.globals_past += u32::from(height.globals() > counted.expression + 1);
+                // The depth naga's tree needs of the scan's count, the bound read backwards:
+                // refused one and two levels under it.
+                let needs = height
+                    .tallest_expression()
+                    .saturating_sub(height.values().max(2));
+                for under in [1_u32, 2] {
+                    let depth = needs.saturating_sub(under);
+                    if depth > 0 && super::counted(&source, depth, Breadth::MOST).is_ok() {
+                        failures.push(format!(
+                            "{needs} levels naga's tree needs, accepted at {depth}: {source:?}"
+                        ));
+                    }
+                }
+                tally(&mut reached.refused_below, needs > 2);
+                tally(
+                    &mut reached.at_bound,
+                    height.tallest_expression() > counted.expression.saturating_add(1),
+                );
+                tally(
+                    &mut reached.globals_past,
+                    height.globals() > counted.expression.saturating_add(1),
+                );
                 // The functions' bound `held` holds, written here from the contract. The
                 // module's own cannot be reached: its tree stands at most one above its
                 // tallest value, and every source's function holds an expression.
                 let values = height.values();
-                reached.functions_at_bound +=
-                    u32::from(height.tallest_expression() == counted.expression + values.max(2));
+                tally(
+                    &mut reached.functions_at_bound,
+                    height.tallest_expression() == counted.expression.saturating_add(values.max(2)),
+                );
             }
             Err(deep) => failures.push(format!("refused at the most depth, {deep:?}: {source:?}")),
         }
     }
-    reached.assert_reached();
-    let shown: Vec<&String> = failures.iter().take(3).collect();
-    assert_eq!(
-        failures.len(),
-        0,
-        "{} failures, the first: {shown:#?}",
-        failures.len()
-    );
+    (reached, failures)
+}
+
+/// Counts one more in `slot` when `reached` holds.
+fn tally(slot: &mut u32, reached: bool) {
+    *slot = slot.saturating_add(u32::from(reached));
 }
 
 /// What the naga-height law's sources reached, each counted so that the law cannot pass by
@@ -2075,9 +2096,47 @@ struct Reached {
     globals_past: u32,
     /// Whose functions' tree stands exactly at its bound.
     functions_at_bound: u32,
+    /// Refused one and two levels under the depth naga's tree needs, more than 2.
+    refused_below: u32,
 }
 
 impl Reached {
+    /// Counts what the text of a source reached: its `body` of `let`s and expression, the
+    /// expression as `written` and as spaced (`expression`), whether a `let` reads another,
+    /// and how deep its structs nest.
+    fn read(
+        &mut self,
+        body: &str,
+        written: &str,
+        expression: &str,
+        reads_a_let: bool,
+        nesting: usize,
+    ) {
+        tally(&mut self.chained, reads_a_let);
+        tally(
+            &mut self.loaded,
+            body.split(|character: char| !character.is_ascii_alphanumeric())
+                .any(|word| word == "v"),
+        );
+        tally(&mut self.copied, body.contains("w[x]"));
+        tally(&mut self.splat, body.contains("dot("));
+        tally(&mut self.matrices, body.contains("determinant("));
+        tally(
+            &mut self.matrices_nested,
+            body.matches("determinant(").count() >= 3,
+        );
+        tally(&mut self.seen_through, nesting > 1);
+        tally(&mut self.indices, expression.contains('['));
+        tally(&mut self.nested, nested_indices(expression) > 1);
+        tally(
+            &mut self.templated,
+            ["\u{2118} <", "e\u{301} <", "a\u{203f}b <"]
+                .iter()
+                .any(|word| written.contains(word)),
+        );
+        tally(&mut self.words, !expression.is_ascii());
+    }
+
     /// Asserts that the law reached each case it was written for.
     fn assert_reached(&self) {
         assert!(
@@ -2099,7 +2158,8 @@ impl Reached {
                 // And sources whose module-scope tree passes it: the room the values give it.
                 && self.globals_past >= 5
                 // And sources at each bound exactly, so that a bound one lower fails the law.
-                && self.functions_at_bound >= 5,
+                && self.functions_at_bound >= 5
+                && self.refused_below >= 100,
             "reached: {} with an index, {} nested, {} with a word naga reads, \
              {} with a let reading another, {} with a < after such a word, \
              {} reading a variable, {} a constant, {} a splat, {} \
@@ -2107,7 +2167,7 @@ impl Reached {
              {} three or more, \
              {} a module-scope read of nested structs, {} past the scan's \
              count and one, {} a module-scope tree past it, {} a function's tree at the \
-             bound held",
+             bound held, {} refused under the depth naga's tree needs",
             self.indices,
             self.nested,
             self.words,
@@ -2122,7 +2182,8 @@ impl Reached {
             self.seen_through,
             self.at_bound,
             self.globals_past,
-            self.functions_at_bound
+            self.functions_at_bound,
+            self.refused_below
         );
     }
 }
