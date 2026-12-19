@@ -282,7 +282,9 @@ describe("Oscilloscope", () => {
 
   test("shows four periods and part of a fifth of the played sine", () => {
     expect(WINDOW_SECONDS).toBe(0.01);
-    expect(Math.floor(WINDOW_SECONDS * sineFrequency())).toBe(4);
+    const periods = WINDOW_SECONDS * sineFrequency();
+    // Four whole periods, and a part of a fifth that is more than none.
+    expect([Math.floor(periods), periods % 1 > 0]).toStrictEqual([4, true]);
     expect(WIDTH / HEIGHT).toBe(3);
   });
 });

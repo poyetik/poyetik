@@ -315,9 +315,11 @@ describe("scopeScene", () => {
     // Every period up to 75 ms (85 ms of history, 10 ms shown) finds a crossing, and the
     // trace, shifted by the fraction of a sample, is the sine starting at phase 0 at the
     // left edge. The crossing comes from the line through two samples h radians apart (h is `radiansPerSample`),
-    // which misplaces the zero of a sine by up to h³/16 radians (measured over the matrix
-    // at 64 phases: at most half of the h³/8 allowed), plus the binary32 rounding of the
-    // samples (2^-24): never the whole sample of jitter of an integer trigger.
+    // which misplaces the zero of a sine by at most √3 h³ / 108 radians to third order
+    // (`scope.ts`, MIN_SPAN_SECONDS), a regime these frequencies leave (h reaches π/2 at a
+    // quarter of the rate); h³/8 is allowed over both regimes, held here at 64 phases of
+    // each frequency at every rate, plus the binary32 rounding of the samples (2^-24):
+    // never the whole sample of jitter of an integer trigger.
     for (const rate of SAMPLE_RATES) {
       const count = Math.round(HISTORY_SECONDS * rate);
       const shown = Math.round(WINDOW_SECONDS * rate);
@@ -325,7 +327,7 @@ describe("scopeScene", () => {
       for (const hertz of [13.4, 440, 5000].filter((candidate) => candidate <= rate / 4)) {
         const radiansPerSample = (2 * Math.PI * hertz) / rate;
         const bound = 135 * (radiansPerSample ** 3 / 8 + 2 ** -24);
-        for (const phase of [0, 1, 2.5, 4, 5.5]) {
+        for (const phase of Array.from({ length: 64 }, (_empty, index) => (2 * Math.PI * index) / 64)) {
           const { trace } = scopeScene(sine(hertz, rate, count, phase), shown, 900, 300);
           expect(trace).toHaveLength(shown);
           for (const point of trace) {

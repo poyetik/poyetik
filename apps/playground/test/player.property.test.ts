@@ -7,7 +7,7 @@ import type * as Web from "@poyetik/audio-wasm/web";
 import type { LoadedPatch } from "@poyetik/audio-wasm/web";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { SINE_440 } from "../src/sine.ts";
-import { CLOCK_POLL_MS, EnginePlayer } from "../src/player.ts";
+import { CLOCK_POLL_MS, EnginePlayer, type PlayerState } from "../src/player.ts";
 import { FakeContext, WASM, flush, lastContext, log, playerOptions, resetFakes, workletNode } from "./fakes.ts";
 import { random } from "./random.ts";
 
@@ -82,11 +82,31 @@ const EVENTS = [
   "poll",
 ] as const;
 
-/** Every kind of state the player may be in. */
-const KINDS: readonly string[] = ["stopped", "starting", "playing", "suspended", "resuming", "stopping", "failed"];
+/**
+ * Each kind of state, by whether the player holds a session in it (`live`, its context
+ * open), holds none (`idle`), or never reaches it in this law (`never`: the environment
+ * lacks nothing). A record: a new kind does not compile without its row, nor a misspelt one.
+ */
+const ROLE: Readonly<Record<PlayerState["kind"], "live" | "idle" | "never">> = {
+  stopped: "idle",
+  starting: "live",
+  playing: "live",
+  suspended: "live",
+  resuming: "live",
+  stopping: "live",
+  failed: "idle",
+  unsupported: "never",
+};
+
+/** Every kind of state the player may be in here. */
+const KINDS: readonly string[] = Object.entries(ROLE)
+  .filter(([, role]) => role !== "never")
+  .map(([kind]) => kind);
 
 /** The kinds of state in which the player holds a session, whose context is open. */
-const LIVE_KINDS: readonly string[] = ["starting", "playing", "suspended", "resuming", "stopping"];
+const LIVE_KINDS: readonly string[] = Object.entries(ROLE)
+  .filter(([, role]) => role === "live")
+  .map(([kind]) => kind);
 
 /** Lets `turns` turns of the event loop pass. */
 async function turns(count: number): Promise<void> {
@@ -144,6 +164,8 @@ async function explore(events: readonly Event[], latency: number): Promise<strin
    * not running, until that context runs again: a resume the browser refused.
    */
   let refusedBy: FakeContext | undefined;
+  /** The contexts of sessions that failed: only these may stay open once a later one exists, while they fade out. */
+  const failedContexts = new Set<FakeContext>();
   /** The user asks to resume: a refusal is recorded once the resume settles. */
   const resume = (): Promise<void> => {
     const asked = lastContext();
@@ -160,7 +182,8 @@ async function explore(events: readonly Event[], latency: number): Promise<strin
    * last one, and only while the player is not idle. Before that, a failed session's context
    * fades out, open, until the clock reaches the fade's end or the context stops running: a
    * load failing while the world drains fades out after that round's clock moved, and its
-   * end comes with the next round's. And
+   * end comes with the next round's; so before it, every older context still open is one
+   * whose session failed. And
    * a resume is said refused exactly while the browser does not run the context after
    * refusing it: never while it runs, always while a refusal holds.
    */
@@ -178,6 +201,12 @@ async function explore(events: readonly Event[], latency: number): Promise<strin
     if (current.kind === "suspended" && refusedBy !== undefined) {
       expect(current.refused).toBe(true);
     }
+    // At every event: an older context still open is one whose session failed, fading out;
+    // a stopped or cancelled session's context is closed before the next start.
+    if (kind === "failed" && live !== undefined) {
+      failedContexts.add(live);
+    }
+    expect(FakeContext.created.slice(0, -1).filter((context) => context.state !== "closed" && !failedContexts.has(context))).toStrictEqual([]);
     const states = FakeContext.created.map((context) => context.state);
     if (drained) {
       expect(states.slice(0, -1).filter((state) => state !== "closed")).toStrictEqual([]);
