@@ -375,3 +375,36 @@ describe("frequency above its domain", () => {
     ]);
   });
 });
+
+describe("samples that are no finite number", () => {
+  test("cross nowhere when no number, cross where the finite side is when infinite, and give a crossing of no number from minus infinity", () => {
+    expect(risingCrossings(new Float32Array([Number.NaN, -1, 1, Number.NaN, 1]))).toStrictEqual([1.5]);
+    expect(risingCrossings(new Float32Array([-1, Number.POSITIVE_INFINITY, -1, Number.POSITIVE_INFINITY]))).toStrictEqual([0, 2]);
+    expect(risingCrossings(new Float32Array([Number.NEGATIVE_INFINITY, 1, -1, 1, -1, 1, -1, 1]))).toStrictEqual([Number.NaN, 2.5, 4.5, 6.5]);
+  });
+
+  test("measure no frequency when the first or the last crossing is no number", () => {
+    const first = new Float32Array([Number.NEGATIVE_INFINITY, 1, -1, 1, -1, 1, -1, 1]);
+    expect([crossingSpan(first), frequency(first, 100)]).toStrictEqual([{ periods: 3, span: Number.NaN }, undefined]);
+    const last = new Float32Array([-1, 1, -1, 1, -1, 1, Number.NEGATIVE_INFINITY, 1]);
+    expect([crossingSpan(last), frequency(last, 100)]).toStrictEqual([{ periods: 3, span: Number.NaN }, undefined]);
+    // Between them, a crossing of no number counts as one, and the span runs from the first to the last.
+    expect(crossingSpan(new Float32Array([-1, 1, -1, 1, Number.NEGATIVE_INFINITY, 1, -1, 1]))).toStrictEqual({ periods: 3, span: 6 });
+  });
+
+  test("leave a crossing of no number out of the scene, and draw a sample of no number at no height", () => {
+    expect(scopeScene(new Float32Array([Number.NEGATIVE_INFINITY, 1, -1, 1, -1, 1]), 2, 10, 20)).toStrictEqual({
+      width: 10,
+      height: 20,
+      grid: [1, 10, 19],
+      trace: [
+        { x: 5, y: 1 },
+        { x: 15, y: 19 },
+      ],
+    });
+    expect(scopeScene(new Float32Array([Number.NaN, 1]), 2, 10, 20).trace).toStrictEqual([
+      { x: 0, y: Number.NaN },
+      { x: 10, y: 1 },
+    ]);
+  });
+});

@@ -102,9 +102,12 @@ export const MIN_SPAN_SECONDS = 1 / 250;
  * {@link MIN_SPAN_SECONDS}, tested over the rates of the test matrix). Above that ratio,
  * outside the regime of small `h` the third-order bound needs, the error is far larger (at
  * 19 kHz and 48 kHz, `h` 2.49 rad a sample, up to 1.24 Hz over the page's history,
- * `HISTORY_SECONDS`, the worst of 64 phases, tested; it grows with the length, 1.36 Hz over
- * 4096 samples, measured 2026-12-19): undefined. A rate that is not a finite positive number
- * measures nothing.
+ * `HISTORY_SECONDS`, the worst of 64 phases, tested; it grows with the length): undefined. A
+ * rate that is not a finite positive number measures nothing. A sample that is no number
+ * crosses nowhere, and an infinite one where its finite neighbor is; minus infinity before a
+ * positive sample gives a crossing of no number, which voids the measurement when it is the
+ * first or the last, and is counted as a crossing between them (tested). The engine's output
+ * holds no such sample (its property tests).
  */
 export function frequency(samples: Float32Array, rate: number): number | undefined {
   if (!(Number.isFinite(rate) && rate > 0)) {
