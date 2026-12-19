@@ -17,6 +17,7 @@ The Rust engine in the browser: a 440 Hz sine with an on/off button and a live o
 | `src/patch.ts` | The frequency of a patch's oscillator, read from the patch, and the output stage the playground plays through |
 | `src/history.ts` | The most recent samples of a signal, in a ring of fixed size: nothing allocated per render quantum |
 | `src/readout.ts` | Measurements shown as text, readable by people and by the end-to-end tests |
+| `src/fade.ts` | The fades of the output stage's gain the player schedules, free of any import so that the end-to-end fade test runs them in each browser |
 | `src/settings.ts` | The playground's settings: the gain before the speakers, the duration the oscilloscope keeps |
 | `src/fetch.ts` | The one place that calls `fetch`, so that no response is read before its status is checked |
 | `src/wasm-bytes.ts` | Tells downloaded WebAssembly bytes apart, for the square and the sound alike: no module (a download that failed) or a module this browser cannot compile |

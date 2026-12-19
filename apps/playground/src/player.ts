@@ -8,6 +8,7 @@
  */
 
 import { addProcessors, createEngineNode, loadPatch, tap, type Replaced, type SubnormalArithmetic, type Tap } from "@poyetik/audio-wasm/web";
+import { fallOn, levelAt, riseOn, type Rise, SILENT } from "./fade.ts";
 import { RENDER_QUANTUM, audioTime, frameAt } from "./audio-clock.ts";
 import type { Cause } from "./cause.ts";
 import { failure } from "./failure.ts";
@@ -290,23 +291,6 @@ function pause(milliseconds: number): Promise<void> {
 class SessionEnded extends Error {}
 
 /**
- * A fade in of the output stage's gain, as the session scheduled it on the audio clock: from
- * silence at time `start` to `level` at time `end` (seconds of the context's clock), linear,
- * then `level` held.
- */
-interface Rise {
-  /** When the fade in starts, from silence. */
-  readonly start: number;
-  /** When it reaches `level`: `start` or later. */
-  readonly end: number;
-  /** The level it reaches, then holds. */
-  readonly level: number;
-}
-
-/** The gain of a new session, or of one silenced: silent, from the start of its clock. */
-const SILENT: Rise = { start: 0, end: 0, level: 0 };
-
-/**
  * One audio context, from start to close. The session owns its lifetime: every wait on
  * the browser (a download, the engine, the audio clock) ends with the session, so that
  * nothing the player does can wait for an event a closed or frozen context never sends.
@@ -416,10 +400,7 @@ class Session {
    * records it for {@link Session.level}.
    */
   fadeIn(rise: Rise): void {
-    const { gain } = this.gain;
-    gain.cancelScheduledValues(rise.start);
-    gain.setValueAtTime(0, rise.start);
-    gain.linearRampToValueAtTime(rise.level, rise.end);
+    riseOn(this.gain.gain, rise);
     this.#rise = rise;
   }
 
@@ -430,10 +411,7 @@ class Session {
    * again, and it records none.
    */
   fadeOut(start: number, end: number): void {
-    const { gain } = this.gain;
-    gain.cancelScheduledValues(start);
-    gain.setValueAtTime(this.level(start), start);
-    gain.linearRampToValueAtTime(0, end);
+    fallOn(this.gain.gain, start, this.level(start), end);
   }
 
   /**
@@ -442,8 +420,7 @@ class Session {
    * lags the audio thread (and reads no number in WebKit right after a ramp is scheduled).
    */
   level(time: number): number {
-    const { start, end, level } = this.#rise;
-    return time >= end ? level : level * ((time - start) / (end - start));
+    return levelAt(this.#rise, time);
   }
 
   /**

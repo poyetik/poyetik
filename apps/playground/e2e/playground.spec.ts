@@ -15,7 +15,8 @@ import { dashMeans, STOPPED_LOGGED, stoppedMessage } from "../src/Oscilloscope.t
 import { explain } from "../src/player.ts";
 import { MAX_FREQUENCY_RATIO } from "../src/scope.ts";
 import { COARSE_CLOCK_FROM, RENDER_QUANTUM, frameAt } from "../src/audio-clock.ts";
-import { SQUARE } from "../src/settings.ts";
+import { FADE, GAIN, SQUARE } from "../src/settings.ts";
+import { fallOn, levelAt, riseOn, type Rise } from "../src/fade.ts";
 import { CAUSE, DRAWN_BY, FAILED, FAILURE_DETAILS as SQUARE_DETAILS, LOGGED, SWEEPING, NAMES, REMEDY, STILL, UNPLAYABLE } from "../src/Square.tsx";
 import { LOCALES, SAMPLE_RATES, TIME_ZONES } from "../test/matrix.ts";
 import { LIVE_REGIONS } from "../test/live-regions.ts";
@@ -2133,4 +2134,119 @@ test("says once per start that the engine replaced invalid samples, the count be
   // Read at once: the recorder's microtask ran in the task that changed the region, before
   // the report was seen.
   expect(await recorded(page, "said")).toStrictEqual([...control, `r1:p3:${REPLACED}`, "r1:-:", `r1:p4:${REPLACED}`]);
+});
+
+/** The schedules of the fade test: the player's stops, and a cheat its measure must see. */
+type FadeSchedule = "stop after the fade in" | "stop during the fade in" | "stop during the fade in, from the full level";
+
+/** What one schedule rendered: the largest change from one sample to the next, the peak, the last sample and the level at the stop. */
+interface Faded {
+  /** The sample rate, in hertz. */
+  readonly rate: number;
+  /** The schedule rendered. */
+  readonly schedule: FadeSchedule;
+  /** The largest change from one sample to the next, the first from silence included. */
+  readonly largest: number;
+  /** The largest sample. */
+  readonly peak: number;
+  /** The last sample. */
+  readonly last: number;
+  /** The level the stop falls from. */
+  readonly stopLevel: number;
+}
+
+/**
+ * Renders, on a blank page, a constant 1 through a gain the player's own fades drive
+ * (`rise`, `fall`, `at`: riseOn, fallOn and levelAt, their source given to the page), on an
+ * OfflineAudioContext at each of `rates`: the fade in at the start of the third render
+ * quantum, then the stop of each schedule, each scheduled where the clock is, at a render
+ * quantum the rendering is suspended at, as the player schedules it live. Without `suspend`,
+ * only the stop after the fade in, scheduled before rendering, where it schedules the same.
+ */
+async function renderFades(
+  args: { readonly rates: readonly number[]; readonly level: number; readonly fade: number; readonly quantum: number },
+  rise: (gain: AudioParam, rise: Rise) => void,
+  fall: (gain: AudioParam, start: number, from: number, end: number) => void,
+  at: (rise: Rise, time: number) => number,
+): Promise<Faded[]> {
+  const { rates, level, fade, quantum } = args;
+  const suspends = typeof OfflineAudioContext.prototype.suspend === "function";
+  const schedules: FadeSchedule[] = suspends ? ["stop after the fade in", "stop during the fade in", "stop during the fade in, from the full level"] : ["stop after the fade in"];
+  const results: Faded[] = [];
+  for (const rate of rates) {
+    for (const schedule of schedules) {
+      const quanta = (frames: number): number => Math.ceil(frames / quantum) * quantum;
+      const start = (2 * quantum) / rate;
+      const stop = schedule === "stop after the fade in" ? (quanta((start + fade) * rate) + 2 * quantum) / rate : start + (Math.max(1, Math.floor((0.4 * fade * rate) / quantum)) * quantum) / rate;
+      const context = new OfflineAudioContext(1, quanta((stop + fade) * rate) + 4 * quantum, rate);
+      const source = new ConstantSourceNode(context, { offset: 1 });
+      const gain = new GainNode(context, { gain: 0 });
+      source.connect(gain).connect(context.destination);
+      source.start();
+      const faded: Rise = { start, end: start + fade, level };
+      const stopLevel = schedule === "stop during the fade in, from the full level" ? level : at(faded, stop);
+      if (suspends) {
+        void context.suspend(start).then(async () => {
+          rise(gain.gain, faded);
+          await context.resume();
+        });
+        void context.suspend(stop).then(async () => {
+          fall(gain.gain, stop, stopLevel, stop + fade);
+          await context.resume();
+        });
+      } else {
+        rise(gain.gain, faded);
+        fall(gain.gain, stop, stopLevel, stop + fade);
+      }
+      const samples = (await context.startRendering()).getChannelData(0);
+      let largest = 0;
+      let peak = 0;
+      let previous = 0;
+      for (const sample of samples) {
+        largest = Math.max(largest, Math.abs(sample - previous));
+        peak = Math.max(peak, sample);
+        previous = sample;
+      }
+      results.push({ rate, schedule, largest, peak, last: previous, stopLevel });
+    }
+  }
+  return results;
+}
+
+/**
+ * Whether each engine's OfflineAudioContext can suspend its rendering (`suspend`), which the
+ * fade test needs to schedule a stop during the fade in as the player does live; Firefox
+ * cannot (observed 2026-12-19), so there only the stop after the fade in is measured, a
+ * limit `spec/limitations.md` records.
+ */
+const SUSPENDS: Readonly<Record<Engine, boolean>> = { chromium: true, firefox: false, webkit: true };
+
+test("fades in and out without a step, at every sample rate, as the player schedules its fades", async ({ page, browserName }) => {
+  const rates = [...SAMPLE_RATES];
+  const results = await page.evaluate<Faded[]>(
+    `(${Function.prototype.toString.call(renderFades)})(${JSON.stringify({ rates, level: GAIN, fade: FADE, quantum: RENDER_QUANTUM })}, ${Function.prototype.toString.call(riseOn)}, ${Function.prototype.toString.call(fallOn)}, ${Function.prototype.toString.call(levelAt)})`,
+  );
+  const schedules: FadeSchedule[] = SUSPENDS[browserName] ? ["stop after the fade in", "stop during the fade in", "stop during the fade in, from the full level"] : ["stop after the fade in"];
+  expect(results.map(({ rate, schedule }) => `${String(rate)} ${schedule}`)).toStrictEqual(rates.flatMap((rate) => schedules.map((schedule) => `${String(rate)} ${schedule}`)));
+  for (const { rate, schedule, largest, peak, last, stopLevel } of results) {
+    // A linear ramp to GAIN over FADE moves GAIN / (FADE × rate) a sample, and a fall from a
+    // lower level less. A browser evaluates a ramp in binary32: at worst incrementally, one
+    // rounding per sample accumulated over a render quantum and started afresh at the next
+    // (WebKit's steps pass one ramp step only at quantum boundaries, by up to 1.55e-7 at
+    // 22.05 kHz; Chromium's by up to 1.3e-8; measured 2026-12-19), each rounding at most half
+    // an ulp of a level at most GAIN, itself at most GAIN × 2^-24: RENDER_QUANTUM × GAIN ×
+    // 2^-24 a sample, twice that between two samples (3.8e-6). A step is any change past that
+    // bound: the cheat, a stop from the full level during the fade in, steps by the difference
+    // of the levels, at least 0.05 at every rate.
+    const bound = GAIN / (FADE * rate) + 2 * RENDER_QUANTUM * GAIN * 2 ** -24;
+    const at = `${String(rate)} Hz, ${schedule}`;
+    if (schedule === "stop during the fade in, from the full level") {
+      expect(largest, at).toBeGreaterThanOrEqual(GAIN - levelAt({ start: 0, end: FADE, level: GAIN }, Math.max(1, Math.floor((0.4 * FADE * rate) / RENDER_QUANTUM)) * (RENDER_QUANTUM / rate)) - bound);
+    } else {
+      expect(largest, at).toBeLessThanOrEqual(bound);
+    }
+    // The fade happened: it reached the level of its stop, and ended silent.
+    expect(Math.abs(peak - stopLevel), at).toBeLessThanOrEqual(bound);
+    expect(last, at).toBe(0);
+  }
 });

@@ -14,9 +14,13 @@ export const GAIN = 0.25;
 export const HISTORY_SECONDS = 0.085;
 
 /**
- * Duration of the fade in and out, in seconds: 20 ms. Starting or stopping a sine at full
- * level is a step, heard as a click; a linear ramp of 5 to 20 ms removes it, and 20 ms
- * spans a whole cycle down to 50 Hz while still feeling instantaneous.
+ * Duration of the fade in and out, in seconds: 20 ms, a whole cycle down to 50 Hz. Starting
+ * or stopping a sine at full level is a step, heard as a click; the fades ramp the gain
+ * linearly instead, so that it never steps: the end-to-end fade test renders the player's
+ * own fades in each browser at every sample rate and bounds every change from one sample to
+ * the next by one ramp step, GAIN / (FADE × rate), and the binary32 rounding it derives
+ * (Firefox measured without a stop during the fade in, spec/limitations.md). How short a
+ * fade is still heard as a click is not measured.
  */
 export const FADE = 0.02;
 
