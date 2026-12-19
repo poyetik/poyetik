@@ -210,7 +210,7 @@ fn refused_elsewhere(shader: &str, at: &str, stdout: &str) -> String {
         )
     };
     let remedy = if refused_for_its_tier(shader, stdout) {
-        "; fix its tier as wgsl-test's line says, or change its place in INVALID_SHADERS".to_owned()
+        "; fix its tier as wgsl-test's line says".to_owned()
     } else {
         format!("; make it invalid at {at} again, or change its place in INVALID_SHADERS")
     };

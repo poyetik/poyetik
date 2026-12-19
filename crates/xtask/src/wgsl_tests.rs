@@ -118,8 +118,7 @@ fn defers_to_wgsl_test_s_remedy_for_an_invalid_fixture_refused_for_its_tier() {
             format!(
                 "{invalid}: refused, but not by naga's validator at 5:12 alone, as \
                  INVALID_SHADERS lists it: wgsl-test wrote \"{invalid}: tier: no tier declared: \
-                 x\"; fix its tier as wgsl-test's line says, or change its place in \
-                 INVALID_SHADERS"
+                 x\"; fix its tier as wgsl-test's line says"
             ),
             "refused for declaring no tier (finding T7 of the review of the WGSL proof suite's proof tier (#46 step 46))",
         ),
@@ -130,8 +129,7 @@ fn defers_to_wgsl_test_s_remedy_for_an_invalid_fixture_refused_for_its_tier() {
             format!(
                 "{invalid}: refused, but not by naga's validator at 5:12 alone, as \
                  INVALID_SHADERS lists it: wgsl-test wrote \"{invalid}:2:1: tier: \"// tier: \
-                 x\" declares no tier: x\"; fix its tier as wgsl-test's line says, or change its \
-                 place in INVALID_SHADERS"
+                 x\" declares no tier: x\"; fix its tier as wgsl-test's line says"
             ),
             "refused for a malformed tier, at its place",
         ),
@@ -142,8 +140,7 @@ fn defers_to_wgsl_test_s_remedy_for_an_invalid_fixture_refused_for_its_tier() {
             format!(
                 "{invalid}: refused, but not by naga's validator at 5:12 alone, as \
                  INVALID_SHADERS lists it: wgsl-test wrote \"{invalid}:3:1: tier: a second tier \
-                 declared: declare one\"; fix its tier as wgsl-test's line says, or change its \
-                 place in INVALID_SHADERS"
+                 declared: declare one\"; fix its tier as wgsl-test's line says"
             ),
             "refused for a second tier, which no declaring would fix: wgsl-test's line alone \
              says the remedy (pass 4b of the fourth deep review of the WGSL proof suite's \
