@@ -23,8 +23,7 @@ const BREADTHS: u32 = 4_096;
 ///
 /// The crate's tests tell an input that checked nothing from one that held all, the seeds
 /// written for the target and `valid.wgsl` held to [`Held::Measured`] (every other tracked
-/// shader is a seed too, the renderer's refused within the small limits derived from their
-/// bytes); a fuzz run reads only whether an input broke the target.
+/// shader is a seed too); a fuzz run reads only whether an input broke the target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Held {
