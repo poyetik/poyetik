@@ -3150,14 +3150,14 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-26",
-      "updatedAt": "2026-12-08",
+      "updatedAt": "2026-12-20",
       "tasks": [
         {
           "title": "xtask runs the Windows job's part on Windows: the preflight accepts Windows for that part alone and refuses it for every other, and the tests of the GPU and WGSL workspaces run there (no Unix path such as /dev/null outside a test marked for Unix, each test that cannot run on Windows stated with its reason)",
           "done": true
         },
         {
-          "title": "The Windows job: the tests of wgsl-test and visual-gpu on WARP, the adapter and the DirectX 12 shader compiler named in its log, WARP's version the runner's or a pinned package chosen by a measured first run, every difference from the other adapters fixed or stated as an expected failure with its reason; each DirectX 12 claim of the docs then cites the job",
+          "title": "The Windows job: the tests of wgsl-test and visual-gpu on WARP, the adapter and the DirectX 12 shader compiler named in its log, WARP's version the runner's or a pinned package chosen by a measured first run, every difference from the other adapters fixed or stated as an expected failure with its reason; the job's timeout (WINDOWS_TIMEOUT) set from the time its first green run measures; each DirectX 12 claim of the docs then cites the job",
           "done": false
         },
         {
