@@ -81,6 +81,13 @@ jobs:
       matrix:
         # The parts read above: for a full check, those of `cargo xtask list --full --parts`
         # but the final one, exactly.
+        # A full run takes hours of wall time: the WGSL tools' mutants alone are four shards,
+        # mutation-wgsl-0 to mutation-wgsl-3, about 110 min each (measured from CI run
+        # 50621378855; crates/xtask/README.md, "CI's WGSL mutation parts"), and the matrix
+        # holds more jobs than run at once, so that the later ones wait for a slot. Two shards
+        # would leave a margin of 1.4 under a job's five hours, too little for the rate of the
+        # later files, unmeasured. Start a full run only for a branch ready to merge, and name
+        # the parts a debugging run needs.
         part: ${{ fromJSON(needs.parts.outputs.parts) }}
     # Every action is pinned to a full commit (the tag it was taken from is in the comment)
     # and every tool to an exact version: a moved tag or a new release of an action or a

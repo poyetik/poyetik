@@ -36,6 +36,55 @@ impl Shard {
     }
 }
 
+/// How many shards the WGSL tools workspace's mutants are split into in CI, each a part of
+/// its own ([`Part::WgslMutation`]): unsplit, they outran the five hours a CI job may last
+/// (the measurement and the count's reasons: "CI's WGSL mutation parts" in
+/// `crates/xtask/README.md`).
+pub(crate) const WGSL_MUTATION_SHARDS: usize = 4;
+
+/// One shard of the WGSL tools workspace's mutants: cargo-mutants' `--shard
+/// <index>/<WGSL_MUTATION_SHARDS>`.
+///
+/// Only [`WgslShard::all`] makes one, so that its index is always below
+/// `WGSL_MUTATION_SHARDS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WgslShard(usize);
+
+impl WgslShard {
+    /// Every shard, in order.
+    pub fn all() -> impl Iterator<Item = Self> {
+        (0..WGSL_MUTATION_SHARDS).map(Self)
+    }
+
+    /// Its index, from 0, as cargo-mutants counts.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+/// The cargo-mutants arguments that select the shard `index` of `count`, round-robin: as
+/// [`unsharded`] reads them on a command, and [`apart_shard`] in a scope.
+#[must_use]
+pub(crate) fn shard_scope(index: usize, count: usize) -> Vec<String> {
+    vec![
+        "--shard".to_owned(),
+        format!("{index}/{count}"),
+        "--sharding=round-robin".to_owned(),
+    ]
+}
+
+/// The shard's index and the count of shards a scope of a workspace apart's mutants selects,
+/// when it is exactly [`shard_scope`]'s arguments; `None` for any other scope.
+pub(crate) fn apart_shard(scope: &[String]) -> Option<(usize, usize)> {
+    let [_, value, _] = scope else {
+        return None;
+    };
+    let (index, count) = value.split_once('/')?;
+    let (index, count): (usize, usize) = (index.parse().ok()?, count.parse().ok()?);
+    (scope == shard_scope(index, count).as_slice()).then_some((index, count))
+}
+
 /// What a step needs prepared before it, done again in every part that needs it: the
 /// preparation is repeated, never the proof.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,9 +119,9 @@ pub enum Part {
     /// The mutants that are not split: the GPU workspace's, and the visual corpus's
     /// adequacy. A part of its own, so that no shard waits for them after its own mutants.
     VisualMutation,
-    /// The WGSL tools workspace's mutants, which are not split either: a part of its own, as
-    /// the GPU workspace's are ([`Part::VisualMutation`]).
-    WgslMutation,
+    /// One shard of the WGSL tools workspace's mutants (`WGSL_MUTATION_SHARDS`): parts of
+    /// their own, beside the root's shards, which they need nothing of.
+    WgslMutation(WgslShard),
     /// Miri on the unsafe code.
     Miri,
     /// The WGSL tools fuzzed, each target a budget of inputs.
@@ -106,7 +155,7 @@ impl Part {
             Self::Coverage => "coverage".to_owned(),
             Self::Mutation(shard) => format!("mutation-{}", shard.index()),
             Self::VisualMutation => "mutation-visual".to_owned(),
-            Self::WgslMutation => "mutation-wgsl".to_owned(),
+            Self::WgslMutation(shard) => format!("mutation-wgsl-{}", shard.index()),
             Self::Miri => "miri".to_owned(),
             Self::Fuzz => "fuzz".to_owned(),
             Self::Gates => "gates".to_owned(),
@@ -131,7 +180,7 @@ impl Part {
             | Self::Coverage
             | Self::Mutation(_)
             | Self::VisualMutation
-            | Self::WgslMutation
+            | Self::WgslMutation(_)
             | Self::Miri
             | Self::Fuzz
             | Self::Final
@@ -145,7 +194,8 @@ impl Part {
 pub fn full_parts() -> Vec<Part> {
     let mut parts = vec![Part::Rust, Part::Coverage];
     parts.extend(Shard::all().map(Part::Mutation));
-    parts.extend([Part::VisualMutation, Part::WgslMutation]);
+    parts.push(Part::VisualMutation);
+    parts.extend(WgslShard::all().map(Part::WgslMutation));
     parts.extend([Part::Miri, Part::Fuzz, Part::Gates]);
     for package in PACKAGES {
         parts.push(Part::Package(package));
@@ -181,12 +231,13 @@ pub fn apart_unviable_report(part: &str, workspace: ApartWorkspace) -> String {
     artifact_report(part, workspace.unviable_report())
 }
 
-/// The part that runs the mutants of the workspace apart `workspace`, which are not split.
+/// The parts that run the mutants of the workspace apart `workspace`, in order: the GPU
+/// workspace's whole, the WGSL tools' in shards.
 #[must_use]
-pub const fn apart_mutation(workspace: ApartWorkspace) -> Part {
+pub fn apart_mutation(workspace: ApartWorkspace) -> Vec<Part> {
     match workspace {
-        ApartWorkspace::Gpu => Part::VisualMutation,
-        ApartWorkspace::Wgsl => Part::WgslMutation,
+        ApartWorkspace::Gpu => vec![Part::VisualMutation],
+        ApartWorkspace::Wgsl => WgslShard::all().map(Part::WgslMutation).collect(),
     }
 }
 
@@ -203,10 +254,11 @@ fn final_reports() -> Vec<String> {
     let mut reports: Vec<String> = Shard::all()
         .map(|shard| shard_unviable_report(&Part::Mutation(shard).name()))
         .collect();
-    reports.extend(
-        ApartWorkspace::ALL
-            .map(|workspace| apart_unviable_report(&apart_mutation(workspace).name(), workspace)),
-    );
+    reports.extend(ApartWorkspace::ALL.into_iter().flat_map(|workspace| {
+        apart_mutation(workspace)
+            .into_iter()
+            .map(move |part| apart_unviable_report(&part.name(), workspace))
+    }));
     reports
 }
 
@@ -246,12 +298,14 @@ pub(crate) enum Role {
     Setup(Setup),
     /// That part only.
     Proof(Part),
-    /// Every shard ([`Part::Mutation`]) and the unsplit mutants ([`Part::VisualMutation`],
-    /// [`Part::WgslMutation`]):
-    /// the mutation report emptied.
+    /// Every shard ([`Part::Mutation`], [`Part::WgslMutation`]) and the unsplit mutants
+    /// ([`Part::VisualMutation`]): the mutation report emptied.
     EveryShard,
     /// Split among the shards: each runs its own mutants.
     Sharded,
+    /// Split among the shards of the WGSL tools workspace ([`Part::WgslMutation`]): each runs
+    /// its own mutants of that workspace apart.
+    ShardedApart,
     /// The final part, on what every shard found: the unviable-mutant gate.
     AcrossShards,
     /// Split among the halves of the package's mutation testing: its Stryker step, each half
@@ -273,9 +327,10 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
         .into_iter()
         .filter_map(|(role, step)| match (role, part) {
             (Role::Frame, _)
-            | (Role::EveryShard, Part::Mutation(_) | Part::VisualMutation | Part::WgslMutation) => {
-                Some(step)
-            }
+            | (
+                Role::EveryShard,
+                Part::Mutation(_) | Part::VisualMutation | Part::WgslMutation(_),
+            ) => Some(step),
             (Role::Setup(setup), _) => needs.contains(&setup).then_some(step),
             (Role::Proof(Part::Rust), Part::Windows) => {
                 windows_tests().contains(&step).then_some(step)
@@ -284,6 +339,17 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
             (Role::Sharded, Part::Mutation(shard)) => Some(Step {
                 name: format!("{} (shard {}/{MUTATION_SHARDS})", step.name, shard.index()),
                 action: Action::RustMutants(workspace_mutants_command(jobs, Some(shard))),
+            }),
+            (Role::ShardedApart, Part::WgslMutation(shard)) => Some(Step {
+                name: format!(
+                    "{} (shard {}/{WGSL_MUTATION_SHARDS})",
+                    step.name,
+                    shard.index()
+                ),
+                action: Action::ApartMutants(
+                    ApartWorkspace::Wgsl,
+                    shard_scope(shard.index(), WGSL_MUTATION_SHARDS),
+                ),
             }),
             (Role::AcrossShards, Part::Final) => Some(Step {
                 name: format!("{} (every shard)", step.name),
@@ -301,6 +367,7 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
             (
                 Role::EveryShard
                 | Role::Sharded
+                | Role::ShardedApart
                 | Role::AcrossShards
                 | Role::Halved(_)
                 | Role::AcrossHalves(_),
@@ -483,6 +550,22 @@ pub(crate) fn origin(
             .push((shard, count, part.to_owned()));
         return Some(index);
     }
+    if let Action::ApartMutants(workspace, scope) = &step.action
+        && let Some((shard, count)) = apart_shard(scope)
+        && let Some(index) = full.iter().position(|of| {
+            of.action == Action::ApartMutants(*workspace, Vec::new())
+                && step.name == format!("{} (shard {shard}/{count})", of.name)
+        })
+    {
+        let ran = origins.shards.entry(index).or_default();
+        if ran.iter().any(|(_, _, name)| name == part) {
+            problems.push(format!(
+                "{part}: runs a second shard, whose report would replace the first"
+            ));
+        }
+        ran.push((shard, count, part.to_owned()));
+        return Some(index);
+    }
     if let Action::Run(cmd) = &step.action
         && let Some((whole, package, half)) = unhalved(cmd)
         && let count = package.mutation_halves.len()
@@ -617,17 +700,25 @@ fn unviable_reports(full: &[Step], origins: &Origins) -> Vec<String> {
     reports.extend(
         full.iter()
             .zip(&origins.whole)
-            .filter_map(|(step, runners)| {
+            .enumerate()
+            .filter_map(|(index, (step, runners))| {
                 if let Action::ApartMutants(workspace, _) = &step.action {
-                    Some((*workspace, runners))
+                    let mut sharded = origins.shards.get(&index).cloned().unwrap_or_default();
+                    sharded.sort();
+                    let parts: Vec<String> = runners
+                        .iter()
+                        .cloned()
+                        .chain(sharded.into_iter().map(|(_, _, part)| part))
+                        .collect();
+                    Some((*workspace, parts))
                 } else {
                     None
                 }
             })
-            .flat_map(|(workspace, runners)| {
-                runners
-                    .iter()
-                    .map(move |part| apart_unviable_report(part, workspace))
+            .flat_map(|(workspace, parts)| {
+                parts
+                    .into_iter()
+                    .map(move |part| apart_unviable_report(&part, workspace))
             }),
     );
     reports

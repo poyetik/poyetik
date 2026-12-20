@@ -8,7 +8,7 @@ use crate::rust_source::RustSource;
 use crate::{
     cli::Revision,
     corpus::corpus_steps,
-    parts::{MUTATION_SHARDS, Part, Role, Setup, Shard, apart_mutation},
+    parts::{MUTATION_SHARDS, Part, Role, Setup, Shard},
     preflight::{GpuDriver, MutationRun, Preflight, ToolId, Windows},
     reviews::STRYKER_CONFIG,
     unsafety::{ASSEMBLY_FILES, UNSAFE_FILES},
@@ -2137,6 +2137,7 @@ pub fn scoped_apart_mutants_command(workspace: ApartWorkspace, scope: &[String])
         })
         .filter(|&arg| !(in_place && arg == "--gitignore=true"))
         .chain(serial.then_some(ONE_TEST_THREAD))
+        .chain(serial.then_some(WGSL_TIMEOUT).into_iter().flatten())
         .chain(workspace.manifest_args().iter().copied())
         .chain(scope.iter().map(String::as_str))
         .chain(in_place.then_some("--in-place"))
@@ -2152,6 +2153,16 @@ pub fn scoped_apart_mutants_command(workspace: ApartWorkspace, scope: &[String])
         Sizing::Mutants(NonZeroUsize::MIN)
     })
 }
+
+/// The test timeout of the WGSL tools' mutants, run one at a time: twice the unmutated
+/// tests' time cargo-mutants measures first (its baseline), in place of its default of five
+/// times. A safety net only: every mutant of the turns that once hung now fails a test by
+/// its assertion (the queue refuses a turn that has not come within `TURN_LIMIT`, a minute),
+/// and a mutant that still hangs is a timeout, which fails the check as before, sooner; one
+/// mutant at a time, its tests stopping at their first failure, never runs longer than the
+/// baseline unless it hangs (the CI run of 2026-12-20: a 615-second baseline, one hung
+/// mutant stopped after 3,076 seconds).
+const WGSL_TIMEOUT: [&str; 2] = ["--timeout-multiplier", "2"];
 
 /// nextest's argument that runs one test at a time, given to the test runs of the WGSL tools'
 /// mutants ([`Sizing::SerialMutants`]) as [`MUTANT_FAIL_FAST`] is: on the command line, where
@@ -2272,10 +2283,11 @@ pub(crate) fn rust_mutation_steps(mode: Mode) -> Vec<(Role, Step)> {
     // crates, by the changes' own run (`rust_mutants_of_changes`).
     if matches!(mode, Mode::Full { .. }) {
         let apart = ApartWorkspace::ALL.map(|workspace| {
-            (
-                Role::Proof(apart_mutation(workspace)),
-                apart_mutants_step(workspace),
-            )
+            let role = match workspace {
+                ApartWorkspace::Gpu => Role::Proof(Part::VisualMutation),
+                ApartWorkspace::Wgsl => Role::ShardedApart,
+            };
+            (role, apart_mutants_step(workspace))
         });
         drop(steps.splice(2..2, apart));
     }
@@ -2999,12 +3011,13 @@ pub(crate) const fn default_rank(role: Role) -> Option<u8> {
         Role::Proof(
             Part::Mutation(_)
             | Part::VisualMutation
-            | Part::WgslMutation
+            | Part::WgslMutation(_)
             | Part::PackageMutation(..)
             | Part::Final,
         )
         | Role::EveryShard
         | Role::Sharded
+        | Role::ShardedApart
         | Role::AcrossShards => Some(5),
     }
 }
@@ -3014,9 +3027,12 @@ pub(crate) const fn owner(role: Role) -> Option<Part> {
     match role {
         Role::Proof(part) => Some(part),
         Role::Halved(package) | Role::AcrossHalves(package) => Some(Part::Package(package)),
-        Role::Frame | Role::Setup(_) | Role::EveryShard | Role::Sharded | Role::AcrossShards => {
-            None
-        }
+        Role::Frame
+        | Role::Setup(_)
+        | Role::EveryShard
+        | Role::Sharded
+        | Role::ShardedApart
+        | Role::AcrossShards => None,
     }
 }
 

@@ -3201,7 +3201,7 @@ pub(crate) const FAKE_WORDS: &str = "forbid node -> box -- the glossary\n";
 
 /// The parts of the full check, by name, in order: the matrix of the CI workflow, then the
 /// final part.
-pub(crate) const PART_NAMES: [&str; 30] = [
+pub(crate) const PART_NAMES: [&str; 33] = [
     "rust",
     "coverage",
     "mutation-0",
@@ -3217,7 +3217,10 @@ pub(crate) const PART_NAMES: [&str; 30] = [
     "mutation-10",
     "mutation-11",
     "mutation-visual",
-    "mutation-wgsl",
+    "mutation-wgsl-0",
+    "mutation-wgsl-1",
+    "mutation-wgsl-2",
+    "mutation-wgsl-3",
     "miri",
     "fuzz",
     "gates",

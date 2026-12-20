@@ -3310,8 +3310,8 @@ fn gives_the_wgsl_tools_doc_tests_one_thread_as_their_harness_reads_it() {
         pass.line(),
         format!(
             "cargo mutants --no-config --output=mutants.out/wgsl/mutants.out/doc-tests \
-             --cap-lints=true --gitignore=true --cargo-arg=--locked {} {} --manifest-path \
-             tooling/wgsl/Cargo.toml --cargo-test-arg=--doc \
+             --cap-lints=true --gitignore=true --cargo-arg=--locked {} {} --timeout-multiplier 2 \
+             --manifest-path tooling/wgsl/Cargo.toml --cargo-test-arg=--doc \
              --re=^wgsl\\-test/src/fuzzing\\.rs:80:5: replace validate_holds \\-> \
              Result<\\(\\), Broken> with Ok\\(\\(\\)\\)$ -- -- --include-ignored \
              --test-threads=1",

@@ -111,7 +111,7 @@ fn runs_each_part_of_the_full_check_as_its_own_job() {
         frame(
             "Git Grep",
             &[
-                "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt mutants.out/shards/unviable-mutation-wgsl/unviable-wgsl.txt",
+                "unviable gate over mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt mutants.out/shards/unviable-mutation-wgsl-0/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-1/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-2/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-3/unviable-wgsl.txt",
                 "typescript reports gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
                 "typescript scope gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json",
             ]
@@ -224,11 +224,14 @@ fn requires_a_gpu_driver_only_of_the_parts_that_run_gpu_code() {
             "rust",
             "coverage",
             "mutation-visual",
-            "mutation-wgsl",
+            "mutation-wgsl-0",
+            "mutation-wgsl-1",
+            "mutation-wgsl-2",
+            "mutation-wgsl-3",
             "fuzz"
         ],
         "the GPU workspace's tests, benchmark and doc tests, its coverage, its mutants and the \
-         WGSL tools' (each a part of their own, no shard of the root's), and the fuzzing of the \
+         WGSL tools' (parts of their own, no shard of the root's), and the fuzzing of the \
          WGSL tools' kernels"
     );
     assert_eq!(
@@ -303,7 +306,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
     }
     assert_eq!(
         steps_run,
-        (25 + added_packages()) * 4
+        (28 + added_packages()) * 4
             + (129 + visual_steps() + added_package_steps() - 4 - 8 - 2)
             // The unoptimized build of visual-cli for the oracle's differential test.
             + 1
@@ -325,9 +328,11 @@ fn the_parts_run_every_step_of_the_full_check_once() {
             + 1
             + 1
             + 11
+            // Its mutation testing in each of its four shards, one step a shard.
             + 3
             + 3
-            + 1,
+            + 3
+            + 4,
         "each part's frame (four steps); every other step of the 128 (more with the visual \
          library's) once, but the eight preparations (and each build prepared for the packages \
          beyond the engine's, a step and a preparation both), the mutation run and its unviable \
@@ -345,7 +350,7 @@ fn the_parts_run_every_step_of_the_full_check_once() {
          documentation, tests, supply chain, mutation testing, its crate's and its binary's \
          coverage, the WGSL gate and the gate on its copies); the WGSL fuzzing workspace's three \
          (formatting, lints, supply chain); its fuzzing, in its part: its corpora emptied, then \
-         each target fuzzed; and the report emptied in the part of the WGSL tools' mutants"
+         each target fuzzed; and the report emptied in each of the four parts of the WGSL tools' mutants"
     );
 }
 
@@ -1485,4 +1490,208 @@ fn requires_of_each_part_every_tool_its_steps_start() {
         ],
         "a tool not required, and a program no tool of the preflight is"
     );
+}
+
+/// A step `name` of the WGSL tools' mutants, of the cargo-mutants scope `scope`.
+fn wgsl(name: &str, scope: &[&str]) -> Step {
+    Step {
+        name: name.to_owned(),
+        action: Action::ApartMutants(
+            crate::ApartWorkspace::Wgsl,
+            scope.iter().map(|&arg| arg.to_owned()).collect(),
+        ),
+    }
+}
+
+/// The parts gate on a full check of the WGSL tools' mutants `w` and its unviable gate `u`,
+/// run by `parts`, then a final part reading the WGSL report of each part of `reports`.
+fn wgsl_gate(parts: Vec<(&str, Vec<Step>)>, reports: &[&str]) -> Result<(), Failure> {
+    let full = [
+        wgsl("w", &[]),
+        Step {
+            name: "u".to_owned(),
+            action: Action::UnviableGate(Extent::Complete),
+        },
+    ];
+    let mut parts: Vec<(String, Vec<Step>)> = parts
+        .into_iter()
+        .map(|(name, steps)| (name.to_owned(), steps))
+        .collect();
+    parts.push((
+        "f".to_owned(),
+        vec![Step {
+            name: "u (every shard)".to_owned(),
+            action: Action::ShardsUnviableGate(
+                reports
+                    .iter()
+                    .map(|part| crate::apart_unviable_report(part, crate::ApartWorkspace::Wgsl))
+                    .collect(),
+            ),
+        }],
+    ));
+    crate::parts_gate(&full, &parts, &[], &[])
+}
+
+#[test]
+fn runs_the_wgsl_mutants_in_four_shards_of_their_own() {
+    let names: Vec<String> = crate::full_parts()
+        .into_iter()
+        .map(crate::Part::name)
+        .filter(|name| name.starts_with("mutation-wgsl"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "mutation-wgsl-0",
+            "mutation-wgsl-1",
+            "mutation-wgsl-2",
+            "mutation-wgsl-3"
+        ],
+        "four parts, no unsplit one"
+    );
+    for (index, name) in names.iter().enumerate() {
+        let scope: Vec<String> = ["--shard", &format!("{index}/4"), ROUND_ROBIN]
+            .map(str::to_owned)
+            .to_vec();
+        let ran: Vec<(String, Action)> = part_named(name)
+            .into_iter()
+            .filter(|step| matches!(step.action, Action::ApartMutants(..)))
+            .map(|step| (step.name, step.action))
+            .collect();
+        assert_eq!(
+            ran,
+            [(
+                format!("Rust mutation testing (WGSL tools workspace) (shard {index}/4)"),
+                Action::ApartMutants(crate::ApartWorkspace::Wgsl, scope.clone())
+            )],
+            "{name}: its own shard, round-robin"
+        );
+        let args = crate::scoped_apart_mutants_command(crate::ApartWorkspace::Wgsl, &scope).args;
+        assert_eq!(
+            (
+                args.windows(3).any(|three| three == scope.as_slice()),
+                args.windows(2)
+                    .any(|two| two == ["--timeout-multiplier", "2"])
+            ),
+            (true, true),
+            "{name}: its shard on cargo-mutants' command line, and a timeout of twice the \
+             baseline: {args:?}"
+        );
+    }
+}
+
+#[test]
+fn refuses_wgsl_shards_that_do_not_split_its_mutants_exactly() {
+    let shard = |index: u8, count: u8| {
+        wgsl(
+            &format!("w (shard {index}/{count})"),
+            &["--shard", &format!("{index}/{count}"), ROUND_ROBIN],
+        )
+    };
+    assert_eq!(
+        wgsl_gate(
+            vec![("a", vec![shard(0, 2)]), ("b", vec![shard(1, 2)])],
+            &["a", "b"]
+        ),
+        Ok(()),
+        "two shards of two, their reports read by the final part in order"
+    );
+    assert_eq!(
+        wgsl_gate(
+            vec![("a", vec![shard(0, 2)]), ("b", vec![shard(0, 2)])],
+            &["a", "b"]
+        ),
+        parts_refused(&[
+            "shard 0/2 of `w` runs in 2 parts: a, b",
+            "shard 1/2 of `w` runs in no part",
+        ]),
+        "a shard twice, another never"
+    );
+    assert_eq!(
+        wgsl_gate(
+            vec![("a", vec![shard(0, 2)]), ("b", vec![wgsl("w", &[])])],
+            &["b", "a"]
+        ),
+        parts_refused(&[
+            "`w` runs both whole (b) and in shards",
+            "shard 1/2 of `w` runs in no part",
+        ]),
+        "whole and in shards"
+    );
+    assert_eq!(
+        wgsl_gate(vec![("a", vec![shard(0, 2), shard(1, 2)])], &["a", "a"]),
+        parts_refused(&[
+            "a: runs a second shard, whose report would replace the first",
+            "a: `w (shard 1/2)` runs out of the order of the full check",
+        ]),
+        "one shard per part, since each writes the same report"
+    );
+    assert_eq!(
+        wgsl_gate(
+            vec![("a", vec![shard(0, 2)]), ("b", vec![shard(1, 2)])],
+            &["b", "a"]
+        ),
+        parts_refused(&["the unviable-mutant gate over the shards reads \
+             mutants.out/shards/unviable-b/unviable-wgsl.txt \
+             mutants.out/shards/unviable-a/unviable-wgsl.txt, not the reports of the parts that \
+             find unviable mutants: mutants.out/shards/unviable-a/unviable-wgsl.txt \
+             mutants.out/shards/unviable-b/unviable-wgsl.txt"]),
+        "the shards' reports out of order"
+    );
+    assert_eq!(
+        wgsl_gate(
+            vec![(
+                "a",
+                vec![wgsl(
+                    "w (shard 0/1)",
+                    &["--shard", "0/1", "--sharding=slice"]
+                )]
+            )],
+            &[]
+        ),
+        parts_refused(&[
+            "a: `w (shard 0/1)` is no step of the full check",
+            "`w` runs in no part",
+        ]),
+        "a shard written otherwise than round-robin"
+    );
+    assert_eq!(
+        wgsl_gate(
+            vec![(
+                "a",
+                vec![wgsl("x (shard 0/1)", &["--shard", "0/1", ROUND_ROBIN])]
+            )],
+            &[]
+        ),
+        parts_refused(&[
+            "a: `x (shard 0/1)` is no step of the full check",
+            "`w` runs in no part",
+        ]),
+        "a shard named after no step of the full check"
+    );
+}
+
+#[test]
+fn reads_a_wgsl_shard_only_from_its_three_arguments() {
+    use crate::parts::apart_shard;
+    let scope = |args: &[&str]| args.iter().map(|&arg| arg.to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        apart_shard(&scope(&["--shard", "2/7", ROUND_ROBIN])),
+        Some((2, 7)),
+        "a shard"
+    );
+    for args in [
+        &[][..],
+        &["--shard", "2/7"],
+        &["--shard", "02/7", ROUND_ROBIN],
+        &["--shard", "2/07", ROUND_ROBIN],
+        &["--shard", "2/7", "--sharding=slice"],
+        &["--shard", "2-7", ROUND_ROBIN],
+        &["--shard", "a/7", ROUND_ROBIN],
+        &["--shard", "2/b", ROUND_ROBIN],
+        &["--file", "2/7", ROUND_ROBIN],
+        &["--shard", "2/7", ROUND_ROBIN, "-j1"],
+    ] {
+        assert_eq!(apart_shard(&scope(args)), None, "{args:?}: no shard");
+    }
 }
