@@ -2765,6 +2765,70 @@ fn refuses_each_reservation_the_allocator_refuses_by_the_delivery_s_bytes() {
     );
 }
 
+#[test]
+fn refuses_a_plan_whose_delivery_the_allocator_refuses() {
+    // The plan's own path: the delivery of `metronome_delivery` built by the plan at 64
+    // frames, its k-th reservation refused for every k of its fifteen, gives the delivery's
+    // 48,776 bytes, worked by hand in `warns_alike_at_every_size_the_patcher_offers`, and
+    // asks nothing after it; granting every one builds the plan and asks each once.
+    let patch = Patch::new(
+        vec![node(1, "metro~"), node(2, "sink~"), node(3, "out~")],
+        vec![wire(1, 0, 2, 0), wire(2, 0, 3, 0)],
+    )
+    .expect("a valid patch");
+    let build = |grant: &mut crate::delivery::Grant<'_>| {
+        Plan::<Binary64, Box<dyn BoxInstance<Binary64, 64>>, 64>::build_granting(
+            &patch,
+            &registry(),
+            SampleRate::new(48_000).expect("a valid rate"),
+            crate::ExecutionMode::Offline,
+            (
+                Delivery::of(EventCapacity::Fixed(1), EventOverflow::Defer, 1_000)
+                    .expect("within its ranges"),
+                EventBudget::COMMON,
+            ),
+            grant,
+        )
+    };
+    let token = || {
+        Vec::<u8>::new()
+            .try_reserve_exact(usize::MAX)
+            .expect_err("a room past the address space")
+    };
+    for refused_at in 0_u32..15 {
+        let mut asked = 0_u32;
+        let refusal = build(&mut || {
+            let this = asked;
+            asked = asked.saturating_add(1);
+            if this == refused_at {
+                Err(token())
+            } else {
+                Ok(())
+            }
+        })
+        .err();
+        assert_eq!(
+            (refusal, asked),
+            (
+                Some(CoreError::EventMemoryRefused(48_776)),
+                refused_at.saturating_add(1)
+            ),
+            "refused at reservation {refused_at}, asking no more"
+        );
+    }
+    let mut asked = 0_u32;
+    let plan = build(&mut || {
+        asked = asked.saturating_add(1);
+        Ok(())
+    })
+    .expect("every reservation granted");
+    assert_eq!(
+        (plan.event_bytes(), asked),
+        (48_776, 15),
+        "each room asked once"
+    );
+}
+
 /// One `metro~` cabled into a `sink~` read by the output, at `hz`, a frame's capacity of 1
 /// deferring at most a millisecond, built at an engine block of `N` frames under a host's
 /// budget of `budget` bytes: the bytes its delivery reserves, and its warning.

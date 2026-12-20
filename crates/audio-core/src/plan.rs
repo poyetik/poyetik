@@ -615,6 +615,27 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
         delivery: Delivery,
         budget: EventBudget,
     ) -> Result<Self, CoreError> {
+        Self::build_granting(patch, registry, rate, mode, (delivery, budget), &mut || {
+            Ok(())
+        })
+    }
+
+    /// Builds the plan as [`Plan::build_with`] does, `grant` standing before each of its
+    /// delivery's reservations: [`Plan::build_with`] grants every one, and a test refuses
+    /// any, through the path that ships.
+    ///
+    /// # Errors
+    ///
+    /// As [`Plan::build`], a reservation `grant` refuses told as the allocator's refusal
+    /// ([`CoreError::EventMemoryRefused`]).
+    pub(crate) fn build_granting(
+        patch: &Patch,
+        registry: &[Spec],
+        rate: SampleRate,
+        mode: ExecutionMode,
+        (delivery, budget): (Delivery, EventBudget),
+        grant: &mut crate::delivery::Grant<'_>,
+    ) -> Result<Self, CoreError> {
         crate::block::engine_block::<N>();
         let mut nodes = BTreeMap::new();
         let mut bus_len = 0_usize;
@@ -714,7 +735,7 @@ impl<S: Sample, I: Dispatch<S, N>, const N: usize> Plan<S, I, N> {
             &event_cables,
             (delivery, budget),
             (rate.hz(), N),
-            &mut || Ok(()),
+            grant,
         )?;
         Ok(Self {
             instances,
