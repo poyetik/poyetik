@@ -57,6 +57,7 @@ pub(super) fn own_gpu(limits: Limits) -> Gpu {
 
 /// The shared device, which the machine running the tests must have.
 pub(super) fn gpu() -> &'static Gpu {
+    crate::tests::live_panics();
     Gpu::shared().expect("a GPU: the tests of the harness need one")
 }
 

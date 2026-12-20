@@ -176,3 +176,38 @@ pub(crate) fn at_the_limit() -> [(&'static str, String); 8] {
 pub(crate) const fn if_chain_within(depth: crate::Depth) -> u32 {
     crate::depth::links_within(depth.levels()).saturating_add(crate::depth::UNLINKED_IFS)
 }
+
+/// Writes `line` to the test program's standard error at once, past libtest's capture, which
+/// takes the print macros alone: what a test that aborts the whole harness (an allocation
+/// refused, a stack overrun) still leaves in the log, so that the Windows job, whose first
+/// runs end so on WARP (roadmap #53 step 2), names the work it ended in.
+pub(crate) fn trace(line: &str) {
+    use std::io::Write as _;
+    // A trace that cannot be written changes no test's outcome.
+    drop(writeln!(std::io::stderr(), "wgsl-test trace: {line}"));
+}
+
+/// Installs, once, a panic hook that traces each panic's message ([`trace`]) before the
+/// default hook runs, so that a failure is in the log even when the harness aborts before it
+/// prints the failures it captured.
+pub(crate) fn live_panics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            trace(&format!("panicked: {info}"));
+            default(info);
+        }));
+    });
+}
+
+#[test]
+fn traces_a_panic_live_and_still_fails_the_test() {
+    live_panics();
+    live_panics();
+    let failed = std::thread::spawn(|| panic!("a planted failure"))
+        .join()
+        .err()
+        .and_then(|payload| payload.downcast_ref::<&str>().copied());
+    assert_eq!(failed, Some("a planted failure"), "unwound as before");
+}

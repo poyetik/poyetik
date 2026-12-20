@@ -432,6 +432,7 @@ static DEEP: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Holds [`DEEP`] until the guard is dropped, whatever a test that held it before did: one
 /// that failed holding it leaves it poisoned, never held.
 fn one_deep_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    crate::tests::live_panics();
     DEEP.lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -479,8 +480,13 @@ fn compiles_each_construct_at_its_limit_as_its_backend_does() {
         // A11-5 of the second deep review of WGSL block 1). The kernels bind nothing, so the
         // run proves the driver's path, not a value: one written would change the counts
         // each fixture is held to.
+        crate::tests::trace(&format!(
+            "{construct} at its limit on {}: compiling",
+            gpu.adapter()
+        ));
         let compiled = crate::Kernel::new(&gpu, &source, "main")
             .and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop));
+        crate::tests::trace(&format!("{construct} at its limit: {compiled:?}"));
         if metal && metal_refuses.contains(&construct) {
             assert!(
                 matches!(
@@ -564,7 +570,9 @@ fn compiles_a_kernel_past_the_default_depth_on_its_levels_as_its_backend_does() 
     let deeper = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
         .expect("a GPU of its own")
         .reading_at_most(Depth::at_most(12_000).expect("a depth"));
+    crate::tests::trace(&format!("12,000 deep on {}: compiling", deeper.adapter()));
     let compiled = crate::Kernel::new(&deeper, &deep_kernel(12_000), "main").map(drop);
+    crate::tests::trace(&format!("12,000 deep: {compiled:?}"));
     if deeper.adapter().ends_with("(metal)") {
         assert!(
             matches!(
