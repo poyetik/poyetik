@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.45.0] - 2026-12-20
+
 ### Added
 - `@poyetik/config` shares the two readers every package's tests copied: `@poyetik/config/checkout` finds the root of the checkout holding a file (`checkoutRoot`, the nearest folder holding `pnpm-workspace.yaml`, never an outer checkout's) and a file of it (`inCheckout`), and `@poyetik/config/matrix` reads the shared test matrix once, typed and checked key by key (`testMatrix`, `parseTestMatrix`: exactly its keys, UTF-8 only, a non-empty list where one is required, every refusal naming the file first), so that no package retypes or rechecks it; the oracle, whose command already ran `@poyetik/config`'s line bounds, holds it as a dependency of its own, where it was a development one, and takes the shared `inTurn` in place of its copy.
 
