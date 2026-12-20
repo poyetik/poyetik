@@ -178,7 +178,7 @@ impl<'gpu> Buffers<'gpu> {
     /// [`RunError::BufferTooLarge`] when they exceed the largest buffer the device makes, and
     /// [`RunError::Device`] when the device refuses it.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
-    /// for it gave up, and [`RunError::Lost`] once it is lost.
+    /// for it gave up or a turn at its queue did not come, and [`RunError::Lost`] once it is lost.
     pub fn add(&mut self, data: Data<'_>) -> Result<BufferId, RunError> {
         let bytes = data.len();
         let most = self.gpu.limits.max_buffer_size;
@@ -197,6 +197,7 @@ impl<'gpu> Buffers<'gpu> {
         let gpu = self.gpu;
         // Replaced by the buffer, as the work `scoped` runs stores it.
         let mut created = Err(gpu.refused(UNRUN.to_owned()));
+        let mut turned = Ok(());
         gpu.scoped(&mut || {
             let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
@@ -205,10 +206,11 @@ impl<'gpu> Buffers<'gpu> {
                 mapped_at_creation: false,
             });
             if let Some(values) = data.bytes() {
-                gpu.queue.write(&buffer, &values);
+                turned = gpu.queue.write(&buffer, &values);
             }
             created = Ok(buffer);
         })?;
+        turned.map_err(|unfinished| gpu.unfinished(unfinished))?;
         let id = BufferId {
             owner: self.owner,
             index: self.held.len(),
@@ -227,7 +229,7 @@ impl<'gpu> Buffers<'gpu> {
     /// not hold the buffer's bytes exactly, and [`RunError::Device`] when the device refuses
     /// the write.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
-    /// for it gave up, and [`RunError::Lost`] once it is lost.
+    /// for it gave up or a turn at its queue did not come, and [`RunError::Lost`] once it is lost.
     pub fn write(&mut self, id: BufferId, data: Data<'_>) -> Result<(), RunError> {
         let gpu = self.gpu;
         let owner = self.owner;
@@ -244,17 +246,19 @@ impl<'gpu> Buffers<'gpu> {
                 id.index
             )));
         }
+        let mut turned = Ok(());
         gpu.scoped(&mut || {
             if let Some(values) = data.bytes() {
-                gpu.queue.write(buffer, &values);
+                turned = gpu.queue.write(buffer, &values);
             } else {
                 let mut encoder = gpu
                     .device
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
                 encoder.clear_buffer(buffer, 0, None);
-                let _submitted = gpu.queue.submit(encoder.finish());
+                turned = gpu.queue.submit(encoder.finish()).map(drop);
             }
         })?;
+        turned.map_err(|unfinished| gpu.unfinished(unfinished))?;
         *kind = Kind::of(data);
         *proof = Some(Tier::Exact);
         Ok(())
@@ -273,7 +277,7 @@ impl<'gpu> Buffers<'gpu> {
     /// [`RunError::TooLarge`] when one is larger than the device binds there, and
     /// [`RunError::Device`] when the device refuses the bind groups.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
-    /// for it gave up, and [`RunError::Lost`] once it is lost.
+    /// for it gave up or a turn at its queue did not come, and [`RunError::Lost`] once it is lost.
     pub fn bind(
         &self,
         kernel: &Kernel<'_>,
@@ -339,7 +343,7 @@ impl<'gpu> Buffers<'gpu> {
     /// a dimension than the device dispatches (these three checked before anything is
     /// encoded), and [`RunError::Device`] when the device refuses the submission.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
-    /// for it gave up, and [`RunError::Lost`] once it is lost.
+    /// for it gave up or a turn at its queue did not come, and [`RunError::Lost`] once it is lost.
     pub fn dispatch(&mut self, steps: &[Step<'_>]) -> Result<(), RunError> {
         let mut ready = Vec::with_capacity(steps.len());
         let mut effects = Vec::with_capacity(steps.len());
@@ -389,6 +393,7 @@ impl<'gpu> Buffers<'gpu> {
         let kinds = kinds_after(held_kinds, &effects)?;
         let proofs = proofs_after(held_proofs, &effects)?;
         let gpu = self.gpu;
+        let mut turned = Ok(());
         gpu.scoped(&mut || {
             let mut encoder = gpu
                 .device
@@ -409,8 +414,9 @@ impl<'gpu> Buffers<'gpu> {
                     }
                 }
             }
-            let _submitted = gpu.queue.submit(encoder.finish());
+            turned = gpu.queue.submit(encoder.finish()).map(drop);
         })?;
+        turned.map_err(|unfinished| gpu.unfinished(unfinished))?;
         drop(ready);
         for ((_, kind, proof), (after, proven)) in
             self.held.iter_mut().zip(kinds.into_iter().zip(proofs))
@@ -443,7 +449,7 @@ impl<'gpu> Buffers<'gpu> {
     /// [`RunError::Device`] when the device refuses the copy, and [`RunError::ReadBack`]
     /// when it cannot be read back.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
-    /// for it gave up, [`RunError::Lost`] once it is lost, and [`RunError::TimedOut`] when the
+    /// for it gave up or a turn at its queue did not come, [`RunError::Lost`] once it is lost, and [`RunError::TimedOut`] when the
     /// GPU has not finished within the wait
     /// ([`Gpu::waiting_at_most`](crate::Gpu::waiting_at_most)).
     pub fn bytes(&self, id: BufferId) -> Result<Vec<u8>, RunError> {

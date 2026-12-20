@@ -12,8 +12,13 @@ use std::thread;
 use crate::tests::{nothing, opened};
 
 use super::{
-    Queue, SLICE, Turns, Unfinished, WAIT_SLICES, kept, lasting, polled, slices, waiting, waits,
+    Queue, SLICE, TURN_LIMIT, Turns, Unfinished, Unturned, WAIT_SLICES, gives_up, kept, lasting,
+    polled, slices, waiting, waits,
 };
+
+/// A limit no turn of these tests waits for: they all come at once, so that a mutant of the
+/// turns ends in a refused turn, never in a wait for ever.
+const SHORT: Duration = Duration::from_secs(5);
 
 /// Yields until `turns` has been asked for `asked` turns in all, at most a million times.
 fn until_asked(turns: &Turns, asked: u64) {
@@ -31,11 +36,12 @@ fn gives_each_turn_alone_in_the_order_they_were_asked() {
     let turns = Turns::default();
     let order = Mutex::new(Vec::new());
     thread::scope(|scope| {
-        turns.take(|| {
+        let taken = turns.take(SHORT, || {
             for asked in 0..5_u64 {
                 let (turns, order) = (&turns, &order);
                 let _asker = scope.spawn(move || {
-                    turns.take(|| order.lock().expect("no panic").push(asked));
+                    let taken = turns.take(SHORT, || order.lock().expect("no panic").push(asked));
+                    assert_eq!(taken, Ok(()), "its turn");
                 });
                 // The next one asks once this one has, and none runs during this turn.
                 until_asked(turns, asked + 2);
@@ -45,6 +51,7 @@ fn gives_each_turn_alone_in_the_order_they_were_asked() {
                 "none during this one"
             );
         });
+        assert_eq!(taken, Ok(()), "the first turn");
     });
     assert_eq!(
         *order.lock().expect("no panic"),
@@ -57,7 +64,7 @@ fn gives_each_turn_alone_in_the_order_they_were_asked() {
 fn gives_the_next_turn_after_one_that_panicked() {
     let turns = Turns::default();
     let panicked = catch_unwind(AssertUnwindSafe(|| {
-        turns.take(|| panic!("a refused call"));
+        let _never: Result<(), Unturned> = turns.take(SHORT, || panic!("a refused call"));
     }));
     assert_eq!(
         panicked.map_err(|payload| payload.downcast_ref::<&str>().copied()),
@@ -65,8 +72,12 @@ fn gives_the_next_turn_after_one_that_panicked() {
         "the panic goes on, its own"
     );
     let ran = Cell::new(false);
-    turns.take(|| ran.set(true));
-    assert!(ran.get(), "the turn after it");
+    assert_eq!(
+        turns.take(SHORT, || ran.set(true)),
+        Ok(()),
+        "the turn after it"
+    );
+    assert!(ran.get(), "the turn after it, run");
 }
 
 #[test]
@@ -85,7 +96,8 @@ fn lets_a_submission_pass_between_two_slices_of_a_wait() {
             if polls == 1 {
                 let submitted = submitted.clone();
                 let _submitter = scope.spawn(move || {
-                    turns.take(|| submitted.send(()).expect("heard"));
+                    let taken = turns.take(SHORT, || submitted.send(()).expect("heard"));
+                    assert_eq!(taken, Ok(()), "its turn");
                 });
                 until_asked(turns, 2);
                 assert_eq!(
@@ -148,7 +160,7 @@ fn a_poll_lasts_its_slice_for_its_own_submission() {
     // Compared by their debug forms, wgpu's own, since a submission index has no equality.
     let (device, raw) = opened();
     let queue = Queue::new(raw, polled);
-    let index = queue.submit(nothing(&device));
+    let index = queue.submit(nothing(&device)).expect("its turn");
     for millis in [1, 9] {
         let slice = Duration::from_millis(millis);
         assert!(
@@ -193,8 +205,8 @@ fn waits_for_its_own_submission_never_a_later_one() {
     let (device, raw) = opened();
     let queue = Queue::new(raw, recording);
     let (first, later) = (
-        queue.submit(nothing(&device)),
-        queue.submit(nothing(&device)),
+        queue.submit(nothing(&device)).expect("its turn"),
+        queue.submit(nothing(&device)).expect("its turn"),
     );
     assert_ne!(
         format!("{first:?}"),
@@ -265,7 +277,7 @@ fn writes_in_a_turn_of_its_own() {
         mapped_at_creation: false,
     });
     assert_eq!(*queue.turns.counts(), (0, 0), "none before");
-    queue.write(&buffer, &[1, 2, 3, 4]);
+    assert_eq!(queue.write(&buffer, &[1, 2, 3, 4]), Ok(()), "written");
     assert_eq!(*queue.turns.counts(), (1, 1), "one turn asked and ended");
 }
 
@@ -302,14 +314,100 @@ fn polls_for_the_submission_asked() {
     let (device, raw) = opened();
     let (other, other_raw) = opened();
     let busier = Queue::new(other_raw, polled);
-    let _first = busier.submit(nothing(&other));
-    let later = busier.submit(nothing(&other));
-    let _own = Queue::new(raw, polled).submit(nothing(&device));
+    let _first = busier.submit(nothing(&other)).expect("its turn");
+    let later = busier.submit(nothing(&other)).expect("its turn");
+    let _own = Queue::new(raw, polled)
+        .submit(nothing(&device))
+        .expect("its turn");
     assert!(
         matches!(
             polled(&device, &later, SLICE),
             Err(wgpu::PollError::WrongSubmissionIndex(..))
         ),
         "an index this device never reached"
+    );
+}
+
+#[test]
+fn refuses_a_turn_that_does_not_come_within_its_limit() {
+    let turns = Turns::default();
+    let late = turns.take(SHORT, || {
+        thread::scope(|scope| {
+            scope
+                .spawn(|| turns.take(Duration::from_millis(1), || "ran"))
+                .join()
+                .expect("a thread that returns")
+        })
+    });
+    assert_eq!(
+        late,
+        Ok(Err(Unturned)),
+        "the holder runs, the waiter is refused"
+    );
+}
+
+#[test]
+fn ends_its_turn_when_its_work_returns() {
+    let turns = Turns::default();
+    assert_eq!(turns.take(SHORT, || 7_u8), Ok(7), "the work's own value");
+    assert_eq!(*turns.counts(), (1, 1), "asked once, ended once");
+    assert_eq!(turns.take(SHORT, || 8_u8), Ok(8), "the next turn at once");
+    assert_eq!(*turns.counts(), (2, 2), "asked twice, ended twice");
+}
+
+#[test]
+fn waits_for_its_turn_as_long_as_a_wait_polls() {
+    assert_eq!(
+        Some(TURN_LIMIT),
+        u32::try_from(WAIT_SLICES)
+            .ok()
+            .and_then(|slices| SLICE.checked_mul(slices)),
+        "a minute: WAIT_SLICES slices"
+    );
+}
+
+#[test]
+fn gives_its_queue_up_after_a_timeout_or_a_turn_that_did_not_come() {
+    for (waited, given_up) in [
+        (Ok(()), false),
+        (Err(Unfinished::TimedOut), true),
+        (Err(Unfinished::Unturned), true),
+        (Err(Unfinished::Abandoned), false),
+        (Err(Unfinished::Refused("no".to_owned())), false),
+    ] {
+        assert_eq!(gives_up(&waited), given_up, "{waited:?}");
+    }
+}
+
+#[test]
+fn gives_the_queue_up_when_a_turn_does_not_come_and_refuses_every_use_after() {
+    let (device, raw) = opened();
+    let queue = Queue::new(raw, polled);
+    assert_eq!(queue.given_up(Ok(3_u8)), Ok(3), "the work's value");
+    assert!(!queue.is_abandoned(), "kept after a turn that came");
+    assert_eq!(
+        queue.given_up(Err::<u8, _>(Unturned)),
+        Err(Unfinished::Unturned),
+        "a turn that did not come"
+    );
+    assert!(queue.is_abandoned(), "given up");
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4,
+        usage: wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    assert_eq!(
+        (
+            queue.write(&buffer, &[1, 2, 3, 4]),
+            queue.submit(nothing(&device)).map(drop),
+            *queue.turns.counts(),
+        ),
+        (
+            Err(Unfinished::Abandoned),
+            Err(Unfinished::Abandoned),
+            (0, 0)
+        ),
+        "refused, no turn asked"
     );
 }

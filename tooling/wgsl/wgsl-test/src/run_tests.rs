@@ -606,6 +606,7 @@ fn says_when_the_written_buffers_cannot_be_read_back() {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default())
                 .finish(),
         );
+        let index = index.expect("its turn");
         read = gpu().read_back(core::slice::from_ref(&unmappable), &index);
     });
     assert!(
@@ -826,12 +827,14 @@ fn a_wait_of_another_thread_ends_when_one_times_out() {
     )
     .expect("a GPU of its own, its polls never finishing");
     let queue = &opened.queue;
-    let index = queue.submit(
-        opened
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default())
-            .finish(),
-    );
+    let index = queue
+        .submit(
+            opened
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default())
+                .finish(),
+        )
+        .expect("its turn");
     std::thread::scope(|scope| {
         let (queue, device, index) = (&queue, &opened.device, &index);
         let waiter = scope.spawn(move || queue.wait(device, index, u64::MAX));
@@ -1086,6 +1089,11 @@ fn says_a_wait_that_ended_and_a_poll_refused_apart() {
         gpu().unfinished(Unfinished::Abandoned),
         RunError::Abandoned(adapter.clone()),
         "given up on by another thread"
+    );
+    assert_eq!(
+        gpu().unfinished(Unfinished::Unturned),
+        RunError::Abandoned(adapter.clone()),
+        "a turn at the queue that did not come"
     );
     assert!(
         matches!(

@@ -139,7 +139,8 @@ pub enum RunError {
         /// How many times it was asked, for a millisecond each time.
         polls: u64,
     },
-    /// An earlier run on this device was [`RunError::TimedOut`] (the adapter's name and API):
+    /// An earlier run on this device was [`RunError::TimedOut`], or a turn at its queue did not
+    /// come within a minute, a fault of the crate's own turns (the adapter's name and API):
     /// the device is not used again, so every later call is refused at once. Another device
     /// can be opened.
     Abandoned(String),
@@ -717,8 +718,11 @@ impl Gpu {
                     readback
                 })
                 .collect();
-            let index = self.queue.submit(encoder.finish());
-            outcome = self.read_back(&readbacks, &index);
+            outcome = self
+                .queue
+                .submit(encoder.finish())
+                .map_err(|unfinished| self.unfinished(unfinished))
+                .and_then(|index| self.read_back(&readbacks, &index));
         })?;
         outcome
     }
@@ -729,7 +733,8 @@ impl Gpu {
     /// # Errors
     ///
     /// Returns [`RunError::TimedOut`] when the GPU has not finished in time,
-    /// [`RunError::Abandoned`] when it had not for another thread, and [`RunError::ReadBack`]
+    /// [`RunError::Abandoned`] when it had not for another thread or a turn at its queue did not
+    /// come, and [`RunError::ReadBack`]
     /// when the device cannot be waited for or a buffer cannot be mapped.
     fn read_back(
         &self,
@@ -747,14 +752,14 @@ impl Gpu {
     }
 
     /// The failure of a wait for the GPU.
-    fn unfinished(&self, error: Unfinished) -> RunError {
+    pub(crate) fn unfinished(&self, error: Unfinished) -> RunError {
         let adapter = self.adapter.clone();
         match error {
             Unfinished::TimedOut => RunError::TimedOut {
                 adapter,
                 polls: self.slices,
             },
-            Unfinished::Abandoned => RunError::Abandoned(adapter),
+            Unfinished::Abandoned | Unfinished::Unturned => RunError::Abandoned(adapter),
             Unfinished::Refused(why) => RunError::ReadBack { adapter, why },
         }
     }
@@ -886,7 +891,7 @@ impl<'gpu> Kernel<'gpu> {
     /// shader or its pipeline (a limit of this device exceeded), and [`RunError::NoThread`]
     /// when the system refuses the thread naga reads the shader on.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
-    /// for it gave up, and [`RunError::Lost`] once it is lost.
+    /// for it gave up or a turn at its queue did not come, and [`RunError::Lost`] once it is lost.
     pub fn new(gpu: &'gpu Gpu, source: &str, entry: &str) -> Result<Self, RunError> {
         Self::new_spawned(gpu, source, entry, spawned)
     }
@@ -1088,7 +1093,7 @@ impl<'gpu> Kernel<'gpu> {
     /// [`RunError::Device`] when the device refuses a call, and
     /// [`RunError::ReadBack`] when the written buffers cannot be read back.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
-    /// for it gave up, [`RunError::Lost`] once it is lost, and [`RunError::TimedOut`] when the
+    /// for it gave up or a turn at its queue did not come, [`RunError::Lost`] once it is lost, and [`RunError::TimedOut`] when the
     /// GPU has not finished within the wait
     /// ([`Gpu::waiting_at_most`](crate::Gpu::waiting_at_most)).
     pub fn run(&self, given: &[Given<'_>], workgroups: Workgroups) -> Result<Outputs, RunError> {

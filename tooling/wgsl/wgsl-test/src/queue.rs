@@ -17,6 +17,12 @@ const SLICE: Duration = Duration::from_millis(1);
 /// longest wait of the tests on CI's lavapipe sets it (roadmap #22 step 10).
 pub(crate) const WAIT_SLICES: u64 = 60_000;
 
+/// How long a thread waits for its turn at the queue before the device is given up: as long
+/// as a wait's slices last ([`WAIT_SLICES`] of [`SLICE`], held by a test), while each turn's
+/// work is one write, one submission or one slice of a wait. So a turn that never comes, a
+/// fault of the turns themselves, ends in a refusal after a minute, never in a wait for ever.
+pub(crate) const TURN_LIMIT: Duration = Duration::from_secs(60);
+
 /// The queues given up on, kept for the rest of the program: wgpu waits with no limit for the
 /// GPU when it drops a queue (read in wgpu 30.0.2), which would wait for what a wait gave up on.
 static KEPT: Mutex<Vec<Arc<wgpu::Queue>>> = Mutex::new(Vec::new());
@@ -31,8 +37,11 @@ fn kept() -> MutexGuard<'static, Vec<Arc<wgpu::Queue>>> {
 pub(crate) enum Unfinished {
     /// The last slice ended.
     TimedOut,
-    /// A wait on the same device had timed out: not waited for again.
+    /// A wait on the same device had timed out, or a turn at its queue had not come: not
+    /// waited for again.
     Abandoned,
+    /// The turn at the queue did not come within [`TURN_LIMIT`]: the device is not used again.
+    Unturned,
     /// The poll refused, as wgpu says it.
     Refused(String),
 }
@@ -124,13 +133,51 @@ impl Queue {
 
     /// Writes `values` over `buffer` before the next submission, in a turn of its own as
     /// every other use of the queue, so that no write meets a poll however wgpu stages it.
-    pub(crate) fn write(&self, buffer: &wgpu::Buffer, values: &[u8]) {
-        self.turns.take(|| self.raw.write_buffer(buffer, 0, values));
+    ///
+    /// # Errors
+    ///
+    /// As [`Queue::turn`].
+    pub(crate) fn write(&self, buffer: &wgpu::Buffer, values: &[u8]) -> Result<(), Unfinished> {
+        self.turn(|| self.raw.write_buffer(buffer, 0, values))
     }
 
     /// Submits `commands`, and gives the index of the submission, which a wait for it takes.
-    pub(crate) fn submit(&self, commands: wgpu::CommandBuffer) -> wgpu::SubmissionIndex {
-        self.turns.take(|| self.raw.submit(Some(commands)))
+    ///
+    /// # Errors
+    ///
+    /// As [`Queue::turn`].
+    pub(crate) fn submit(
+        &self,
+        commands: wgpu::CommandBuffer,
+    ) -> Result<wgpu::SubmissionIndex, Unfinished> {
+        self.turn(|| self.raw.submit(Some(commands)))
+    }
+
+    /// Runs `work` in a turn of its own, and gives what it gives.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unfinished::Abandoned`], running nothing, once the queue was given up, and
+    /// [`Unfinished::Unturned`], running nothing and giving the queue up, when the turn has not
+    /// come within [`TURN_LIMIT`].
+    fn turn<T>(&self, work: impl FnOnce() -> T) -> Result<T, Unfinished> {
+        if self.is_abandoned() {
+            return Err(Unfinished::Abandoned);
+        }
+        self.given_up(self.turns.take(TURN_LIMIT, work))
+    }
+
+    /// What `taken` gives, a turn's outcome: the work's value, or [`Unfinished::Unturned`],
+    /// the queue given up.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unfinished::Unturned`] when the turn did not come.
+    fn given_up<T>(&self, taken: Result<T, Unturned>) -> Result<T, Unfinished> {
+        taken.map_err(|Unturned| {
+            self.abandon();
+            Unfinished::Unturned
+        })
     }
 
     /// Waits until the GPU has finished the submission `index`, and so every one before it,
@@ -138,9 +185,10 @@ impl Queue {
     ///
     /// # Errors
     ///
-    /// Returns [`Unfinished::TimedOut`] when it has not after `slices`, from when on every wait
-    /// is [`Unfinished::Abandoned`], those of other threads that had begun included; and
-    /// [`Unfinished::Refused`] when the poll refuses.
+    /// Returns [`Unfinished::TimedOut`] when it has not after `slices`, and
+    /// [`Unfinished::Unturned`] when a slice's turn has not come within [`TURN_LIMIT`], from
+    /// when on every use of the queue is [`Unfinished::Abandoned`], those of other threads that
+    /// had begun included; and [`Unfinished::Refused`] when the poll refuses.
     pub(crate) fn wait(
         &self,
         device: &wgpu::Device,
@@ -158,7 +206,7 @@ impl Queue {
                 }
             })
         });
-        if matches!(waited, Err(Unfinished::TimedOut)) {
+        if gives_up(&waited) {
             self.abandon();
         }
         waited
@@ -192,21 +240,40 @@ impl Turns {
 
     /// Runs `work` in its turn, and gives what it gives; the next turn starts when it ends,
     /// also by a panic.
-    fn take<T>(&self, work: impl FnOnce() -> T) -> T {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Unturned`], running nothing, when its turn has not come within `limit`: a
+    /// turn that never ends, and every turn after it then waits its whole limit, so that the
+    /// queue holding these turns is given up ([`Queue::turn`]).
+    fn take<T>(&self, limit: Duration, work: impl FnOnce() -> T) -> Result<T, Unturned> {
         let turn = self.ask();
-        drop(
-            self.ended
-                .wait_while(self.counts(), |counts| waits(*counts, turn))
-                .unwrap_or_else(PoisonError::into_inner),
-        );
+        let (counts, waited) = self
+            .ended
+            .wait_timeout_while(self.counts(), limit, |counts| waits(*counts, turn))
+            .unwrap_or_else(PoisonError::into_inner);
+        drop(counts);
+        if waited.timed_out() {
+            return Err(Unturned);
+        }
         let _turn = Turn(self);
-        work()
+        Ok(work())
     }
+}
+
+/// A turn that did not come within its limit ([`Turns::take`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Unturned;
+
+/// Whether a wait that ended as `waited` gives its queue up: when it timed out, or a turn of
+/// it did not come, so that no later use waits for either again.
+const fn gives_up(waited: &Result<(), Unfinished>) -> bool {
+    matches!(waited, Err(Unfinished::TimedOut | Unfinished::Unturned))
 }
 
 /// Whether `turn` waits, the turns asked for and ended being `counts`: until every turn before
 /// it has ended. A function of its own, tested directly, so that a mutant of the condition
-/// fails a test at once instead of leaving a turn waiting for ever.
+/// fails a test at once instead of leaving a turn waiting its whole limit.
 const fn waits(counts: (u64, u64), turn: u64) -> bool {
     counts.1 != turn
 }
@@ -229,14 +296,17 @@ impl Drop for Turn<'_> {
 ///
 /// # Errors
 ///
-/// Returns `poll`'s refusal, [`Unfinished::TimedOut`] after the last slice.
+/// Returns `poll`'s refusal, [`Unfinished::TimedOut`] after the last slice, and
+/// [`Unfinished::Unturned`] when a slice's turn has not come within [`TURN_LIMIT`].
 fn waiting(
     turns: &Turns,
     slices: u64,
     poll: &mut dyn FnMut() -> Result<(), Unfinished>,
 ) -> Result<(), Unfinished> {
     for _ in 0..slices {
-        let polled = turns.take(&mut *poll);
+        let polled = turns
+            .take(TURN_LIMIT, &mut *poll)
+            .map_err(|Unturned| Unfinished::Unturned)?;
         if !matches!(polled, Err(Unfinished::TimedOut)) {
             return polled;
         }

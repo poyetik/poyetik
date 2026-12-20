@@ -64,7 +64,7 @@ fn is_answered_once_its_submission_is_waited_for() {
     });
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     encoder.copy_buffer_to_buffer(&source, 0, &readback, 0, 4);
-    let index = queue.submit(encoder.finish());
+    let index = queue.submit(encoder.finish()).expect("its turn");
     let mapped = Mapped::reading(&readback);
     assert_eq!(
         queue.wait(&device, &index, crate::queue::WAIT_SLICES),
