@@ -676,6 +676,11 @@ pub(crate) fn windows_job(full: &str) -> Vec<String> {
         format!("      - name: cargo xtask check --full --part {windows}, then WARP removed"),
         "        shell: bash".to_owned(),
         "        run: |".to_owned(),
+        // The runner image sets npm's settings for every step (npm_config_prefix on
+        // windows-2025, seen in PR 83's run, 2026-12-20), which the preflight refuses in any
+        // case; the Windows part runs no TypeScript, so they are unset for the check alone.
+        "          for variable in $(compgen -e | grep -i '^npm_config_'); do unset \"$variable\"; done"
+            .to_owned(),
         format!("          cargo xtask check --full --part {windows} && checked=0 || checked=$?"),
         format!(
             "          rm -f {}",

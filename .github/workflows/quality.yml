@@ -282,6 +282,9 @@ jobs:
       - name: cargo xtask check --full --part windows, then WARP removed
         shell: bash
         run: |
+          # The runner image sets npm's settings for every step (npm_config_prefix on
+          # windows-2025), which the preflight refuses; the Windows part runs no TypeScript.
+          for variable in $(compgen -e | grep -i '^npm_config_'); do unset "$variable"; done
           cargo xtask check --full --part windows && checked=0 || checked=$?
           rm -f crates/visual-gpu/target/debug/d3d10warp.dll crates/visual-gpu/target/debug/deps/d3d10warp.dll tooling/wgsl/target/debug/d3d10warp.dll tooling/wgsl/target/debug/deps/d3d10warp.dll
           exit "$checked"

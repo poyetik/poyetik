@@ -778,6 +778,24 @@ fn runs_the_windows_part_on_a_pinned_warp_removed_before_the_cache_saves_it() {
         Vec::<&String>::new(),
         "nothing installed the Windows part's preflight does not require"
     );
+    let check = job
+        .iter()
+        .position(|line| {
+            line == "          cargo xtask check --full --part windows && checked=0 || checked=$?"
+        })
+        .expect("the check");
+    assert_eq!(
+        check
+            .checked_sub(1)
+            .and_then(|before| job.get(before))
+            .map(String::as_str),
+        Some(
+            "          for variable in $(compgen -e | grep -i '^npm_config_'); do unset \
+             \"$variable\"; done"
+        ),
+        "the runner image's npm settings unset right before the check, which the preflight \
+         refuses (npm_config_prefix, set by the windows-2025 image: PR 83's run, 2026-12-20)"
+    );
     assert!(
         text.iter()
             .any(|line| line == "    needs: [parts, check, windows]"),
