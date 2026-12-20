@@ -2888,7 +2888,7 @@
           "block": 1
         },
         {
-          "title": "Check that every fix the full deep review of step 42 decided landed, each named with its commit",
+          "title": "Check that every fix the full deep review of step 42 decided for block 1 landed, each named with its commit, the rest filed in #46 step 52",
           "done": true,
           "block": 1
         },
