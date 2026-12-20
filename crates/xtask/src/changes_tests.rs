@@ -5424,6 +5424,26 @@ fn builds_no_mutant_when_no_rust_line_changed() {
 }
 
 #[test]
+fn reports_why_the_changed_lines_mutants_cannot_be_built() {
+    // The diff of either workspace it cannot write: refused, naming its file. A header whose
+    // path git quoted is refused by `within`, against real git, in
+    // `takes_a_diff_git_wrote_from_its_directory_and_refuses_a_quoted_path`.
+    for written in ["target/xtask/changes.diff", "target/xtask/changes-gpu.diff"] {
+        let mut fake = changed_in_both("", "");
+        fake.broken = Some(format!("write {written}"));
+        assert_eq!(
+            run_steps(
+                &unviable_of_changed_lines_step(),
+                &mut fake,
+                &mut Vec::new()
+            ),
+            failed(format!("step: cannot write {written}: read-only")),
+            "{written}"
+        );
+    }
+}
+
+#[test]
 fn fails_with_a_build_pass_that_fails() {
     for pass in [
         crate::steps::changes_check_command(FAKE_JOBS).line(),

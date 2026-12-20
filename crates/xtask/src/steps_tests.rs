@@ -4421,6 +4421,18 @@ fn fuzzes_each_wgsl_target_from_a_fixed_seed_on_its_budget() {
 }
 
 #[test]
+fn requires_no_test_runner_for_the_changed_lines_unviable_mutants() {
+    // The pass builds each mutant and tests none (cargo-mutants' `--check`): git for the
+    // changes, cargo and cargo-mutants for the builds, and neither nextest nor prlimit, which
+    // only a run testing mutants starts.
+    use crate::ToolId::{Cargo, Git, Mutants};
+    assert_eq!(
+        Action::UnviableOfChangedLines.tools(),
+        [Git, Cargo, Mutants]
+    );
+}
+
+#[test]
 fn names_the_tools_a_command_starts_by_its_program_toolchain_and_subcommand() {
     use crate::ToolId::{
         Cargo, Deny, Fuzz, Git, Grep, LlvmCov, Miri, Mutants, Nextest, Nightly, Node, Pnpm, Rustc,

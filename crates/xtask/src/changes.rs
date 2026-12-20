@@ -1927,10 +1927,8 @@ pub(crate) fn unviable_of_changed_lines(
         .into_iter()
         .partition(|krate| krate.workspace == CargoWorkspace::Root);
     let root_diff = mutated_diff(runner, out, &base, files, Vec::new(), Vec::new(), &apart)?;
-    let gpu_diff = within(
-        GPU_WORKSPACE,
-        &mutated_diff(runner, out, &base, files, Vec::new(), Vec::new(), &root)?,
-    )?;
+    let gpu_listed = mutated_diff(runner, out, &base, files, Vec::new(), Vec::new(), &root)?;
+    let gpu_diff = within(GPU_WORKSPACE, &gpu_listed)?;
     fresh(runner, CHECKED_OUT)?;
     if root_diff.is_empty() && gpu_diff.is_empty() {
         return say(
@@ -2037,7 +2035,9 @@ fn names_below(dir: &str, line: &str) -> bool {
 }
 
 /// A line of a diff's header with each of its paths (`a/<path>`, `b/<path>`) from `dir`:
-/// unchanged when it names none (a mode, an index, `/dev/null`).
+/// unchanged when it names none (a mode, an index, `/dev/null`). Only `diff --git`, `---` and
+/// `+++` lines name one in a diff written with `--text` and `--no-renames`, as
+/// [`diff_since`]'s is: no binary or rename line.
 ///
 /// # Errors
 ///
@@ -2045,12 +2045,10 @@ fn names_below(dir: &str, line: &str) -> bool {
 fn from_dir(dir: &str, line: &str) -> Result<String, Failure> {
     let words: Vec<&str> = line.split(' ').collect();
     let mut rewritten: Vec<String> = Vec::with_capacity(words.len());
-    let named =
-        line.starts_with("diff --git ") || line.starts_with("--- ") || line.starts_with("+++ ");
     for word in words {
         let path = word.strip_prefix("a/").or_else(|| word.strip_prefix("b/"));
         match path {
-            Some(path) if named => {
+            Some(path) => {
                 let side = word.get(..2).unwrap_or_default();
                 let Some(inside) = path
                     .strip_prefix(dir)
