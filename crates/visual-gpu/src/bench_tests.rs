@@ -2106,17 +2106,55 @@ fn reads_and_writes_the_baseline_below_the_root() {
         Ok(Some("A\t1\n".to_owned())),
         "asking whether it can be written truncates nothing"
     );
-    std::fs::remove_file(root.0.join(BASELINE)).expect("removed");
-    std::fs::create_dir(root.0.join(BASELINE)).expect("a directory in its place");
+    // A baseline that is there but fails otherwise is never read as missing, which would
+    // offer to bless it: bytes that are not text, then a file the system will not write.
+    std::fs::write(root.0.join(BASELINE), [0xff_u8]).expect("bytes that are not UTF-8");
     assert_eq!(
         system.read_baseline().map_err(|error| error.kind()),
-        Err(io::ErrorKind::IsADirectory),
-        "a baseline that cannot be read (EISDIR, on Linux and macOS)"
+        Err(io::ErrorKind::InvalidData),
+        "a baseline that is not text"
+    );
+    let read_only = |readonly: bool| {
+        let mut permissions = std::fs::metadata(root.0.join(BASELINE))
+            .expect("its permissions")
+            .permissions();
+        permissions.set_readonly(readonly);
+        std::fs::set_permissions(root.0.join(BASELINE), permissions).expect("set");
+    };
+    read_only(true);
+    let refused = system.writable().map_err(|error| error.kind());
+    // Writable again before anything is asserted, so that the scratch directory is removed.
+    read_only(false);
+    assert_eq!(
+        refused,
+        Err(io::ErrorKind::PermissionDenied),
+        "a baseline the system will not write"
+    );
+    std::fs::remove_file(root.0.join(BASELINE)).expect("removed");
+    std::fs::create_dir(root.0.join(BASELINE)).expect("a directory in its place");
+    // The same error on every system, the bench's own, never the system's: Windows opens a
+    // directory as access denied, which would ask for a permission (PR 83's run, 2026-12-20).
+    let directory = || {
+        (
+            io::ErrorKind::IsADirectory,
+            "a directory stands where the baseline should be".to_owned(),
+        )
+    };
+    let said = |error: io::Error| (error.kind(), error.to_string());
+    assert_eq!(
+        system.read_baseline().map_err(said),
+        Err(directory()),
+        "a baseline that cannot be read"
     );
     assert_eq!(
-        system.writable().map_err(|error| error.kind()),
-        Err(io::ErrorKind::IsADirectory),
+        system.writable().map_err(said),
+        Err(directory()),
         "nor written"
+    );
+    assert_eq!(
+        system.write_baseline("A\t1\n").map_err(said),
+        Err(directory()),
+        "nor writing it"
     );
     assert_eq!(
         system
@@ -2239,48 +2277,56 @@ fn reads_the_systems_version_or_says_why_not() {
     )
     .expect("a baseline holding this GPU");
     drop(first);
+    // What std says of an exit and of a program it cannot find, which differs by system
+    // (std's Display of ExitStatus, and its error for a program no path holds on Windows),
+    // each written as it reads there.
+    let (exit, missing) = if cfg!(windows) {
+        ("exit code", "program not found")
+    } else {
+        ("exit status", "No such file or directory (os error 2)")
+    };
     for (program, args, line) in [
         (
             "false",
             &[][..],
-            "cannot read the system's version: false exit status: 1",
+            format!("cannot read the system's version: false {exit}: 1"),
         ),
         (
             "sh",
             &["-c", "printf 'no\\nversion\\n' >&2; exit 3"][..],
-            "cannot read the system's version: sh exit status: 3: no version",
+            format!("cannot read the system's version: sh {exit}: 3: no version"),
         ),
         (
             "visual-gpu-no-such-program",
             &[][..],
-            "cannot read the system's version: visual-gpu-no-such-program: No such file or directory (os error 2)",
+            format!("cannot read the system's version: visual-gpu-no-such-program: {missing}"),
         ),
         (
             "true",
             &[][..],
-            "cannot read the system's version: true said no version",
+            "cannot read the system's version: true said no version".to_owned(),
         ),
         (
             "printf",
             &["  \\n"][..],
-            "cannot read the system's version: printf said no version",
+            "cannot read the system's version: printf said no version".to_owned(),
         ),
         (
             "printf",
             &["26.5.2\\033"][..],
-            "cannot read the system's version: printf said \"26.5.2\\u{1b}\", which holds a control, bidirectional formatting or line separator character",
+            "cannot read the system's version: printf said \"26.5.2\\u{1b}\", which holds a control, bidirectional formatting or line separator character".to_owned(),
         ),
         (
             "printf",
             &["26\u{202e}5"][..],
-            "cannot read the system's version: printf said \"26\\u{202e}5\", which holds a control, bidirectional formatting or line separator character",
+            "cannot read the system's version: printf said \"26\\u{202e}5\", which holds a control, bidirectional formatting or line separator character".to_owned(),
         ),
         // Finding K4-4 of the sixth deep review of visual block 2 (#34): two versions not
         // UTF-8 read the same.
         (
             "printf",
             &["26\\377"][..],
-            "cannot read the system's version: printf wrote a version that is not UTF-8 text",
+            "cannot read the system's version: printf wrote a version that is not UTF-8 text".to_owned(),
         ),
     ] {
         let mut failing = System::new(root.0.clone());
@@ -2292,7 +2338,7 @@ fn reads_the_systems_version_or_says_why_not() {
         let mut out = Vec::new();
         assert_eq!(
             run(&["check".to_owned()], &mut failing, &mut out),
-            failure(line),
+            failure(&line),
             "{program}"
         );
     }

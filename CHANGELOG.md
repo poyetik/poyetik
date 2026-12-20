@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The preflight of `cargo xtask check` refuses wgpu's variables (`REFUSED_RUNTIME_PREFIXES`: `WGPU_BACKEND` and the rest of the `WGPU_` family, in any case), which would make a check prove another GPU than CI's, or none, with no record of it, and `RUST_MIN_STACK` (`REFUSED_RUNTIME_VARIABLES`), the stack Rust's standard library gives every thread spawned without a size, libtest's test threads included, which, set, would decide whether a test overflows, hiding an overflow CI sees or making one CI does not; Dependabot no longer proposes naga alone, which every workspace pins together with wgpu and which grouping by name would propose apart, always refused: naga is bumped by hand in the proposal of the wgpu that requires it, and cargo-deny's advisory check still refuses a vulnerable release of either.
 - The supply-chain policy (`deny.toml`, exactly xtask's `DENY_CONFIG`, and the policies of the workspaces apart, derived from it) refuses an allowance no crate uses, where cargo-deny warned of it: a license allowed or excepted, an advisory ignored, a source allowed (its `unused-allowed-license`, `unused-license-exception`, `unused-ignored-advisory` and `unused-allowed-source` levels), so that no exception outlives its reason unseen, each reason true of every workspace that derives it (`Unicode-3.0`'s naming the identifier tables it allows, of the Rust tokenizers and, in the workspaces apart, of the WGSL ones, at build time and at run time); a `bans.skip` matching no crate is still only warned of, cargo-deny 0.20.2 having no level for it.
 
+### Fixed
+
+- `visual-gpu`'s bench says a directory standing where its GPU-time baseline should be in its own words on every system, when it reads, asks whether it can write, and writes the baseline (`BenchIo`): Windows opens a directory as access denied, so that the bench asked there to make it readable instead of moving the directory away.
+
 ## [0.45.0] - 2026-12-20
 
 ### Added

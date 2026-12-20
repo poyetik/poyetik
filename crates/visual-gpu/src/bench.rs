@@ -851,6 +851,24 @@ fn not_as_bless_writes() -> String {
     format!(": not as bless writes it: restore it {}", restore())
 }
 
+/// The bench's own error where a directory stands at `path`, the same on every system: Windows
+/// opens a directory as access denied (Linux and macOS as `EISDIR`), which would ask for a
+/// permission where the directory is to be moved away ([`read_remedy`]).
+///
+/// # Errors
+///
+/// Returns [`io::ErrorKind::IsADirectory`] when `path` is a directory.
+fn no_directory(path: &std::path::Path) -> io::Result<()> {
+    if path.is_dir() {
+        Err(io::Error::new(
+            io::ErrorKind::IsADirectory,
+            "a directory stands where the baseline should be",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// What a baseline that cannot be read asks of `command`, by the kind of its error (`: ` and
 /// its remedy, or nothing): one that is not text restored, a directory in its place moved away
 /// or a permission made readable, then the command run again (never a restore beside a
@@ -1333,6 +1351,7 @@ impl BenchIo for System {
     }
 
     fn read_baseline(&mut self) -> io::Result<Option<String>> {
+        no_directory(&self.root.join(BASELINE))?;
         match std::fs::read_to_string(self.root.join(BASELINE)) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => self.missing().map(|()| None),
@@ -1341,6 +1360,7 @@ impl BenchIo for System {
     }
 
     fn writable(&mut self) -> io::Result<()> {
+        no_directory(&self.root.join(BASELINE))?;
         // Opened without creating or truncating it, then closed as it was.
         let opened = std::fs::OpenOptions::new()
             .write(true)
@@ -1353,6 +1373,7 @@ impl BenchIo for System {
     }
 
     fn write_baseline(&mut self, text: &str) -> io::Result<()> {
+        no_directory(&self.root.join(BASELINE))?;
         std::fs::write(self.root.join(BASELINE), text)
     }
 }
