@@ -4439,3 +4439,26 @@ fn names_the_tools_a_command_starts_by_its_program_toolchain_and_subcommand() {
         );
     }
 }
+
+#[test]
+fn tests_the_copies_the_gpu_workspace_patches_in_and_no_other() {
+    // Today both copies are the same crate, so the step's arguments cannot tell which it
+    // selected: a copy of the WGSL tools' lock alone, of another name, must not be tested from
+    // the GPU workspace (a mutation run of PR 83's CI found the filter's comparison inverted
+    // undetected).
+    let copy = |name, lock| crate::vendored::Vendored {
+        lock,
+        name,
+        ..crate::vendored::VENDORED_CRATES[0]
+    };
+    let copies = [
+        copy("gpu-only", crate::preflight::GPU_LOCK),
+        copy("wgsl-only", crate::preflight::WGSL_LOCK),
+    ];
+    assert_eq!(super::gpu_copies(&copies), ["--package", "gpu-only"]);
+    assert_eq!(
+        super::gpu_copies(&crate::vendored::VENDORED_CRATES),
+        ["--package", "wgpu-hal"],
+        "the one copy of today's list the GPU workspace patches in"
+    );
+}

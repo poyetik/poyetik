@@ -1255,6 +1255,17 @@ pub(crate) fn tests_step(workspace: CargoWorkspace, selection: &[&str]) -> Step 
     )
 }
 
+/// A `--package` of each copy of `vendored` the GPU workspace patches in, and of no other: the
+/// packages [`vendored_tests_step`] tests, apart from its list so that a test feeds it a copy of
+/// another workspace alone.
+pub(crate) fn gpu_copies(vendored: &[crate::vendored::Vendored]) -> Vec<&'static str> {
+    vendored
+        .iter()
+        .filter(|vendored| vendored.lock == crate::preflight::GPU_LOCK)
+        .flat_map(|vendored| ["--package", vendored.name])
+        .collect()
+}
+
 /// The unit tests of the vendored crates (`VENDORED_CRATES`), run from the GPU workspace
 /// on its lock, as the crate that uses them builds them: the tests of each copy's patch, which
 /// the workspace's own tests never run (cargo tests members only). Third-party tests, outside
@@ -1262,10 +1273,8 @@ pub(crate) fn tests_step(workspace: CargoWorkspace, selection: &[&str]) -> Step 
 /// vendored gate proves each copy the published crate and the same pinned files), is not
 /// tested again.
 pub(crate) fn vendored_tests_step() -> Step {
-    let packages: Vec<&str> = crate::vendored::VENDORED_CRATES
-        .iter()
-        .filter(|vendored| vendored.lock == crate::preflight::GPU_LOCK)
-        .flat_map(|vendored| ["--package", vendored.name])
+    let packages: Vec<&str> = gpu_copies(&crate::vendored::VENDORED_CRATES)
+        .into_iter()
         .chain(["--lib", "--locked"])
         .collect();
     cargo_step(
