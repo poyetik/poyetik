@@ -2672,7 +2672,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-25",
-      "updatedAt": "2026-12-19",
+      "updatedAt": "2026-12-20",
       "tasks": [
         {
           "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
@@ -2868,7 +2868,7 @@
           "block": 1
         },
         {
-          "title": "File the roadmap changes those fixes call for in one roadmap commit",
+          "title": "File the roadmap changes those fixes call for",
           "done": true,
           "block": 1
         },
