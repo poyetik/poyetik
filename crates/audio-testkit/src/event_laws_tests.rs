@@ -10,7 +10,10 @@ use audio_core::{
     Values,
 };
 
-use super::{check_event_laws, check_event_laws_at, narrow, not_deaf, reached};
+use super::{
+    check_event_laws, check_event_laws_at, moved_at, moves_among_events, narrow, not_deaf, reached,
+    took_and_ran,
+};
 
 /// A port of kind `kind`.
 const fn port(kind: PortKind) -> PortSpec {
@@ -50,6 +53,9 @@ const IGNORING: u8 = 7;
 /// The driven event body echoes its events with a zero's sign made positive: what only a
 /// comparison of the values' bits sees.
 const CANON: u8 = 8;
+/// No cheat: it echoes its events, writing as given none, so that it is heard by its sends
+/// alone.
+const ECHOING: u8 = 9;
 
 /// A box of one parameter writing, at each frame, the parameter plus the values of the events
 /// it received so far and its signal input, and echoing each event at its frame; the way
@@ -76,7 +82,7 @@ impl<const CHEAT: u8, const AT: u16> Heard<CHEAT, AT> {
         for (frame, value) in values.iter().enumerate() {
             while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() <= narrow(frame))
             {
-                if arrival.inlet() == AT {
+                if arrival.inlet() == AT && CHEAT != ECHOING {
                     *heard += arrival.value().raw();
                     // No subnormal state kept, as a lawful box flushes it (decision 11).
                     if *heard != 0.0_f64 && !heard.is_normal() {
@@ -369,57 +375,227 @@ fn refuses_each_way_of_breaking_them() {
     );
 }
 
-/// [`Heard`] through the virtual table, refusing every value it is given, as an instance of
-/// another box type's values would.
-#[derive(Debug)]
-struct Refusing<S: Sample>(Box<dyn BoxInstance<S>>);
+/// A signal inlet alone.
+static SIGNAL: [PortSpec; 1] = [port(PortKind::Signal)];
 
-impl<S: Sample> Object<S> for Refusing<S> {
-    fn process(&mut self, inputs: &[Block<S>], outputs: &mut [Block<S>]) {
+/// A box of `K` parameters sending one event of its own at every frame, the sum of its values
+/// at that frame and of the events it heard so far, which it also writes: sends of its own,
+/// which the moving case's reference keeps as they are, never re-framed as answers.
+#[derive(Debug)]
+struct Ticking<const K: usize>([f64; K], f64);
+
+impl<const K: usize> Ticking<K> {
+    /// Writes into `outputs`, and sends into `outbox` when there is one, at each frame, the
+    /// value `at` gives the frame plus the events of `received` heard up to it.
+    fn tick<S: Sample, const N: usize>(
+        heard: &mut f64,
+        outputs: &mut [Block<S, N>],
+        at: impl Fn(usize) -> f64,
+        received: &[Arrival],
+        mut outbox: Option<&mut Outbox<'_, N>>,
+    ) {
+        let mut arrivals = received.iter().peekable();
+        for frame in 0..N {
+            while let Some(arrival) = arrivals.next_if(|arrival| arrival.offset() <= narrow(frame))
+            {
+                *heard += arrival.value().raw();
+                // No subnormal state kept, as a lawful box flushes it (decision 11).
+                if *heard != 0.0_f64 && !heard.is_normal() {
+                    *heard = 0.0_f64.copysign(*heard);
+                }
+            }
+            let value = Binary64::from_raw(at(frame) + *heard);
+            for output in outputs.iter_mut() {
+                if let Some(place) = output.get_mut(frame) {
+                    *place = S::from_binary64(value);
+                }
+            }
+            if let Some(outbox) = outbox.as_deref_mut() {
+                let _: Result<(), _> = outbox.send(narrow(frame), 1, value, Cause::Own);
+            }
+        }
+    }
+}
+
+impl<S: Sample, const N: usize, const K: usize> Object<S, N> for Ticking<K> {
+    fn process(&mut self, _: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+        let sum: f64 = self.0.iter().sum();
+        Self::tick(&mut self.1, outputs, |_| sum, &[], None);
+    }
+
+    fn process_events(
+        &mut self,
+        _: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        let sum: f64 = self.0.iter().sum();
+        Self::tick(&mut self.1, outputs, |_| sum, received, Some(outbox));
+    }
+}
+
+// Of two parameters: without one, audio-core's own driven body runs the steady one.
+impl<S: Sample, const N: usize> Driven<S, N, 2> for Ticking<2> {
+    fn set(&mut self, values: Values<2>) {
+        self.0 = values.get().map(audio_core::host::Raw::raw);
+    }
+
+    fn process_driven(
+        &mut self,
+        _: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        params: Driving<'_, N, 2>,
+    ) {
+        let blocks = params.blocks();
+        let at = |frame: usize| -> f64 {
+            blocks
+                .iter()
+                .map(|block| block.get(frame).map_or(0.0_f64, |value| value.raw()))
+                .sum()
+        };
+        Self::tick(&mut self.1, outputs, at, &[], None);
+    }
+
+    fn process_driven_events(
+        &mut self,
+        _: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        params: Driving<'_, N, 2>,
+        received: &[Arrival],
+        outbox: &mut Outbox<'_, N>,
+    ) {
+        let blocks = params.blocks();
+        let at = |frame: usize| -> f64 {
+            blocks
+                .iter()
+                .map(|block| block.get(frame).map_or(0.0_f64, |value| value.raw()))
+                .sum()
+        };
+        Self::tick(&mut self.1, outputs, at, received, Some(outbox));
+    }
+}
+
+impl Create<2> for Ticking<2> {
+    const BOX_MODE: BoxMode = BoxMode::LiveCapable;
+    const EVENTS_PER_FRAME: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 2] = &[
+        audio_core::param!("a", "a", 0.25, -1.0, 1.0),
+        audio_core::param!("b", "b", -0.5, -1.0, 1.0),
+    ];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        values: Values<2>,
+    ) -> impl Driven<S, N, 2> + 'static {
+        Self(values.get().map(audio_core::host::Raw::raw), 0.0)
+    }
+}
+
+impl Create<0> for Ticking<0> {
+    const BOX_MODE: BoxMode = BoxMode::LiveCapable;
+    const EVENTS_PER_FRAME: u16 = 1;
+    const PARAMS: &'static [ParamSpec; 0] = &[];
+
+    fn create<S: Sample, const N: usize>(
+        _: SampleRate,
+        _: Values<0>,
+    ) -> impl Driven<S, N, 0> + 'static {
+        Self([], 0.0)
+    }
+}
+
+/// The box type of [`Ticking`] of `K` parameters, its inlets `inlets`.
+fn ticking<const K: usize>(inlets: &'static [PortSpec]) -> Spec
+where
+    Ticking<K>: Create<K>,
+{
+    Spec::new(ObjectSpec::new::<Ticking<K>, K>(
+        "ticking~",
+        "events",
+        inlets,
+        &OUTLETS,
+        &[],
+        AlgorithmVersion::FIRST,
+    ))
+}
+
+#[test]
+fn holds_a_box_sending_events_of_its_own_among_two_parameters() {
+    // Its own sends at every frame, kept by the reference as they are while its two
+    // parameters move, each in turn, the other at its default.
+    assert_eq!(laws_of(&ticking::<2>(&INLETS)), Ok(()));
+}
+
+#[test]
+fn holds_a_box_with_parameters_and_no_event_inlet() {
+    // Values moving within a block with no event to meet: nothing to reach.
+    assert_eq!(laws_of(&ticking::<2>(&SIGNAL)), Ok(()));
+}
+
+#[test]
+fn holds_a_box_heard_by_its_sends_alone() {
+    // A box writing as given no event, its events echoed: heard by what it sends.
+    assert_eq!(laws_of(&heard::<ECHOING>()), Ok(()));
+}
+
+#[test]
+fn holds_a_box_with_no_event_inlet_and_no_parameter() {
+    // No special values to give and no values to move: the laws it can break, checked.
+    assert_eq!(laws_of(&ticking::<0>(&SIGNAL)), Ok(()));
+}
+
+/// [`Heard`] through the virtual table in engine blocks of `N` frames, refusing every value it
+/// is given, as an instance of another box type's values would.
+#[derive(Debug)]
+struct Refusing<S: Sample, const N: usize = { audio_core::BLOCK_SIZE }>(Box<dyn BoxInstance<S, N>>);
+
+impl<S: Sample, const N: usize> Object<S, N> for Refusing<S, N> {
+    fn process(&mut self, inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
         self.0.process(inputs, outputs);
     }
 
     fn process_events(
         &mut self,
-        inputs: &[Block<S>],
-        outputs: &mut [Block<S>],
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
         received: &[Arrival],
-        outbox: &mut Outbox<'_, { audio_core::BLOCK_SIZE }>,
+        outbox: &mut Outbox<'_, N>,
     ) {
         self.0.process_events(inputs, outputs, received, outbox);
     }
 }
 
-impl<S: Sample> BoxInstance<S> for Refusing<S> {
+impl<S: Sample, const N: usize> BoxInstance<S, N> for Refusing<S, N> {
     fn receive(&mut self, _: &audio_core::ParamValues) -> bool {
         false
     }
 
     fn run_driven(
         &mut self,
-        inputs: &[Block<S>],
-        outputs: &mut [Block<S>],
-        values: &audio_core::DrivenValues,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &audio_core::DrivenValues<N>,
     ) -> bool {
         self.0.run_driven(inputs, outputs, values)
     }
 
     fn run_driven_events(
         &mut self,
-        inputs: &[Block<S>],
-        outputs: &mut [Block<S>],
-        values: &audio_core::DrivenValues,
+        inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+        values: &audio_core::DrivenValues<N>,
         received: &[Arrival],
-        outbox: &mut Outbox<'_, { audio_core::BLOCK_SIZE }>,
+        outbox: &mut Outbox<'_, N>,
     ) -> bool {
         self.0
             .run_driven_events(inputs, outputs, values, received, outbox)
     }
 }
 
-impl<S: Sample> audio_core::Dispatch<S> for Refusing<S> {
+impl<S: Sample, const N: usize> audio_core::Dispatch<S, N> for Refusing<S, N> {
     fn create(rate: SampleRate, values: &audio_core::ParamValues) -> Option<Self> {
-        <Box<dyn BoxInstance<S>> as audio_core::Dispatch<S>>::create(rate, values).map(Self)
+        <Box<dyn BoxInstance<S, N>> as audio_core::Dispatch<S, N>>::create(rate, values).map(Self)
     }
 }
 
@@ -438,6 +614,88 @@ fn refuses_an_instance_refusing_its_own_values() {
             "in binary64, at 8000 Hz, from [-1.0], the instance refused its own values, block 0, \
              with [-1.0]"
         ))
+    );
+}
+
+#[test]
+fn refuses_an_instance_refusing_its_values_in_binary32_alone() {
+    // Each precision is checked: a box keeping the laws in binary64 and refusing its values
+    // in binary32 is refused there, said in binary32.
+    assert_eq!(
+        check_event_laws::<
+            Box<dyn BoxInstance<Binary64>>,
+            Box<dyn BoxInstance<Binary64, 16>>,
+            Refusing<audio_core::Binary32>,
+            Box<dyn BoxInstance<audio_core::Binary32, 16>>,
+            16,
+        >(&HEARD_KEPT)
+        .err(),
+        Some(String::from(
+            "in binary32, at 8000 Hz, from [-1.0], the instance refused its own values, block 0, \
+             with [-1.0]"
+        ))
+    );
+}
+
+#[test]
+fn refuses_a_reference_refusing_its_values_in_its_fine_blocks() {
+    // The moving case's reference refusing its values, the box keeping the laws: refused in
+    // the first moving block, its parameter moved at the frame its first draw gives. From
+    // the state 0, SplitMix64's first draw is 0xe220_a839_7b1d_cdaf, 1 modulo the 3 frames
+    // of the grid of 16 after the first fine block of a block of 64: frame 16 * (1 + 1).
+    assert_eq!(
+        check_event_laws::<
+            Box<dyn BoxInstance<Binary64>>,
+            Refusing<Binary64, 16>,
+            Box<dyn BoxInstance<audio_core::Binary32>>,
+            Box<dyn BoxInstance<audio_core::Binary32, 16>>,
+            16,
+        >(&HEARD_KEPT)
+        .err(),
+        Some(String::from(
+            "in binary64, at 8000 Hz, moving, the instance refused its own values, block 0, \
+             moving parameter 0 at frame 32, from [-1.0] to [1.0]"
+        ))
+    );
+}
+
+#[test]
+fn refuses_a_box_type_not_built_for_the_engine_block_or_its_reference_s() {
+    // A factory holds constructors for the blocks of `ENGINE_BLOCKS` alone: 8 frames is not
+    // among them, so that the instances, or the moving case's reference alone, are not
+    // created.
+    assert!(!audio_core::ENGINE_BLOCKS.contains(&8), "8 frames unbuilt");
+    assert_eq!(
+        check_event_laws_at::<
+            Box<dyn BoxInstance<Binary64, 8>>,
+            Box<dyn BoxInstance<Binary64, 8>>,
+            Box<dyn BoxInstance<audio_core::Binary32, 8>>,
+            Box<dyn BoxInstance<audio_core::Binary32, 8>>,
+            8,
+            8,
+        >(&HEARD_KEPT)
+        .err(),
+        Some(String::from(
+            "in binary64, at 8000 Hz, from [-1.0], the box type is not built for engine blocks \
+             of 8 frame(s)"
+        )),
+        "the instances"
+    );
+    assert_eq!(
+        check_event_laws_at::<
+            Box<dyn BoxInstance<Binary64, 16>>,
+            Box<dyn BoxInstance<Binary64, 8>>,
+            Box<dyn BoxInstance<audio_core::Binary32, 16>>,
+            Box<dyn BoxInstance<audio_core::Binary32, 8>>,
+            16,
+            8,
+        >(&HEARD_KEPT)
+        .err(),
+        Some(String::from(
+            "in binary64, at 8000 Hz, moving, the box type is not built for engine blocks of 8 \
+             frame(s)"
+        )),
+        "the reference alone"
     );
 }
 
@@ -510,6 +768,50 @@ fn reads_what_a_box_sent_through_the_outbox_it_lent_and_for_its_arrivals_alone()
             "the law's outbox: 0 answer counts for 1 events received, one per event needed"
         )),
     );
+}
+
+#[test]
+fn moves_the_values_among_events_only_with_a_parameter_an_event_inlet_and_two_fine_blocks() {
+    // The regime the moving case must reach: a law blind to it would let a case never
+    // reaching it pass.
+    let both = ticking::<2>(&INLETS);
+    assert!(moves_among_events(&both, (64, 16)), "four fine blocks");
+    assert!(moves_among_events(&both, (32, 16)), "two fine blocks");
+    assert!(!moves_among_events(&both, (16, 16)), "one fine block");
+    assert!(
+        !moves_among_events(&both, (16, 32)),
+        "a fine block above the block"
+    );
+    assert!(
+        !moves_among_events(&ticking::<0>(&INLETS), (64, 16)),
+        "no parameter"
+    );
+    assert!(
+        !moves_among_events(&ticking::<2>(&SIGNAL), (64, 16)),
+        "no event inlet"
+    );
+}
+
+#[test]
+fn moves_the_values_on_the_fine_grid_after_the_first_fine_block_or_at_the_start() {
+    // A draw of 7 among 3 fine blocks after the first is the second of them (7 mod 3 = 1):
+    // frame 2 * 16 = 32.
+    assert_eq!(moved_at(7, (4, 16)), 32, "four fine blocks of 16");
+    assert_eq!(
+        moved_at(9, (4, 16)),
+        16,
+        "the first fine block after the first"
+    );
+    assert_eq!(moved_at(5, (2, 8)), 8, "two fine blocks: the second alone");
+    assert_eq!(moved_at(7, (1, 16)), 0, "one fine block: at its start");
+}
+
+#[test]
+fn counts_an_instance_as_taken_only_when_it_took_its_values_and_ran() {
+    assert!(took_and_ran(true, true), "took and ran");
+    assert!(!took_and_ran(false, true), "refused its values");
+    assert!(!took_and_ran(true, false), "did not run");
+    assert!(!took_and_ran(false, false), "neither");
 }
 
 #[test]

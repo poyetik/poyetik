@@ -79,9 +79,7 @@ where
     T32: Dispatch<Binary32, N> + 'static,
     F32: Dispatch<Binary32, R> + 'static,
 {
-    if N.checked_rem(R) != Some(0) {
-        return Err(format!("a fine block of {R} frames does not divide {N}"));
-    }
+    divides(N, R)?;
     check_precision::<Binary64, T64, F64, N, R>(spec)
         .map_err(|law| format!("in binary64, {law}"))?;
     check_precision::<Binary32, T32, F32, N, R>(spec).map_err(|law| format!("in binary32, {law}"))
@@ -125,10 +123,54 @@ fn check_precision<
     }
     // The values move within a block, among events: a parameter, an event inlet, and a block
     // of two fine blocks or more.
-    let within = N > R;
-    let among_events = !spec.params().is_empty() && !event_inlets(spec).is_empty();
-    reached(within && among_events, both_sides)?;
+    reached(moves_among_events(spec, (N, R)), both_sides)?;
     not_deaf(!event_inlets(spec).is_empty(), heard)
+}
+
+/// Whether a fine block of `fine` frames divides an engine block of `frames`, refused as the
+/// laws say it when it does not: a run-time test of the instantiation's constants, so that
+/// both ways are taken by the tests whatever the instantiation.
+///
+/// # Errors
+///
+/// When it does not divide it.
+fn divides(frames: usize, fine: usize) -> Result<(), String> {
+    if frames.checked_rem(fine) == Some(0) {
+        Ok(())
+    } else {
+        Err(format!(
+            "a fine block of {fine} frames does not divide {frames}"
+        ))
+    }
+}
+
+/// Whether the values of `spec` move within an engine block among events, in engine blocks
+/// of `frames` and fine blocks of `fine`: a parameter, an event inlet, and a block of two
+/// fine blocks or more.
+fn moves_among_events(spec: &Spec, (frames, fine): (usize, usize)) -> bool {
+    frames > fine && !spec.params().is_empty() && !event_inlets(spec).is_empty()
+}
+
+/// The frame the values move at in a block of `fine` fine blocks of `frames` each, from the
+/// draw `draw`: on the grid of the fine blocks, after the first, when the block holds two or
+/// more; at its start otherwise.
+fn moved_at(draw: u64, (fine, frames): (usize, usize)) -> usize {
+    if fine > 1 {
+        frames.saturating_mul(1_usize.saturating_add(below(draw, fine.saturating_sub(1))))
+    } else {
+        0
+    }
+}
+
+/// Whether an instance took its values (`took`) and its driven body ran (`ran`).
+const fn took_and_ran(took: bool, ran: bool) -> bool {
+    took && ran
+}
+
+/// Whether a block given events wrote or sent otherwise than given none: `given` and `silent`,
+/// each what it wrote, by its bits, and what it sent.
+fn changed(given: (&[u64], &[Kept]), silent: (&[u64], &[Kept])) -> bool {
+    given.0 != silent.0 || given.1 != silent.1
 }
 
 /// The law that a box hears its events: one with an event inlet (`listens`) writes or sends
@@ -195,51 +237,42 @@ fn check_special<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
             Some(Arrival::at(narrow(frame), inlet, Binary64::from_raw(value)))
         })
         .collect();
-    let mut steady = T::create(rate, values).ok_or_else(|| unbuilt(N))?;
-    let mut driven = T::create(rate, values).ok_or_else(|| unbuilt(N))?;
+    let mut steady = built::<S, T, N>(rate, values)?;
+    let mut driven = built::<S, T, N>(rate, values)?;
     let input: Vec<Block<S, N>> = (0..spec.signal_inlets()).map(|_| [S::ZERO; N]).collect();
-    let driving = constant::<N>(values)?;
+    let driving = constant::<N>(values);
     let mut sides = [
         Side::for_block(spec, &arrivals),
         Side::for_block(spec, &arrivals),
     ];
     let [by_steady, by_driven] = &mut sides;
-    if !steady.receive(values) {
-        return Err(String::from("the instance refused its own values"));
-    }
-    by_steady.run(spec, &arrivals, |outputs, outbox| {
+    took(steady.receive(values), None)?;
+    let steady_body = |outputs: &mut [Block<S, N>], outbox: &mut Outbox<'_, N>| {
         steady.process_events(&input, outputs, &arrivals, outbox);
-    })?;
-    let ran = by_driven.run(spec, &arrivals, |outputs, outbox| {
+    };
+    by_steady.run(spec, &arrivals, steady_body)?;
+    let driven_body = |outputs: &mut [Block<S, N>], outbox: &mut Outbox<'_, N>| {
         driven.run_driven_events(&input, outputs, &driving, &arrivals, outbox)
-    })?;
-    if !ran {
-        return Err(String::from("the instance refused its own values"));
-    }
+    };
+    let ran = by_driven.run(spec, &arrivals, driven_body)?;
+    took(ran, None)?;
     compare(&sides)
 }
 
 /// The values of `spec`'s box type with its parameter `param` at one end of its range, the
-/// upper one when `upper`, the others at their defaults.
-///
-/// # Errors
-///
-/// Why the values are refused, which a range's own ends cannot be.
-fn at_end(spec: &Spec, param: usize, upper: bool) -> Result<ParamValues, String> {
-    let values: Vec<Binary64> = spec
-        .params()
-        .iter()
-        .enumerate()
-        .map(|(index, range)| {
-            let value = match (index == param, upper) {
-                (true, true) => range.maximum(),
-                (true, false) => range.minimum(),
-                (false, _) => range.default_value(),
-            };
-            Binary64::new(value)
-        })
-        .collect();
-    ParamValues::of(spec, &values).map_err(|error| format!("{error}"))
+/// upper one when `upper`, the others at their defaults: values every range accepts, taken
+/// as [`ParamValues::within`] takes them, with no refusal to handle.
+fn at_end(spec: &Spec, param: usize, upper: bool) -> ParamValues {
+    let mut index = 0_usize;
+    ParamValues::within(spec, |range| {
+        let value = match (index == param, upper) {
+            (true, true) => range.maximum(),
+            (true, false) => range.minimum(),
+            (false, _) => range.default_value(),
+        };
+        index = index.saturating_add(1);
+        value
+    })
 }
 
 /// The moving case at `rate`, [`BLOCKS`] blocks; how many had an event on each side of their
@@ -264,22 +297,17 @@ fn check_moving<
         return Ok(0);
     }
     let fine = N.checked_div(R).unwrap_or(1).max(1);
-    let first = at_end(spec, 0, false)?;
-    let mut driven = T::create(rate, &first).ok_or_else(|| unbuilt(N))?;
-    let mut steady = F::create(rate, &first).ok_or_else(|| unbuilt(R))?;
+    let first = at_end(spec, 0, false);
+    let mut driven = built::<S, T, N>(rate, &first)?;
+    let mut steady = built::<S, F, R>(rate, &first)?;
     let inlets = event_inlets(spec);
     let mut before = first;
     let mut both_sides = 0_usize;
     for block in 0..BLOCKS {
         let param = block.checked_rem(count).unwrap_or(0);
-        let after = at_end(spec, param, block.is_multiple_of(2))?;
+        let after = at_end(spec, param, block.is_multiple_of(2));
         // On the grid of `R`, after the first fine block when the block holds two.
-        let drawn_at = below(splitmix64(state), fine.saturating_sub(1));
-        let moved = if fine > 1 {
-            R.saturating_mul(1_usize.saturating_add(drawn_at))
-        } else {
-            0
-        };
+        let moved = moved_at(splitmix64(state), (fine, R));
         let arrivals = arrivals::<N>(&inlets, state);
         let input = input::<S, N>(spec.signal_inlets(), state);
         if arrivals
@@ -296,44 +324,38 @@ fn check_moving<
             shown(&before),
             shown(&after)
         );
-        let driving = moving::<N>((&before, &after), moved)?;
+        let driving = moving::<N>((&before, &after), moved);
         let mut by_driven = Side::<S, N>::for_block(spec, &arrivals);
-        let ran = by_driven.run(spec, &arrivals, |outputs, outbox| {
+        let driven_body = |outputs: &mut [Block<S, N>], outbox: &mut Outbox<'_, N>| {
             driven.run_driven_events(&input, outputs, &driving, &arrivals, outbox)
-        })?;
-        if !ran {
-            return Err(format!("the instance refused its own values, {at}"));
-        }
+        };
+        let ran = by_driven.run(spec, &arrivals, driven_body)?;
+        took(ran, Some(&at))?;
         let by_steady = fine_steady::<S, F, N, R>(
             spec,
             &mut steady,
             (&input, &arrivals),
             (&before, &after, moved),
         )
-        .map_err(|law| format!("{law}, {at}"))?;
-        compare(&[by_steady, by_driven]).map_err(|law| format!("{law}, {at}"))?;
+        .map_err(placed(&at))?;
+        compare(&[by_steady, by_driven]).map_err(placed(&at))?;
         before = after;
     }
     Ok(both_sides)
 }
 
 /// `before` at the frames of a block of `N` before `moved`, `after` from it, as the driven
-/// body takes them.
-///
-/// # Errors
-///
-/// Why the values are refused, which values a box type gave itself cannot be.
+/// body takes them: values of the box type, taken as [`DrivenValues::within`] takes them,
+/// with no refusal to handle.
 fn moving<const N: usize>(
     (before, after): (&ParamValues, &ParamValues),
     moved: usize,
-) -> Result<DrivenValues<N>, String> {
-    let blocks = before
-        .params()
-        .iter()
-        .zip(after.params().iter())
-        .map(|(&from, &to)| core::array::from_fn(|frame| if frame < moved { from } else { to }))
-        .collect();
-    DrivenValues::of(before.spec(), blocks).map_err(|error| format!("{error}"))
+) -> DrivenValues<N> {
+    let (from, to) = (before.params(), after.params());
+    DrivenValues::within(before.spec(), |place, _, frame| {
+        let values = if frame < moved { &from } else { &to };
+        values.get(place).map_or(f64::NAN, |value| value.raw())
+    })
 }
 
 /// The reference of the moving case: `steady` run by its steady event body, block of `R`
@@ -354,9 +376,7 @@ fn fine_steady<S: LawSample, F: Dispatch<S, R>, const N: usize, const R: usize>(
     let mut base = 0_usize;
     for start in (0..N).step_by(R.max(1)) {
         let values = if start < moved { before } else { after };
-        if !steady.receive(values) {
-            return Err(String::from("the instance refused its own values"));
-        }
+        took(steady.receive(values), None)?;
         let end = start.saturating_add(R);
         let part: Vec<Arrival> = arrivals
             .iter()
@@ -381,14 +401,13 @@ fn fine_steady<S: LawSample, F: Dispatch<S, R>, const N: usize, const R: usize>(
             })
             .collect();
         let mut side = Side::<S, R>::for_block(spec, &part);
-        side.run(spec, &part, |outputs, outbox| {
+        let body = |outputs: &mut [Block<S, R>], outbox: &mut Outbox<'_, R>| {
             steady.process_events(&fine_input, outputs, &part, outbox);
-        })?;
+        };
+        side.run(spec, &part, body)?;
         for (block, fine) in whole.outputs.iter_mut().zip(&side.outputs) {
-            for (frame, sample) in fine.iter().enumerate() {
-                if let Some(place) = block.get_mut(start.saturating_add(frame)) {
-                    *place = *sample;
-                }
+            for (place, sample) in block.iter_mut().skip(start).zip(fine) {
+                *place = *sample;
             }
         }
         whole
@@ -423,9 +442,9 @@ fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
     state: &mut u64,
 ) -> Result<usize, String> {
     let first = sets.get(case).ok_or("no parameter set")?;
-    let mut steady = T::create(rate, first).ok_or_else(|| unbuilt(N))?;
-    let mut driven = T::create(rate, first).ok_or_else(|| unbuilt(N))?;
-    let mut quiet = T::create(rate, first).ok_or_else(|| unbuilt(N))?;
+    let mut steady = built::<S, T, N>(rate, first)?;
+    let mut driven = built::<S, T, N>(rate, first)?;
+    let mut quiet = built::<S, T, N>(rate, first)?;
     let mut heard = 0_usize;
     let inlets = event_inlets(spec);
     for block in 0..BLOCKS {
@@ -438,13 +457,13 @@ fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
             .ok_or("no parameter set")?;
         let arrivals = arrivals::<N>(&inlets, state);
         let input = input::<S, N>(spec.signal_inlets(), state);
-        let driving = constant::<N>(values)?;
+        let driving = constant::<N>(values);
         let mut sides = [
             Side::for_block(spec, &arrivals),
             Side::for_block(spec, &arrivals),
         ];
         let [by_steady, by_driven] = &mut sides;
-        let (took, operations) = heap_operations_during(|| {
+        let measured = || {
             let took = steady.receive(values);
             let by_steady = by_steady.run(spec, &arrivals, |outputs, outbox| {
                 steady.process_events(&input, outputs, &arrivals, outbox);
@@ -452,25 +471,26 @@ fn check_case<S: LawSample, T: Dispatch<S, N> + 'static, const N: usize>(
             let ran = by_driven.run(spec, &arrivals, |outputs, outbox| {
                 driven.run_driven_events(&input, outputs, &driving, &arrivals, outbox)
             });
-            by_steady.and(ran).map(|ran| took && ran)
-        })?;
+            by_steady.and(ran).map(|ran| took_and_ran(took, ran))
+        };
+        let (took, operations) = heap_operations_during(measured)?;
         let took = took?;
         let at = format!("block {block}, with {:?}", shown(values));
-        if !took {
-            return Err(format!("the instance refused its own values, {at}"));
-        }
-        check_heap(operations, spec.mode()).map_err(|law| format!("{law}, {at}"))?;
-        compare(&sides).map_err(|law| format!("{law}, {at}"))?;
+        self::took(took, Some(&at))?;
+        check_heap(operations, spec.mode()).map_err(placed(&at))?;
+        compare(&sides).map_err(placed(&at))?;
         // The same block given no event: what the events changed.
         let mut silent = Side::<S, N>::for_block(spec, &[]);
-        if !quiet.receive(values) {
-            return Err(format!("the instance refused its own values, {at}"));
-        }
-        silent.run(spec, &[], |outputs, outbox| {
+        self::took(quiet.receive(values), Some(&at))?;
+        let silent_body = |outputs: &mut [Block<S, N>], outbox: &mut Outbox<'_, N>| {
             quiet.process_events(&input, outputs, &[], outbox);
-        })?;
+        };
+        silent.run(spec, &[], silent_body)?;
         let [given, _] = &sides;
-        if written(given) != written(&silent) || given.sent != silent.sent {
+        if changed(
+            (&written(given), &given.sent),
+            (&written(&silent), &silent.sent),
+        ) {
             heard = heard.saturating_add(1);
         }
     }
@@ -538,15 +558,50 @@ fn input<S: Sample, const N: usize>(inlets: usize, state: &mut u64) -> Vec<Block
         .collect()
 }
 
-/// `values` at every frame of a block, as the driven body takes them.
+/// `values` at every frame of a block, as the driven body takes them: values of the box
+/// type, taken as [`DrivenValues::within`] takes them, with no refusal to handle.
+fn constant<const N: usize>(values: &ParamValues) -> DrivenValues<N> {
+    let params = values.params();
+    DrivenValues::within(values.spec(), |place, _, _| {
+        params.get(place).map_or(f64::NAN, |value| value.raw())
+    })
+}
+
+/// An instance of `T` at `rate`, of `values`, in engine blocks of `N` frames.
 ///
 /// # Errors
 ///
-/// Why the values are refused, which values a box type gave itself cannot be.
-fn constant<const N: usize>(values: &ParamValues) -> Result<DrivenValues<N>, String> {
-    let blocks = values.params().iter().map(|&value| [value; N]).collect();
-    DrivenValues::of(values.spec(), blocks).map_err(|error| format!("{error}"))
+/// [`unbuilt`]'s refusal when `T` creates none: one refusal for every place the laws create
+/// an instance, proven once whatever the instance type.
+fn built<S: Sample, T: Dispatch<S, N>, const N: usize>(
+    rate: SampleRate,
+    values: &ParamValues,
+) -> Result<T, String> {
+    T::create(rate, values).ok_or_else(|| unbuilt(N))
 }
+
+/// Whether an instance took the values it was given (`took`), refused with `at`, the place it
+/// refused them at, when there is one: the one refusal of every place the laws give an
+/// instance its values, proven once whatever the instance type.
+///
+/// # Errors
+///
+/// When it did not take them.
+fn took(took: bool, at: Option<&str>) -> Result<(), String> {
+    match (took, at) {
+        (true, _) => Ok(()),
+        (false, Some(at)) => Err(format!("the instance refused its own values, {at}")),
+        (false, None) => Err(String::from("the instance refused its own values")),
+    }
+}
+
+/// A law broken at `at`, said with its place.
+fn placed(at: &str) -> impl Fn(String) -> String + '_ {
+    move |law| format!("{law}, {at}")
+}
+
+/// A send a body kept, as (frame, outlet, value bits, cause).
+type Kept = (u32, u16, u64, Cause);
 
 /// What one body wrote and sent in a block.
 struct Side<S: Sample, const N: usize> {
@@ -557,7 +612,7 @@ struct Side<S: Sample, const N: usize> {
     /// The counts of its answers, one per arrival.
     counts: Vec<u16>,
     /// The sends it kept, as (frame, outlet, value bits, cause).
-    sent: Vec<(u32, u16, u64, Cause)>,
+    sent: Vec<Kept>,
     /// Its first refused send.
     refused: Option<audio_core::Breach>,
 }
@@ -590,15 +645,12 @@ impl<S: LawSample, const N: usize> Side<S, N> {
         body: impl FnOnce(&mut [Block<S, N>], &mut Outbox<'_, N>) -> R,
     ) -> Result<R, String> {
         let mut ledger = Ledger::default();
-        let mut outbox = Outbox::given(
-            spec.outlets(),
-            Declared::of(spec),
+        let mut outbox = lent(
+            spec,
             arrivals,
-            &mut self.room,
-            &mut self.counts,
+            (&mut self.room, &mut self.counts),
             &mut ledger,
-        )
-        .map_err(|refused| format!("the law's outbox: {refused}"))?;
+        )?;
         let answer = body(&mut self.outputs, &mut outbox);
         self.sent.extend(
             self.room
@@ -609,6 +661,30 @@ impl<S: LawSample, const N: usize> Side<S, N> {
         self.refused = ledger.refused();
         Ok(answer)
     }
+}
+
+/// The outbox a side lends a body of `spec`'s box type given `arrivals`, writing into `room`
+/// and `counts`, what its sends leave in `ledger`: generic over the engine block alone, so that
+/// its refusal is proven once for every body a side runs.
+///
+/// # Errors
+///
+/// The outbox's refusal, in words, when `counts` holds fewer than one per arrival.
+fn lent<'side, const N: usize>(
+    spec: &'side Spec,
+    arrivals: &'side [Arrival],
+    (room, counts): (&'side mut [Sent], &'side mut [u16]),
+    ledger: &'side mut Ledger,
+) -> Result<Outbox<'side, N>, String> {
+    Outbox::given(
+        spec.outlets(),
+        Declared::of(spec),
+        arrivals,
+        room,
+        counts,
+        ledger,
+    )
+    .map_err(|refused| format!("the law's outbox: {refused}"))
 }
 
 /// Checks that both sides wrote lawful samples, the same bits, and sent the same.
