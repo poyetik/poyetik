@@ -1957,6 +1957,10 @@
         {
           "title": "Mutate the GPU workspace on a copy of the tree, not in place, in both of its mutation runs (the full check's and the unviable build of the changed lines the default and light checks run), so that a run killed before it restores a mutant cannot leave it in the working tree",
           "done": false
+        },
+        {
+          "title": "Review the unviable mutants of the changed lines of every apart workspace, the WGSL tools' included, as the root's and the GPU workspace's are",
+          "done": false
         }
       ]
     },

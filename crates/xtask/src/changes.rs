@@ -1907,7 +1907,9 @@ pub(crate) fn rust_mutants_of_changed_lines(
 /// the full check would find unviable is found unviable here (the same arguments, the same
 /// tree), so a review missing from a commit is refused before its pull request: what only
 /// the default and full checks proved, after their mutation runs. A stale review stays theirs
-/// to refuse, the pass seeing the changed lines alone.
+/// to refuse, the pass seeing the changed lines alone. The WGSL tools workspace's changed
+/// lines are not built here, their unviable mutants left to the full check, until #24 step
+/// 328.
 ///
 /// # Errors
 ///
