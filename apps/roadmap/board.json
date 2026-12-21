@@ -2440,7 +2440,7 @@
       "column": "later",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-13",
-      "updatedAt": "2026-12-18",
+      "updatedAt": "2026-12-21",
       "tasks": [
         {
           "title": "An exact time base: a tempo unit that represents every stated tempo exactly, and positions kept in exact integers (beats scaled by the frame rate), with no division on the path of a step",
@@ -2475,7 +2475,7 @@
           "done": false
         },
         {
-          "title": "The visual library's instant and the time crate: the crate gains the exact conversion from an image index over a rate, with a differential test (every index and rate of the test matrix gives the same seconds and the same order through both types); whether the visual library's Instant moves into the crate decided here",
+          "title": "One moment type, the visual library's Instant moved into the crate (decided 2026-12-21): the audio library, the visual library and the coordinating layer use it, the rounding of an instant to an audio frame done once, by decision 19's rule, and the render path keeps its integer frames; the crate gains the exact conversion from an image index over a rate, held by its own tests, and visual-core is refactored onto it",
           "done": false
         }
       ]
