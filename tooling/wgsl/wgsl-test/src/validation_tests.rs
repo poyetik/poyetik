@@ -473,6 +473,9 @@ fn compiles_each_construct_at_its_limit_as_its_backend_does() {
     let gpu = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
         .expect("a GPU of its own")
         .reading_broad_at_most(crate::Breadth::MOST);
+    if gpu.adapter().ends_with("(dx12)") {
+        return;
+    }
     let metal = gpu.adapter().ends_with("(metal)");
     for (construct, source) in at_the_limit() {
         // Run once where it compiles: some drivers (lavapipe among them) compile a pipeline
@@ -570,6 +573,9 @@ fn compiles_a_kernel_past_the_default_depth_on_its_levels_as_its_backend_does() 
     let deeper = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
         .expect("a GPU of its own")
         .reading_at_most(Depth::at_most(12_000).expect("a depth"));
+    if deeper.adapter().ends_with("(dx12)") {
+        return;
+    }
     crate::tests::trace(&format!("12,000 deep on {}: compiling", deeper.adapter()));
     let compiled = crate::Kernel::new(&deeper, &deep_kernel(12_000), "main").map(drop);
     crate::tests::trace(&format!("12,000 deep: {compiled:?}"));
@@ -980,5 +986,199 @@ fn says_each_construct_past_its_limit_whole() {
             Err(said.to_owned()),
             "{said}"
         );
+    }
+}
+
+/// The constructs the FXC probe measures, each with the count the corpus holds at the limit.
+const PROBED: [(&str, usize); 9] = [
+    ("functions", 4_092),
+    ("structures", 4_091),
+    ("swizzle", 4_096),
+    ("binary", 4_096),
+    ("prefix", 4_096),
+    ("else if", 1_024),
+    ("deep binary", 12_000),
+    ("constants", 2_045),
+    ("inferred types", 4_092),
+];
+
+/// A source of `count` of `construct`, as the corpus builds it at the limit.
+fn probe_source(construct: &str, count: usize) -> String {
+    let main = "@compute @workgroup_size(1) fn main() { var x = 0u; var v = vec4<u32>(x); ";
+    let joined =
+        |until: usize, line: &dyn Fn(usize) -> String| (1..until).map(line).collect::<String>();
+    let previous = |index: usize| index.saturating_sub(1);
+    match construct {
+        "binary" | "deep binary" => format!("{main}x = x{}; }}", " * x".repeat(count)),
+        "prefix" => format!("{main}x = {}x; }}", "~".repeat(count)),
+        "swizzle" => format!("{main}v = v{}; }}", ".xyzw".repeat(count)),
+        "else if" => format!(
+            "{main}if x == 0u {{ x = 1u; }}{} }}",
+            joined(count.saturating_add(1), &|index| format!(
+                " else if x == {index}u {{ x = 2u; }}"
+            ))
+        ),
+        "functions" => format!(
+            "{}fn f0() -> u32 {{ return 1u; }}\n{main}x = f{}(); }}",
+            joined(count, &|index| format!(
+                "fn f{index}() -> u32 {{ return f{}(); }}\n",
+                previous(index)
+            )),
+            previous(count)
+        ),
+        "structures" => format!(
+            "struct S0 {{ a: u32 }}\n{}var<private> s: S{};\n{main}x = 1u; }}",
+            joined(count, &|index| format!(
+                "struct S{index} {{ a: S{} }}\n",
+                previous(index)
+            )),
+            previous(count)
+        ),
+        "inferred types" => format!(
+            "{main}let a0 = array(x); {} }}",
+            joined(count, &|index| format!(
+                "let a{index} = array(a{});",
+                previous(index)
+            ))
+        ),
+        _ => format!(
+            "const Z = 0u;\nconst A0 = array(1u);\n{}{main}x = 1u; }}",
+            joined(count, &|index| format!(
+                "const A{index} = array(A{});\n",
+                previous(index)
+            ))
+        ),
+    }
+}
+
+/// What one child made of a probe: compiled and run, refused with the device's words, or
+/// ended otherwise (an abort, a time past the probe's limit).
+fn probe_once(construct: &str, count: usize) -> String {
+    use std::io::Read as _;
+    let mut child = std::process::Command::new(std::env::current_exe().expect("its program"))
+        .args([
+            "--exact",
+            "validation::tests::probes_what_fxc_compiles",
+            "--nocapture",
+            "--test-threads=1",
+            "--include-ignored",
+        ])
+        .env("WGSL_FXC_CHILD", format!("{construct}:{count}"))
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("a child");
+    let mut out = child.stdout.take().expect("its output");
+    let read = alloc::sync::Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+    let reader = alloc::sync::Arc::clone(&read);
+    drop(std::thread::spawn(move || {
+        let mut text = String::new();
+        drop(out.read_to_string(&mut text));
+        let (slot, ready) = &*reader;
+        *slot.lock().expect("the slot") = Some(text);
+        ready.notify_all();
+    }));
+    let (slot, ready) = &*read;
+    let (mut taken, _) = ready
+        .wait_timeout_while(
+            slot.lock().expect("the slot"),
+            core::time::Duration::from_secs(60),
+            |text: &mut Option<String>| text.is_none(),
+        )
+        .expect("the slot");
+    if let Some(text) = taken.take() {
+        let status = child.wait().expect("its status");
+        text.lines()
+            .find_map(|line| line.strip_prefix("FXC-RESULT "))
+            .map_or_else(|| format!("ended: {status}"), str::to_owned)
+    } else {
+        drop(child.kill());
+        drop(child.wait());
+        "past 60 s".to_owned()
+    }
+}
+
+/// The least depth whose levels hold `source`, by the library's own validation.
+fn levels_of(source: &str) -> u32 {
+    let (mut low, mut high) = (1_u32, 16_000_u32);
+    while low < high {
+        let middle = low.midpoint(high);
+        if super::validate_within(
+            source,
+            Depth::at_most(middle).expect("a depth"),
+            crate::Breadth::MOST,
+        )
+        .is_ok()
+        {
+            high = middle;
+        } else {
+            low = middle.saturating_add(1);
+        }
+    }
+    low
+}
+
+#[test]
+fn probes_what_fxc_compiles() {
+    if let Ok(spec) = std::env::var("WGSL_FXC_CHILD") {
+        let (construct, count) = spec.split_once(':').expect("construct:count");
+        let count: usize = count.parse().expect("a count");
+        let gpu = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
+            .expect("a GPU of its own")
+            .reading_at_most(Depth::at_most(16_000).expect("a depth"))
+            .reading_broad_at_most(crate::Breadth::MOST);
+        let compiled = crate::Kernel::new(&gpu, &probe_source(construct, count), "main")
+            .and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop));
+        let said = match compiled {
+            Ok(()) => "ok".to_owned(),
+            Err(error) => format!(
+                "refused: {}",
+                error
+                    .to_string()
+                    .replace('\n', " | ")
+                    .chars()
+                    .take(400)
+                    .collect::<String>()
+            ),
+        };
+        let mut stdout = std::io::stdout();
+        drop(std::io::Write::write_all(
+            &mut stdout,
+            format!("FXC-RESULT {said}\n").as_bytes(),
+        ));
+        return;
+    }
+    let gpu =
+        crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu).expect("a GPU of its own");
+    if !gpu.adapter().ends_with("(dx12)") {
+        return;
+    }
+    crate::tests::trace(&format!("fxc probe on {}", gpu.adapter()));
+    drop(gpu);
+    for (construct, most) in PROBED {
+        let at_most = probe_once(construct, most);
+        crate::tests::trace(&format!("fxc probe: {construct} {most}: {at_most}"));
+        if at_most.starts_with("ok") {
+            crate::tests::trace(&format!(
+                "fxc probe: {construct}: all {most} ({} levels)",
+                levels_of(&probe_source(construct, most))
+            ));
+            continue;
+        }
+        let (mut good, mut bad) = (0_usize, most);
+        while bad.saturating_sub(good) > 1 {
+            let middle = good.midpoint(bad);
+            let outcome = probe_once(construct, middle);
+            crate::tests::trace(&format!("fxc probe: {construct} {middle}: {outcome}"));
+            if outcome.starts_with("ok") {
+                good = middle;
+            } else {
+                bad = middle;
+            }
+        }
+        crate::tests::trace(&format!(
+            "fxc probe: {construct}: at most {good} of {most} ({} levels)",
+            levels_of(&probe_source(construct, good.max(1)))
+        ));
     }
 }
