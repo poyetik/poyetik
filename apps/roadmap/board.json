@@ -3150,7 +3150,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-26",
-      "updatedAt": "2026-12-20",
+      "updatedAt": "2026-12-21",
       "tasks": [
         {
           "title": "xtask runs the Windows job's part on Windows: the preflight accepts Windows for that part alone and refuses it for every other, and the tests of the GPU and WGSL workspaces run there (no Unix path such as /dev/null outside a test marked for Unix, each test that cannot run on Windows stated with its reason)",
@@ -3166,6 +3166,10 @@
         },
         {
           "title": "A run of some parts runs the Windows part: the marker [ci windows] (and a run by hand given it) starts the Windows job alone, its condition naming the part, so that the job is debugged without a full run; until then cargo xtask's usage names the part, which runs on CI's full runs only",
+          "done": false
+        },
+        {
+          "title": "The Windows job back in the gate of the full run (no continue-on-error, the final job waiting for it, the clause of CLAUDE.md saying it is outside the gate removed), once DirectX 12's FXC limits are measured on WARP by a probe run, its run named, and the Windows part launchable alone (step 4): the depth each construct of the corpus compiles at, the constant buffer FXC holds (4,096 16-byte entries, its error X4601) and what aborts the constants case; the library's answer to each decided (a refusal of its own before the driver, or a limit of DirectX 12 stated with its values, never a silent skip), and the claim that every backend compiles a kernel at its limit corrected in the docs and the spec's limitations",
           "done": false
         }
       ]

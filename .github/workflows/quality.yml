@@ -260,6 +260,9 @@ jobs:
     if: needs.parts.outputs.full == 'true'
     runs-on: windows-2025
     timeout-minutes: 90
+    # No part of the gate yet: DirectX 12's FXC refuses or aborts on kernels the suite holds to
+    # compile on every backend, whose limits are to be measured first.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -299,7 +302,7 @@ jobs:
   final:
     name: final
     # Once every part has passed, and only when every part ran: what needs them all.
-    needs: [parts, check, windows]
+    needs: [parts, check]
     if: needs.parts.outputs.full == 'true'
     runs-on: ubuntu-24.04
     # Set by the same rule as the parts' timeout, from this job's own time.

@@ -14,8 +14,9 @@ from the root's, and its naga the very version the GPU renderer's wgpu uses (eac
 `cargo xtask check`). What proves each of wgpu's APIs: Vulkan runs on lavapipe in CI, Metal on
 the maintainer's Mac (`cargo xtask check --native`), and DirectX 12 on WARP, Microsoft's
 software adapter, in CI's Windows job (`cargo xtask check --full --part windows`), whose
-first green run is roadmap #53 step 2: until then DirectX 12 is only type-checked, by the
-Windows lints of `cargo xtask check`. On DirectX 12, the harness compiles shaders with FXC,
+first green run is roadmap #53 step 2, and which holds a run once DirectX 12's limits are
+measured (roadmap #53 step 5): until then DirectX 12 is only type-checked, by the Windows
+lints of `cargo xtask check`. On DirectX 12, the harness compiles shaders with FXC,
 chosen explicitly, never searching the DLL search path for DXC's library, as the GPU renderer
 does (the choice tested on Windows is roadmap #53 step 3).
 

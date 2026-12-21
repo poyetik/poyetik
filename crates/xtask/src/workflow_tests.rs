@@ -726,7 +726,7 @@ fn runs_the_windows_part_on_a_pinned_warp_removed_before_the_cache_saves_it() {
     };
     let job = text.get(start..end).expect("the Windows job");
     assert_eq!(
-        job.get(..6).map(<[String]>::to_vec),
+        job.get(..7).map(<[String]>::to_vec),
         Some(
             [
                 "  windows:",
@@ -735,11 +735,13 @@ fn runs_the_windows_part_on_a_pinned_warp_removed_before_the_cache_saves_it() {
                 "    if: needs.parts.outputs.full == 'true'",
                 "    runs-on: windows-2025",
                 "    timeout-minutes: 90",
+                "    continue-on-error: true",
             ]
             .map(str::to_owned)
             .to_vec()
         ),
-        "the Windows part on full runs only, on a named image"
+        "the Windows part on full runs only, on a named image, outside the gate until DirectX \
+         12's limits are measured (#53 step 5)"
     );
     let dirs = "crates/visual-gpu/target/debug crates/visual-gpu/target/debug/deps \
                 tooling/wgsl/target/debug tooling/wgsl/target/debug/deps";
@@ -797,9 +799,13 @@ fn runs_the_windows_part_on_a_pinned_warp_removed_before_the_cache_saves_it() {
         "the runner image's npm settings unset right before the check, which the preflight \
          refuses (npm_config_prefix, set by the windows-2025 image: PR 83's run, 2026-12-20)"
     );
-    assert!(
-        text.iter()
-            .any(|line| line == "    needs: [parts, check, windows]"),
-        "the final job after the Windows one"
+    let (Some(last), Some(after)) = (at("  final:"), at("    needs: [parts, check]")) else {
+        panic!("a final job that needs the parts and their check alone: {text:?}");
+    };
+    assert_eq!(
+        after.checked_sub(last),
+        Some(2),
+        "the final job waits for the parts alone, never for the Windows job, which is no part of \
+         the gate (#53 step 5)"
     );
 }

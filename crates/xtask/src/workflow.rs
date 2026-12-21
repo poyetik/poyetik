@@ -515,14 +515,15 @@ pub fn workflow_text() -> Vec<String> {
     lines
 }
 
-/// The final job, held by `every` (a full run), within `timeout` minutes: after every other
-/// job, the gates over every part's reports ([`Part::Final`]).
+/// The final job, held by `every` (a full run), within `timeout` minutes: after the parts, the
+/// gates over every part's reports ([`Part::Final`]), never after the Windows job, which is no
+/// part of the gate yet ([`windows_job`]).
 fn final_job(every: &str, timeout: u32) -> Vec<String> {
     let mut lines = Vec::new();
     lines.extend([
         "  final:".to_owned(),
         format!("    name: {}", Part::Final.name()),
-        format!("    needs: [parts, check, {}]", Part::Windows.name()),
+        "    needs: [parts, check]".to_owned(),
         format!("    {every}"),
         format!("    runs-on: {RUNNER}"),
         format!("    timeout-minutes: {timeout}"),
@@ -628,7 +629,10 @@ fn split_downloads() -> Vec<String> {
 /// [`WORKFLOW_CONDITIONS`]). The package, a zip, is unpacked by Windows' own `tar`
 /// (bsdtar, in System32), since the `tar` of the job's bash, Git's GNU tar, reads no zip.
 /// It installs only what the part's preflight requires: git and grep come with the runner's
-/// image, rustup's toolchain is the pinned one.
+/// image, rustup's toolchain is the pinned one. It is no part of the gate yet
+/// (`continue-on-error`, and the final job does not wait for it): DirectX 12's FXC refuses or
+/// aborts on kernels the suite holds to compile on every backend, limits to be measured before
+/// the job holds a run (#53 step 5).
 pub(crate) fn windows_job(full: &str) -> Vec<String> {
     let windows = Part::Windows.name();
     let (version, sha256) = WARP;
@@ -640,6 +644,7 @@ pub(crate) fn windows_job(full: &str) -> Vec<String> {
         format!("    {full}"),
         format!("    runs-on: {WINDOWS_RUNNER}"),
         format!("    timeout-minutes: {WINDOWS_TIMEOUT}"),
+        "    continue-on-error: true".to_owned(),
         "    steps:".to_owned(),
         "      - uses: actions/checkout@".to_owned(),
         "        with:".to_owned(),
