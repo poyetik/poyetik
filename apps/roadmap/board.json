@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Poyetik",
-  "nextId": 60,
+  "nextId": 61,
   "cards": [
     {
       "id": 3,
@@ -2002,7 +2002,7 @@
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-20",
+      "updatedAt": "2026-12-21",
       "tasks": [
         {
           "title": "Engine design decisions, recorded before any code that depends on them: messages, event scheduling, feedback, polyphony, multichannel, rates, parallelism, hot swap, latency, state; including the Nyquist policy of oscillators, an exact integer phase accumulator, the output stage (headroom, non-finite samples), the input domain of boxes, and compiling, instantiating, parsing and building plans off the audio thread, or bounding and measuring what must stay there (the construction of the engine processor), hot swap included",
@@ -2283,6 +2283,16 @@
           "title": "Cross-target conformance of the event delivery: conformance cases with event lists (event cables, events into a parameter, a deferral across blocks, an overload, a refusal), rendered natively and in WebAssembly with equal hashes and equal event reports, the case format's event list read alike by audio-cli and the oracle (shared vectors), before the first user path reaches the delivery",
           "done": false,
           "block": 5
+        },
+        {
+          "title": "A shared delay line, after step 39 and before steps 26 and 27, which rely on it: a ring of samples reserved when the plan is built, never in process, sized by a declared maximum delay in frames and tested at that maximum and one past it; integer reads and fractional reads with interpolation (linear, allpass, Lagrange, a band-limited kernel), each measured (frequency response, modulation noise, error against a high-precision reference); generic over the sample type, in step 39's layout, its contents part of step 28's state; the output stage limiter's own ring moved onto it",
+          "done": false,
+          "block": 5
+        },
+        {
+          "title": "A lock-free single-producer single-consumer queue between threads, before step 30, which hands plans across threads: bounded and reserved before rendering, carrying commands and events to the audio thread and meters, scopes and captured audio back; natively on the atomics of core, in the browser on a SharedArrayBuffer when cross-origin isolated with a tested fallback (with step 21); its interleavings proven by Miri if it needs unsafe code and by a model checker where feasible, its memory bounded",
+          "done": false,
+          "block": 8
         }
       ]
     },
@@ -3599,6 +3609,57 @@
       "createdAt": "2026-12-20",
       "updatedAt": "2026-12-20",
       "tasks": []
+    },
+    {
+      "id": 60,
+      "title": "Box families beyond the oscillators",
+      "description": "The built-in boxes the patcher needs beyond the oscillators (#41), mastering (#38) and the Web Audio nodes (#42), grouped by the step of #12 each family waits on. Every box is generic over the precision, bit for bit the same on every target, and measured against derived thresholds and high-precision references, as #12 requires of every box. A plan: no family starts before the steps it names land.",
+      "column": "later",
+      "milestone": "M1 Engine",
+      "createdAt": "2026-12-21",
+      "updatedAt": "2026-12-21",
+      "tasks": [
+        {
+          "title": "Filters, after #12 step 39: one-pole, state-variable (topology-preserving, zero-delay feedback), biquads, DC blocker, a ladder with its non-linearity oversampled; frequency response against the exact transfer function, stability and the absence of zipper noise under audio-rate modulation measured",
+          "done": false
+        },
+        {
+          "title": "Mixers and routing, after #12 step 39: gain, mix, pan, crossfade and matrix boxes, stereo as two mono cables, then their multichannel forms after #12 step 24; pan laws and crossfade curves measured against their exact formulas",
+          "done": false
+        },
+        {
+          "title": "Distortion and waveshaping, after #12 step 39: saturators, clippers and waveshapers oversampled inside the box, their aliasing and THD measured at every rate",
+          "done": false
+        },
+        {
+          "title": "Envelopes, after #12 steps 15, 16, 17 and 45: ADSR, AR and multi-segment envelopes triggered by events, sample-accurate, their curves measured against the exact segment formulas, retriggering and release at every frame tested",
+          "done": false
+        },
+        {
+          "title": "Message utility boxes, after #12 steps 15, 16 and 17: triggers and gates, sample-and-hold, counters, logic and arithmetic on messages, MIDI input and output, notes",
+          "done": false
+        },
+        {
+          "title": "Sequencers, after #12 step 35 and this card's message utility boxes: clocks, step sequencers and arpeggiators on the musical time hook, sample-accurate across every tempo change",
+          "done": false
+        },
+        {
+          "title": "Delay-based effects, on the shared delay line (#12 step 58): delay and echo, chorus, flanger, comb and allpass filters, phaser, plucked strings, their fractional reads' modulation noise measured; feedback networks built as patches after #12 step 26",
+          "done": false
+        },
+        {
+          "title": "Reverbs: algorithmic reverbs (feedback delay networks) on the shared delay line (#12 step 58) and subpatches (#12 step 26); convolution after the FFT (#12 step 25) and resources (#12 step 31), its error bounded against a direct convolution in a higher precision",
+          "done": false
+        },
+        {
+          "title": "Analysis boxes: envelope followers, peak and RMS meters, pitch tracking, spectrum analysis after the FFT (#12 step 25), their results as events after #12 step 15, each measured against an exact reference",
+          "done": false
+        },
+        {
+          "title": "Dynamics: compressor, expander and gate, their lookahead forms after latency compensation (#12 step 27), their static curves and time constants measured against the exact formulas; the mastering limiter stays #38's",
+          "done": false
+        }
+      ]
     }
   ]
 }
