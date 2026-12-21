@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A box written as its configuration and its state (`spec/engine-design.md`, decision 14): `audio_core::Split` and `audio_core::SplitDriven`, whose bodies take the configuration shared and the state exclusive, and `audio_core::Parts`, which owns both and is the box the plan calls; `osc~` and `dac~` are written so, and `cargo xtask check` refuses a box trait implemented on a box type in the audio library's sources (`split_boxes_gate`).
+
 ## [0.50.0] - 2026-12-30
 
 ### Added

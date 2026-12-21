@@ -3,17 +3,28 @@
 use alloc::borrow::Cow;
 
 use audio_core::{
-    AlgorithmVersion, Block, Capability, Create, Driven, Object, ObjectSpec, ParamSpec, PortSpec,
-    Sample, SampleRate, Values,
+    AlgorithmVersion, Block, Capability, Create, Driven, ObjectSpec, ParamSpec, Parts, PortSpec,
+    Sample, SampleRate, Split, Values,
 };
 
 /// Audio output: the engine sums the inlets of this box into its output channels.
-/// The box itself does nothing, in either precision.
+/// The box itself does nothing, in either precision: written as its parts ([`Split`]), it
+/// has neither configuration nor state.
 #[derive(Debug)]
 pub(crate) struct Dac;
 
-impl<S: Sample, const N: usize> Object<S, N> for Dac {
-    fn process(&mut self, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+impl<S: Sample, const N: usize> Split<S, N> for Dac {
+    type Config = ();
+    type State = ();
+
+    fn process((): &(), (): &mut (), _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+}
+
+impl Dac {
+    /// The output box, as [`Create::create`] and [`crate::BuiltIn`] build it.
+    pub(crate) const fn parts<S: Sample, const N: usize>() -> Parts<Self, S, N> {
+        Parts::new((), ())
+    }
 }
 
 impl Create<0> for Dac {
@@ -24,7 +35,7 @@ impl Create<0> for Dac {
         _rate: SampleRate,
         _: Values<0>,
     ) -> impl Driven<S, N, 0> + 'static {
-        Self
+        Self::parts::<S, N>()
     }
 }
 

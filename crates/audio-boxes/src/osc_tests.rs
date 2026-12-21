@@ -339,9 +339,9 @@ fn keeps_its_phase_within_one_cycle_at_every_rate() {
             for _ in 0_u16..200_u16 {
                 Object::process(&mut osc, &[], &mut out);
                 assert!(
-                    (0.0_f64..1.0_f64).contains(&osc.phase.raw()),
+                    (0.0_f64..1.0_f64).contains(&osc.state().phase.raw()),
                     "phase {} at {frequency} Hz and {} Hz",
-                    osc.phase.raw(),
+                    osc.state().phase.raw(),
                     rate.hz()
                 );
             }
@@ -722,8 +722,9 @@ fn keeps_its_phase_zero_or_normal() {
     // frequency at the highest rate (about 2^-167.6), a normal binary64 value: it never
     // needs a flush.
     let fastest = SampleRate::new(SampleRate::MAX).expect("valid rate");
-    let smallest = super::Osc::new(fastest, param(f64::from(f32::from_bits(1))));
-    let increment = smallest.increment.raw();
+    let smallest =
+        super::Osc::new::<Binary32, BLOCK_SIZE>(fastest, param(f64::from(f32::from_bits(1))));
+    let increment = smallest.state().increment.raw();
     assert!(increment.is_normal(), "{increment:e}");
     for frequency in [0.0, f32::from_bits(1), f32::MIN_POSITIVE, 1.0, 20_000.0] {
         for rate in audio_testkit::matrix::sample_rates() {
@@ -733,11 +734,11 @@ fn keeps_its_phase_zero_or_normal() {
                 Object::process(&mut osc, &[], &mut out);
                 assert!(
                     matches!(
-                        osc.phase.raw().classify(),
+                        osc.state().phase.raw().classify(),
                         core::num::FpCategory::Zero | core::num::FpCategory::Normal
                     ),
                     "phase {:e} at {frequency:e} Hz and {} Hz",
-                    osc.phase.raw(),
+                    osc.state().phase.raw(),
                     rate.hz()
                 );
             }
@@ -1110,10 +1111,9 @@ const PHASES_BELOW_NORMAL: [(u64, u32, bool); 2] = [
 /// mode read back: the box's own arithmetic, the sine of the angle rounded to binary32 and
 /// flushed.
 fn frame_on(host: fpenv::host::Word, phase: Binary64) -> (fpenv::host::Word, u32) {
-    let mut osc = super::Osc {
+    let mut osc = super::Phase {
         phase,
         increment: Binary64::ZERO,
-        rate: param(48_000.0),
     };
     on_host(host, || osc.frame::<Binary32>().raw().to_bits())
 }
@@ -1240,10 +1240,9 @@ fn rounds_no_binary64_output_below_the_smallest_normal_from_a_normal_phase() {
         "{angle:e}"
     );
     // And the box's own frame from that phase is normal.
-    let mut osc = super::Osc {
+    let mut osc = super::Phase {
         phase: param(f64::MIN_POSITIVE),
         increment: Binary64::ZERO,
-        rate: param(48_000.0),
     };
     let sample: Binary64 = osc.frame();
     assert!(sample.raw() >= f64::MIN_POSITIVE, "{:e}", sample.raw());
@@ -1257,10 +1256,9 @@ fn rounds_no_binary64_output_below_the_smallest_normal_from_a_normal_phase() {
         0x3fe0_0000_0000_0001,
         0x3fef_ffff_ffff_ffff,
     ] {
-        let mut near = super::Osc {
+        let mut near = super::Phase {
             phase: param(f64::from_bits(phase_bits)),
             increment: Binary64::ZERO,
-            rate: param(48_000.0),
         };
         let output: Binary64 = near.frame();
         assert!(
@@ -1307,10 +1305,9 @@ fn reaches_no_negative_output_below_the_smallest_normal() {
             } else {
                 below_one
             };
-            let mut osc = super::Osc {
+            let mut osc = super::Phase {
                 phase: param(phase),
                 increment: Binary64::ZERO,
-                rate: param(48_000.0),
             };
             let sample: Binary32 = osc.frame();
             assert!(

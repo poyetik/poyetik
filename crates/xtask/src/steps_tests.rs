@@ -58,6 +58,7 @@ const DEFAULT_PIPELINE: &[&str] = &[
     "runnable hints gate",
     "hermetic git gate",
     "delegating new gate",
+    "split boxes gate",
     "register names gate",
     "corpus sources gate",
     "version gate",
@@ -273,6 +274,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every hint a message gives names a command a user can run",
     "Every place that starts a process is listed; every copy of git's variables is xtask's",
     "Every new of a crate is one call to a function mutation testing reaches",
+    "Every box type of the audio library is written as its configuration and its state",
     "Every reason of the registers NAMED_REGISTERS lists names what exists",
     "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
     "One version everywhere, changelog well formed, released sections as the integration branch holds them",
@@ -820,9 +822,9 @@ fn list_counts_and_kinds_operations() -> usize {
 }
 
 /// The operations of the retired patterns, runnable hints, list counts, source kinds,
-/// hermetic git, delegating constructor and commit hashes gates in a run of [`passing`]: the
-/// hermetic git and delegating constructor gates list and read the code files as the hints gate
-/// does, the READMEs apart.
+/// hermetic git, delegating constructor, split boxes and commit hashes gates in a run of
+/// [`passing`]: the hermetic git, delegating constructor and split boxes gates list and read
+/// the code files as the hints gate does, the READMEs apart.
 fn text_gate_operations() -> usize {
     let code_files = hint_gate_operations()
         .checked_sub(readme_reads().saturating_add(1))
@@ -831,6 +833,7 @@ fn text_gate_operations() -> usize {
         retired_gate_operations(),
         commit_hashes_operations(),
         hint_gate_operations(),
+        code_files,
         code_files,
         code_files,
         // The register names gate: the tracked files and the code files listed, the code
@@ -1595,6 +1598,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::RunnableHintsGate
         | Action::HermeticGitGate
         | Action::DelegatingNewGate
+        | Action::SplitBoxesGate
         | Action::RegisterNamesGate
         | Action::LoadedFilesGate => true,
         Action::BypassGate
@@ -1722,6 +1726,20 @@ fn delegating_new_refusals() -> Vec<String> {
     vec![
         crate::constructors::delegating_new_gate(&built)
             .expect_err("a new holding more")
+            .summary,
+    ]
+}
+
+/// The summary of a refusal of the split boxes gate: a box type implementing `Object` on
+/// itself, the reviewed dispatch impls absent too.
+fn split_boxes_refusals() -> Vec<String> {
+    let built = [(
+        "crates/audio-boxes/src/osc.rs".to_owned(),
+        "impl Object<f32, 4> for Osc {}\n".to_owned(),
+    )];
+    vec![
+        crate::split_boxes::split_boxes_gate(&built)
+            .expect_err("a box on the box traits")
             .summary,
     ]
 }
@@ -1854,6 +1872,7 @@ fn names_each_failed_step_once() {
         (Action::RunnableHintsGate, hint_refusals()),
         (Action::HermeticGitGate, hermetic_git_refusals()),
         (Action::DelegatingNewGate, delegating_new_refusals()),
+        (Action::SplitBoxesGate, split_boxes_refusals()),
         (Action::RegisterNamesGate, register_names_refusals()),
     ];
     let steps = check_steps(Mode::Full { jobs: FAKE_JOBS });
@@ -3581,6 +3600,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every hint a message gives names a command a user can run",
             "Every place that starts a process is listed; every copy of git's variables is xtask's",
             "Every new of a crate is one call to a function mutation testing reaches",
+            "Every box type of the audio library is written as its configuration and its state",
             "Every reason of the registers NAMED_REGISTERS lists names what exists",
             "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
             "One version everywhere, changelog well formed, released sections as the integration branch holds them",

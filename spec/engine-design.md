@@ -358,6 +358,10 @@ Sub-decisions:
 
 The seek law (decision 24) generalizes this law to any frame.
 
+Sub-decisions:
+
+- **A box is written as its configuration and its state** (decided 2026-12-21). A box type implements `audio_core::Split`, whose bodies take its configuration shared and its state exclusive (`(&Config, &mut State, …)`, no `self`), and `audio_core::Parts` owns one of each and is the box the plan calls. So a value a box changes after it is built can only live in its state, which the borrow checker holds: what `save` writes is the whole of what changes. The guarantee covers every box type the library ships (`split_boxes_gate` refuses a box trait implemented on a box type in the library's sources), not a test's fake box, whose whole self is its state. The cost was measured on 2026-12-22 by `pnpm benchmarks:check`, on this change and on its base: every render count of `osc~` and `dac~` is the same instruction for instruction, the calls through `Parts` adding none, and loading a plan of oscillators costs 0.16% to 0.20% fewer instructions.
+
 **Consequences.** Engine: `save` and `restore` in the box contract. Patch format: an optional state per box, versioned (#3 step 8). Hash: unchanged. Tests: the resume law over every box and random patches; old state versions migrate; malformed state is refused, never trusted.
 
 **Step.** #12 step 28. **Order:** 12.

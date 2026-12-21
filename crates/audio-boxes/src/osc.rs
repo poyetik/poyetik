@@ -3,8 +3,8 @@
 use alloc::borrow::Cow;
 
 use audio_core::{
-    AlgorithmVersion, Binary64, Block, Create, Driven, Driving, Object, ObjectSpec, ParamSpec,
-    PortSpec, Sample, SampleRate, Values, param,
+    AlgorithmVersion, Binary64, Block, Create, Driven, Driving, ObjectSpec, ParamSpec, Parts,
+    PortSpec, Sample, SampleRate, Split, SplitDriven, Values, param,
 };
 
 /// Sine oscillator, written once for both precisions. The phase is accumulated in binary64
@@ -27,34 +27,55 @@ use audio_core::{
 /// (an exact sine just below it may round up to the smallest normal, and is kept) and come
 /// out as +0. The phase, its only recursive state, is never subnormal
 /// (`keeps_its_phase_zero_or_normal`).
+///
+/// Written as its parts ([`Split`]): its rate is its configuration ([`Tuning`]), its phase
+/// and increment its state ([`Phase`]).
 #[derive(Debug)]
-pub(crate) struct Osc {
-    /// Current phase, in cycles, within `[0, 1)`.
-    phase: Binary64,
-    /// Phase increment per sample, in cycles.
-    increment: Binary64,
+pub(crate) struct Osc;
+
+/// `osc~`'s configuration: what it is built with and never changes.
+#[derive(Debug)]
+pub(crate) struct Tuning {
     /// The sample rate, in hertz, which the increment is derived with.
     rate: Binary64,
 }
 
-impl<S: Sample, const N: usize> Object<S, N> for Osc {
-    fn process(&mut self, _inputs: &[Block<S, N>], outputs: &mut [Block<S, N>]) {
+/// `osc~`'s state (decision 14): every value it changes after it is built.
+#[derive(Debug)]
+pub(crate) struct Phase {
+    /// Current phase, in cycles, within `[0, 1)`.
+    pub(crate) phase: Binary64,
+    /// Phase increment per sample, in cycles.
+    pub(crate) increment: Binary64,
+}
+
+impl<S: Sample, const N: usize> Split<S, N> for Osc {
+    type Config = Tuning;
+    type State = Phase;
+
+    fn process(
+        _tuning: &Tuning,
+        phase: &mut Phase,
+        _inputs: &[Block<S, N>],
+        outputs: &mut [Block<S, N>],
+    ) {
         for output in outputs.iter_mut().take(1) {
             for sample in output.iter_mut() {
-                *sample = self.frame();
+                *sample = phase.frame();
             }
         }
     }
 }
 
-impl<S: Sample, const N: usize> Driven<S, N, 1> for Osc {
-    fn set(&mut self, values: Values<1>) {
+impl<S: Sample, const N: usize> SplitDriven<S, N, 1> for Osc {
+    fn set(tuning: &Tuning, phase: &mut Phase, values: Values<1>) {
         let [frequency] = values.get();
-        self.tune(frequency);
+        phase.tune(tuning, frequency);
     }
 
     fn process_driven(
-        &mut self,
+        tuning: &Tuning,
+        phase: &mut Phase,
         _inputs: &[Block<S, N>],
         outputs: &mut [Block<S, N>],
         driving: Driving<'_, N, 1>,
@@ -62,8 +83,8 @@ impl<S: Sample, const N: usize> Driven<S, N, 1> for Osc {
         let [frequencies] = driving.blocks();
         for output in outputs.iter_mut().take(1) {
             for (sample, &frequency) in output.iter_mut().zip(frequencies) {
-                self.tune(frequency);
-                *sample = self.frame();
+                phase.tune(tuning, frequency);
+                *sample = phase.frame();
             }
         }
     }
@@ -71,26 +92,44 @@ impl<S: Sample, const N: usize> Driven<S, N, 1> for Osc {
 
 impl Osc {
     /// An oscillator at `frequency` hertz, starting at phase 0.
-    fn new(rate: SampleRate, frequency: Binary64) -> Self {
-        Self::made(rate, frequency)
+    fn new<S: Sample, const N: usize>(rate: SampleRate, frequency: Binary64) -> Parts<Self, S, N> {
+        Self::made::<S, N>(rate, frequency)
     }
 
     /// [`Osc::new`]'s body, a function of its own so that mutation testing reaches it:
     /// cargo-mutants never mutates a function named `new`.
-    fn made(rate: SampleRate, frequency: Binary64) -> Self {
-        let mut osc = Self {
-            phase: Binary64::ZERO,
-            increment: Binary64::ZERO,
+    fn made<S: Sample, const N: usize>(rate: SampleRate, frequency: Binary64) -> Parts<Self, S, N> {
+        let tuning = Tuning {
             rate: Binary64::from(rate),
         };
-        osc.tune(frequency);
-        osc
+        let mut phase = Phase {
+            phase: Binary64::ZERO,
+            increment: Binary64::ZERO,
+        };
+        phase.tune(&tuning, frequency);
+        Parts::new(tuning, phase)
     }
 
+    /// An oscillator from its frequency parameter, as [`Create::create`] receives it: the
+    /// one constructor of both its factory and [`crate::BuiltIn`].
+    ///
+    /// The frequency cannot be missing: both are given one value per parameter of this
+    /// type, as an array.
+    #[inline]
+    pub(crate) fn of<S: Sample, const N: usize>(
+        rate: SampleRate,
+        values: Values<1>,
+    ) -> Parts<Self, S, N> {
+        let [frequency] = values.get();
+        Self::new::<S, N>(rate, frequency)
+    }
+}
+
+impl Phase {
     /// Takes `frequency` hertz from the next frame on, the phase staying where it is.
     #[inline]
-    fn tune(&mut self, frequency: Binary64) {
-        let cycles = frequency / self.rate;
+    fn tune(&mut self, tuning: &Tuning, frequency: Binary64) {
+        let cycles = frequency / tuning.rate;
         // Whole cycles per sample do not change the output: drop them.
         self.increment = cycles - cycles.floor();
     }
@@ -100,24 +139,13 @@ impl Osc {
     /// set at a frame (`tune`) moves the phase from the next frame on and no sample
     /// depends on the frequency given at its own frame.
     #[inline]
-    fn frame<S: Sample>(&mut self) -> S {
+    pub(crate) fn frame<S: Sample>(&mut self) -> S {
         let sample = S::from_binary64(Binary64::TAU * self.phase).sin().flush();
         self.phase += self.increment;
         if self.phase >= Binary64::ONE {
             self.phase -= Binary64::ONE;
         }
         sample
-    }
-
-    /// An oscillator from its frequency parameter, as [`Create::create`] receives it: the
-    /// one constructor of both its factory and [`crate::BuiltIn`].
-    ///
-    /// The frequency cannot be missing: both are given one value per parameter of this
-    /// type, as an array.
-    #[inline]
-    pub(crate) fn of(rate: SampleRate, values: Values<1>) -> Self {
-        let [frequency] = values.get();
-        Self::new(rate, frequency)
     }
 }
 
@@ -139,7 +167,7 @@ impl Create<1> for Osc {
         rate: SampleRate,
         params: Values<1>,
     ) -> impl Driven<S, N, 1> + 'static {
-        Self::of(rate, params)
+        Self::of::<S, N>(rate, params)
     }
 }
 

@@ -39,7 +39,11 @@ fn closes_angle(tokens: &[Token], index: usize) -> bool {
 /// The first token from `from` on, outside every group and every generic angle bracket, that
 /// `wanted` accepts, or none past the end. A group (`(…)`, `[…]`, `{…}`) is stepped over whole,
 /// and so is one inside angle brackets (a braced const argument, `Sized<{ N }>`).
-fn first_outside(tokens: &[Token], from: usize, wanted: &dyn Fn(&Token) -> bool) -> Option<usize> {
+pub(crate) fn first_outside(
+    tokens: &[Token],
+    from: usize,
+    wanted: &dyn Fn(&Token) -> bool,
+) -> Option<usize> {
     let mut index = from;
     let mut angles = 0_usize;
     while let Some(token) = tokens.get(index) {

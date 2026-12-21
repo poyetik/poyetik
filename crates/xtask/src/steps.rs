@@ -304,6 +304,10 @@ pub enum Action {
     /// name, which mutation testing reaches
     /// ([`delegating_new_gate`](crate::constructors::delegating_new_gate)).
     DelegatingNewGate,
+    /// Require every box type of the audio library's sources to be written as its parts,
+    /// never on the box traits itself
+    /// ([`split_boxes_gate`](crate::split_boxes::split_boxes_gate)).
+    SplitBoxesGate,
     /// Require the reasons of the registers [`NAMED_REGISTERS`](crate::NAMED_REGISTERS) lists
     /// to name what exists ([`register_names_gate`](crate::reviews::register_names_gate)).
     RegisterNamesGate,
@@ -512,6 +516,7 @@ impl Action {
             | Self::RunnableHintsGate
             | Self::HermeticGitGate
             | Self::DelegatingNewGate
+            | Self::SplitBoxesGate
             | Self::RegisterNamesGate
             | Self::CorpusSourcesGate
             | Self::VersionGate
@@ -609,6 +614,7 @@ impl Action {
             | Self::ConflictMarkerGate
             | Self::CorpusSourcesGate
             | Self::DelegatingNewGate
+            | Self::SplitBoxesGate
             | Self::EquivalentGate
             | Self::HermeticGitGate
             | Self::LibraryLintsGate
@@ -698,6 +704,7 @@ impl Action {
             | Self::RunnableHintsGate
             | Self::HermeticGitGate
             | Self::DelegatingNewGate
+            | Self::SplitBoxesGate
             | Self::RegisterNamesGate
             | Self::CorpusSourcesGate
             | Self::ConflictMarkerGate
@@ -787,6 +794,7 @@ impl Action {
             | Self::RunnableHintsGate
             | Self::HermeticGitGate
             | Self::DelegatingNewGate
+            | Self::SplitBoxesGate
             | Self::RegisterNamesGate
             | Self::ConflictMarkerGate
             | Self::SourceKindsGate
@@ -2758,9 +2766,9 @@ fn visual_conformance_step() -> Step {
 }
 
 /// The gates over the tracked text files: citations, counts, words, conflict markers,
-/// kinds, retired patterns, hints, the git a test starts, the reasons of the registers and
-/// the sources the visual corpus's mutation reads.
-fn text_steps() -> [Step; 11] {
+/// kinds, retired patterns, hints, the git a test starts, the box types of the audio
+/// library, the reasons of the registers and the sources the visual corpus's mutation reads.
+fn text_steps() -> [Step; 12] {
     [
         Step {
             name: "Every roadmap step cited exists on the board, and the implementation order places each step of #12 once, in its review block's place".to_owned(),
@@ -2799,6 +2807,11 @@ fn text_steps() -> [Step; 11] {
             name: "Every new of a crate is one call to a function mutation testing reaches"
                 .to_owned(),
             action: Action::DelegatingNewGate,
+        },
+        Step {
+            name: "Every box type of the audio library is written as its configuration and its state"
+                .to_owned(),
+            action: Action::SplitBoxesGate,
         },
         Step {
             name: "Every reason of the registers NAMED_REGISTERS lists names what exists"

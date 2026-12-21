@@ -50,6 +50,7 @@ mod retired;
 mod reviews;
 mod runner;
 mod rust_source;
+mod split_boxes;
 mod steps;
 mod supply_chain;
 mod test_code;
@@ -172,6 +173,7 @@ pub use runner::{
     jobserver_tasks, read_jobs_cap, width, width_args,
 };
 pub use rust_source::RustSource;
+pub use split_boxes::split_boxes_gate;
 pub use steps::{
     Action, BOOTSTRAP_VARIABLE, Changed, Cmd, DOC_CODES_FIXTURE, DOC_TESTS_TARGET, Dir,
     FUSED_CONFIG, FUSED_PROOF, FUSED_TARGET, FUZZ_OUTPUT, FUZZ_SEED, FUZZ_TARGETS, Failure,

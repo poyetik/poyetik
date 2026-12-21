@@ -2389,7 +2389,7 @@ pub(crate) fn visual_steps() -> usize {
 pub(crate) fn expected_checks(full: bool) -> usize {
     // The steps the other addends do not name (the visual corpus's export for the oracle
     // among them), two fewer in the full check.
-    let engine: usize = if full { 118 } else { 120 };
+    let engine: usize = if full { 119 } else { 121 };
     // The GPU workspace's formatting, lints, documentation, tests, its vendored crates' tests,
     // supply chain, vendored crates, CPU reference and time benchmark, and in the full check its
     // mutation testing.
@@ -2934,6 +2934,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::RunnableHintsGate => "runnable hints gate".to_owned(),
             Action::HermeticGitGate => "hermetic git gate".to_owned(),
             Action::DelegatingNewGate => "delegating new gate".to_owned(),
+            Action::SplitBoxesGate => "split boxes gate".to_owned(),
             Action::RegisterNamesGate => "register names gate".to_owned(),
             Action::FusedBuild => "fused build".to_owned(),
             Action::OptimizedBuild => "optimized build".to_owned(),

@@ -2275,6 +2275,38 @@ fn constructor_rules() -> Vec<Rule> {
     )]
 }
 
+/// The rule of the split boxes gate: a box type implementing a box trait on itself, beside
+/// the reviewed dispatch impls.
+fn split_boxes_rules() -> Vec<Rule> {
+    vec![(
+        "split_boxes_gate",
+        Action::SplitBoxesGate,
+        "step: crates/audio-boxes/src/osc.rs:2: `Object` implemented on a box type itself: write it as its parts (`audio_core::Split`), so that only its state changes after it is built (spec/engine-design.md, decision 14)",
+        |fake| {
+            put(
+                fake,
+                "crates/audio-core/src/object.rs",
+                "impl<T: ?Sized> Object<S, N> for Box<T> {}\nimpl<T> Driven<S, N, 0> for T {}\nimpl<I> Object<S, N> for Typed<I, K> {}\n",
+            );
+            put(
+                fake,
+                "crates/audio-core/src/split.rs",
+                "impl<T> Object<S, N> for Parts<T, S, N> {}\n",
+            );
+            put(
+                fake,
+                "crates/audio-boxes/src/lib.rs",
+                "impl<S> Object<S, N> for BuiltIn<S, N> {}\n",
+            );
+            put(
+                fake,
+                "crates/audio-boxes/src/osc.rs",
+                "\nimpl<S, const N: usize> Object<S, N> for Osc {}\n",
+            );
+        },
+    )]
+}
+
 /// The rules of the gates the zero tests gate rests on: the names of its register's reasons,
 /// the crate kinds of the modules' crates.
 fn zero_tests_footing_rules() -> Vec<Rule> {
@@ -2604,6 +2636,7 @@ fn rules() -> Vec<Rule> {
         rest_figures_rules(),
         zero_tests_footing_rules(),
         constructor_rules(),
+        split_boxes_rules(),
         hint_rules(),
         changelog_and_machine_rules(),
         history_rules(),
@@ -2885,6 +2918,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::RunnableHintsGate => &["runnable_hints_gate"],
         Action::HermeticGitGate => &["hermetic_git_gate"],
         Action::DelegatingNewGate => &["delegating_new_gate"],
+        Action::SplitBoxesGate => &["split_boxes_gate"],
         Action::RegisterNamesGate => &["register_names_gate"],
         Action::LoadedFilesGate => &["loaded_files_gate", "validated_shaders_gate"],
         Action::BypassGate => &["bypass_gate"],
@@ -3283,6 +3317,8 @@ fn stops_each_gate_at_whichever_read_fails() {
     // integration base by a gate (the history gate and the released sections) lists its
     // branches and asks whether the integration branch holds main, each capture failing two
     // ways, adding eight (counted on a run, 2026-12-27).
+    // The split boxes gate lists and reads the code files as the delegating constructor gate
+    // does, adding its 63 (counted on a run, 2026-12-22).
     assert_eq!(
         calls,
         1615 + 187
@@ -3291,6 +3327,7 @@ fn stops_each_gate_at_whichever_read_fails() {
             + 5
             + 23
             + 8
+            + 63
             + 12 * crate::tests::extra_fake_sources()
             + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"

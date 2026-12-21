@@ -135,9 +135,9 @@ const _: () = {
 #[derive(Debug)]
 enum Kind<S: Sample, const N: usize> {
     /// `osc~`.
-    Osc(Box<Typed<osc::Osc, 1>>),
+    Osc(Box<Typed<audio_core::Parts<osc::Osc, S, N>, 1>>),
     /// `dac~`, which holds no state.
-    Dac(Typed<dac::Dac, 0>),
+    Dac(Typed<audio_core::Parts<dac::Dac, S, N>, 0>),
     /// A box type outside the registry.
     Other(Box<dyn BoxInstance<S, N>>),
 }
@@ -235,7 +235,7 @@ impl<S: Sample, const N: usize> Dispatch<S, N> for BuiltIn<S, N> {
                 ))))
             })
         } else if spec.name() == DAC.name() {
-            Some(Self(Kind::Dac(Typed::new(spec, dac::Dac))))
+            Some(Self(Kind::Dac(Typed::new(spec, dac::Dac::parts()))))
         } else {
             <Box<dyn BoxInstance<S, N>> as Dispatch<S, N>>::create(rate, values)
                 .map(|instance| Self(Kind::Other(instance)))

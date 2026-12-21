@@ -379,6 +379,14 @@ fn delegating_new(runner: &mut dyn Runner) -> Result<(), Failure> {
     crate::constructors::delegating_new_gate(&read_all(runner, paths)?)
 }
 
+/// Reads the tracked code files ([`code_sources`]), then checks that every box type of the
+/// audio library is written as its parts
+/// ([`split_boxes_gate`](crate::split_boxes::split_boxes_gate)).
+fn split_boxes(runner: &mut dyn Runner) -> Result<(), Failure> {
+    let paths = list_tracked(runner, &code_sources(), "the code files")?;
+    crate::split_boxes::split_boxes_gate(&read_all(runner, paths)?)
+}
+
 /// Reads the tracked code files ([`code_sources`]), then checks every place that starts a
 /// process and every copy of git's variables ([`hermetic_git_gate`]).
 fn hermetic_git(runner: &mut dyn Runner) -> Result<(), Failure> {
@@ -1742,6 +1750,7 @@ pub(crate) fn run_action(
         Action::RunnableHintsGate => runnable_hints(runner),
         Action::HermeticGitGate => hermetic_git(runner),
         Action::DelegatingNewGate => delegating_new(runner),
+        Action::SplitBoxesGate => split_boxes(runner),
         Action::RegisterNamesGate => register_names(runner),
         Action::CorpusSourcesGate => crate::corpus::corpus_sources_listed(runner),
         Action::Preflight(required, mutation) => preflight(runner, required, *mutation),
