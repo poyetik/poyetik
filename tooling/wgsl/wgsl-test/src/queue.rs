@@ -105,6 +105,9 @@ pub(crate) struct Queue {
     poll: Poll,
     /// Whether a wait timed out: the device is not used again.
     abandoned: AtomicBool,
+    /// How long a thread waits for its turn: [`TURN_LIMIT`], shortened only by the queue's
+    /// tests, for the tests whose turn is not to come.
+    turn_limit: Duration,
 }
 
 impl Queue {
@@ -116,6 +119,7 @@ impl Queue {
             turns: Turns::default(),
             poll,
             abandoned: AtomicBool::new(false),
+            turn_limit: TURN_LIMIT,
         }
     }
 
@@ -164,7 +168,7 @@ impl Queue {
         if self.is_abandoned() {
             return Err(Unfinished::Abandoned);
         }
-        self.given_up(self.turns.take(TURN_LIMIT, work))
+        self.given_up(self.turns.take(self.turn_limit, work))
     }
 
     /// What `taken` gives, a turn's outcome: the work's value, or [`Unfinished::Unturned`],
@@ -195,7 +199,7 @@ impl Queue {
         index: &wgpu::SubmissionIndex,
         slices: u64,
     ) -> Result<(), Unfinished> {
-        let waited = waiting(&self.turns, slices, &mut || {
+        let waited = waiting(&self.turns, self.turn_limit, slices, &mut || {
             if self.is_abandoned() {
                 return Err(Unfinished::Abandoned);
             }
@@ -291,21 +295,22 @@ impl Drop for Turn<'_> {
     }
 }
 
-/// Polls a slice at a time, each in a turn of its own, until `poll` finishes, at most `slices`
-/// times.
+/// Polls a slice at a time, each in a turn of its own waited for `limit` at most, until
+/// `poll` finishes, at most `slices` times.
 ///
 /// # Errors
 ///
 /// Returns `poll`'s refusal, [`Unfinished::TimedOut`] after the last slice, and
-/// [`Unfinished::Unturned`] when a slice's turn has not come within [`TURN_LIMIT`].
+/// [`Unfinished::Unturned`] when a slice's turn has not come within `limit`.
 fn waiting(
     turns: &Turns,
+    limit: Duration,
     slices: u64,
     poll: &mut dyn FnMut() -> Result<(), Unfinished>,
 ) -> Result<(), Unfinished> {
     for _ in 0..slices {
         let polled = turns
-            .take(TURN_LIMIT, &mut *poll)
+            .take(limit, &mut *poll)
             .map_err(|Unturned| Unfinished::Unturned)?;
         if !matches!(polled, Err(Unfinished::TimedOut)) {
             return polled;

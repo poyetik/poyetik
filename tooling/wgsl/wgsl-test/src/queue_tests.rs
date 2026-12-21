@@ -31,6 +31,15 @@ fn until_asked(turns: &Turns, asked: u64) {
     panic!("{asked} turns never asked for");
 }
 
+impl Queue {
+    /// The queue with its turns waited for `limit` instead of [`TURN_LIMIT`]: what the tests
+    /// whose turn is not to come take, never a minute.
+    pub(crate) const fn turning_within(mut self, limit: Duration) -> Self {
+        self.turn_limit = limit;
+        self
+    }
+}
+
 #[test]
 fn gives_each_turn_alone_in_the_order_they_were_asked() {
     let turns = Turns::default();
@@ -91,7 +100,7 @@ fn lets_a_submission_pass_between_two_slices_of_a_wait() {
     let mut polls = 0_u32;
     thread::scope(|scope| {
         let turns = &turns;
-        let polled = waiting(turns, 3, &mut || {
+        let polled = waiting(turns, TURN_LIMIT, 3, &mut || {
             polls = polls.saturating_add(1);
             if polls == 1 {
                 let submitted = submitted.clone();
@@ -125,7 +134,7 @@ fn ends_a_wait_after_its_last_slice() {
     let turns = Turns::default();
     for slices in [1_u64, 2, 5] {
         let mut polls = 0_u64;
-        let polled = waiting(&turns, slices, &mut || {
+        let polled = waiting(&turns, TURN_LIMIT, slices, &mut || {
             polls = polls.saturating_add(1);
             Err(Unfinished::TimedOut)
         });
@@ -138,7 +147,7 @@ fn ends_a_wait_after_its_last_slice() {
 fn gives_any_other_refusal_of_a_poll_at_once() {
     let turns = Turns::default();
     let mut polls = 0_u32;
-    let polled = waiting(&turns, 9, &mut || {
+    let polled = waiting(&turns, TURN_LIMIT, 9, &mut || {
         polls = polls.saturating_add(1);
         Err(Unfinished::Refused("no".to_owned()))
     });
@@ -343,6 +352,32 @@ fn refuses_a_turn_that_does_not_come_within_its_limit() {
         late,
         Ok(Err(Unturned)),
         "the holder runs, the waiter is refused"
+    );
+}
+
+#[test]
+fn refuses_a_wait_whose_slice_has_no_turn_within_its_limit() {
+    // A wait whose slice cannot have its turn, held by another thread's work, is refused as
+    // a turn that did not come, polling nothing, never as a wait that timed out.
+    let turns = Turns::default();
+    let mut polls = 0_u32;
+    let late = turns.take(SHORT, || {
+        thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    waiting(&turns, Duration::from_millis(1), 3, &mut || {
+                        polls = polls.saturating_add(1);
+                        Ok(())
+                    })
+                })
+                .join()
+                .expect("a thread that returns")
+        })
+    });
+    assert_eq!(
+        (late, polls),
+        (Ok(Err(Unfinished::Unturned)), 0),
+        "the holder runs, the wait is refused, never polled"
     );
 }
 

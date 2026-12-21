@@ -659,6 +659,113 @@ fn stuck<const TEST: usize>(limit: u64) -> Gpu {
     .waiting_at_most(Duration::from_millis(limit))
 }
 
+/// Whether a held poll is inside its turn, and whether it was let go: [`held_poll`]'s
+/// state, which [`buffers_whose_turn_does_not_come`] sets back for each case.
+static HELD: std::sync::Mutex<(bool, bool)> = std::sync::Mutex::new((false, false));
+
+/// Told each time [`HELD`] changes.
+static HELD_CHANGED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// A poll that holds its turn at the queue until let go, a minute at most, then polls as the
+/// device's own poll does: what keeps every other use of the queue from its turn, and then lets
+/// the work it held finish, its callbacks run.
+fn held_poll(
+    device: &wgpu::Device,
+    index: &wgpu::SubmissionIndex,
+    slice: Duration,
+) -> Result<(), wgpu::PollError> {
+    drop(
+        HELD_CHANGED
+            .wait_timeout_while(
+                inside(
+                    HELD.lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                ),
+                Duration::from_secs(60),
+                |held| !held.1,
+            )
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    crate::queue::polled(device, index, slice)
+}
+
+/// `held`, marked inside its turn, and told.
+fn inside(
+    mut held: std::sync::MutexGuard<'static, (bool, bool)>,
+) -> std::sync::MutexGuard<'static, (bool, bool)> {
+    held.0 = true;
+    HELD_CHANGED.notify_all();
+    held
+}
+
+/// How long the tests whose turn does not come wait for it: long enough for no turn that comes
+/// to miss it, never a minute ([`crate::queue::TURN_LIMIT`]).
+const UNTURNED: Duration = Duration::from_millis(200);
+
+#[test]
+fn buffers_whose_turn_does_not_come() {
+    // Each use of the queue that a buffer makes (a write, a submission), while another thread
+    // holds the queue's turn (a run whose wait never lets it go): refused, the device given up,
+    // after the turn's limit, then the holder let go.
+    for case in ["an added buffer", "a write", "a dispatch", "a read"] {
+        let opened = Gpu::opening(own_backends(), |_| wgpu::Limits::default(), held_poll)
+            .expect("a GPU of its own, its polls held");
+        let gpu = Gpu {
+            queue: opened.queue.turning_within(UNTURNED),
+            ..opened
+        };
+        let kernel = Kernel::new(&gpu, ADD, "main").expect("a kernel");
+        let mut buffers = super::Buffers::new(&gpu);
+        // What each use needs, made while every turn comes.
+        let held = buffers.add(Data::F32(&[1.0])).expect("a buffer");
+        let (_, bound) = bound_add(&mut buffers, &kernel);
+        *HELD.lock().expect("the held state") = (false, false);
+        let abandoned = RunError::Abandoned(gpu.adapter().to_owned());
+        let (given, holder) = std::thread::scope(|scope| {
+            let holder = scope.spawn(|| one_run(&kernel).map(drop));
+            let given = holding(|| match case {
+                "an added buffer" => buffers.add(Data::F32(&[1.0])).map(drop),
+                "a write" => buffers.write(held, Data::F32(&[2.0])),
+                "a dispatch" => buffers.dispatch(&[super::Step::Pass(&bound, Workgroups(1, 1, 1))]),
+                _ => buffers.bytes(held).map(drop),
+            });
+            (given, holder.join().expect("the holder returns"))
+        });
+        assert_eq!(
+            (given, holder, gpu.queue.is_abandoned()),
+            (Err(abandoned), Ok(()), true),
+            "{case}: refused, the device given up, the holder's run, whose turn had come, finished"
+        );
+    }
+}
+
+/// Lets a held poll go when dropped, whatever the work that held it did.
+struct LetsGo;
+
+impl Drop for LetsGo {
+    fn drop(&mut self) {
+        HELD.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .1 = true;
+        HELD_CHANGED.notify_all();
+    }
+}
+
+/// Runs `work` once a held poll is inside its turn, a minute at most, then lets it go.
+fn holding<T>(work: impl FnOnce() -> T) -> T {
+    let _lets_go = LetsGo;
+    let (held, waited) = HELD_CHANGED
+        .wait_timeout_while(
+            HELD.lock().expect("the held state"),
+            Duration::from_secs(60),
+            |held| !held.0,
+        )
+        .expect("the held state");
+    drop(held);
+    assert!(!waited.timed_out(), "the holder's poll inside its turn");
+    work()
+}
+
 /// [`ADD`]'s `kernel` run on one value.
 fn one_run(kernel: &Kernel<'_>) -> Result<Outputs, RunError> {
     let uniform = params(1.0, 1);
