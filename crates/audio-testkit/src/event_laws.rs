@@ -310,13 +310,10 @@ fn check_moving<
         let moved = moved_at(splitmix64(state), (fine, R));
         let arrivals = arrivals::<N>(&inlets, state);
         let input = input::<S, N>(spec.signal_inlets(), state);
-        if arrivals
-            .iter()
-            .any(|arrival| arrival.offset() < narrow(moved))
-            && arrivals
-                .iter()
-                .any(|arrival| arrival.offset() >= narrow(moved))
-        {
+        if straddles(
+            arrivals.iter().map(|arrival| arrival.offset()),
+            narrow(moved),
+        ) {
             both_sides = both_sides.saturating_add(1);
         }
         let at = format!(
@@ -342,6 +339,13 @@ fn check_moving<
         before = after;
     }
     Ok(both_sides)
+}
+
+/// Whether events arrive on each side of the frame `moved`: one at an offset before it and one
+/// at it or after, the regime the moving case's control counts (`reached`).
+fn straddles<I: Iterator<Item = u32> + Clone>(offsets: I, moved: u32) -> bool {
+    offsets.clone().any(|offset| offset < moved)
+        && offsets.into_iter().any(|offset| offset >= moved)
 }
 
 /// `before` at the frames of a block of `N` before `moved`, `after` from it, as the driven

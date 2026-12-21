@@ -12,7 +12,7 @@ use audio_core::{
 
 use super::{
     check_event_laws, check_event_laws_at, moved_at, moves_among_events, narrow, not_deaf, reached,
-    took_and_ran,
+    straddles, took_and_ran,
 };
 
 /// A port of kind `kind`.
@@ -828,6 +828,21 @@ fn counts_the_moving_case_s_regime_only_where_the_values_move() {
         Ok(()),
         "no motion within a block to reach"
     );
+}
+
+#[test]
+fn tells_events_on_each_side_of_the_motion_only_when_one_is_before_it_and_one_at_or_after() {
+    let at = |offsets: &[u32], moved| straddles(offsets.iter().copied(), moved);
+    assert!(at(&[3, 5], 5), "one before, one at the motion");
+    assert!(at(&[7, 2], 5), "one after, one before, in either order");
+    assert!(
+        !at(&[5, 7], 5),
+        "one at the motion and one after: none before"
+    );
+    assert!(!at(&[3, 4], 5), "all before");
+    assert!(!at(&[5], 5), "one alone, at the motion");
+    assert!(!at(&[], 5), "no event");
+    assert!(!at(&[0, 9], 0), "nothing is before frame 0");
 }
 
 /// The event laws of `spec` at the engine block `N`, the moving case's reference in blocks of
