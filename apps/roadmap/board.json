@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Poyetik",
-  "nextId": 61,
+  "nextId": 62,
   "cards": [
     {
       "id": 3,
@@ -3657,6 +3657,33 @@
         },
         {
           "title": "Dynamics: compressor, expander and gate, their lookahead forms after latency compensation (#12 step 27), their static curves and time constants measured against the exact formulas; the mastering limiter stays #38's",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 61,
+      "title": "Fast math and relaxed SIMD as measured export options",
+      "description": "The non-deterministic arithmetic options of spec/engine-design.md decision 10 (reassociable operations, platform math functions) and relaxed SIMD, offered as options to measure rather than prove, like the GPU: opted into at export only, never the strict default, the render marked with its arithmetic mode, and each option kept only where measurements show it both faster and within the derived thresholds on every target it ships to.",
+      "column": "later",
+      "milestone": "M1 Engine",
+      "createdAt": "2026-12-21",
+      "updatedAt": "2026-12-21",
+      "tasks": [
+        {
+          "title": "Amend spec/engine-design.md decision 10 with the maintainer's decision: relaxed SIMD (relaxed_madd and the other relaxed instructions) as a non-deterministic arithmetic option, its flag in render-hash/2's arithmetic mode, under the decision's rules for non-deterministic flags",
+          "done": false
+        },
+        {
+          "title": "The proof by measurement: for each option and each target it ships to, the quality measurements of spec/measurements.md with their derived thresholds, against the strict default and high-precision references, and the cost benchmarks of spec/benchmarks.md; an option is offered only where it is both faster and within threshold",
+          "done": false
+        },
+        {
+          "title": "The export option and the render's mark: the opt-in at export with the warning decision 10 requires, the arithmetic mode recorded in the render hash's header, and the editor and hosts showing the mode",
+          "done": false
+        },
+        {
+          "title": "A separate fast WebAssembly module built on top of the strict simd128 one, loaded only by an export that opted in, the strict module unchanged and still the default",
           "done": false
         }
       ]
