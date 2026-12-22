@@ -210,6 +210,9 @@ unused-allowed-source = "deny"
 
 /// The Dependabot configuration, exactly.
 ///
+/// Every proposal runs the full Quality workflow, so each ecosystem keeps at most three open
+/// at once (`open-pull-requests-limit`), and npm's and the actions' updates of a week come
+/// as one proposal each (`groups`; GitHub's Dependabot options reference, read 2026-12-22).
 /// Each ecosystem waits a week before it proposes a release (`cooldown`), so that a
 /// hijacked one is likely found and yanked first; Cargo's proposes each crate both
 /// workspaces declare directly for both at once (`group-by: dependency-name`), which the
@@ -224,7 +227,8 @@ unused-allowed-source = "deny"
 /// comes by a version update, after its week; any other, by hand, in both lock files. No grouped proposal has been observed yet. Only
 /// developers edit [`DEPENDABOT`], so its whole text is xtask's.
 pub const DEPENDABOT_CONFIG: &str = concat!(
-    r"# Proposes dependency updates; every proposal goes through the full Quality workflow.
+    r"# Proposes dependency updates. Every proposal runs the full Quality workflow, so the
+# proposals are grouped and at most three of each ecosystem are open at once.
 # Exactly xtask's `DEPENDABOT_CONFIG`: a change is made in both.
 version: 2
 updates:
@@ -242,6 +246,9 @@ updates:
     r#"
     schedule:
       interval: weekly
+    # At most three proposals of this ecosystem open at once (`open-pull-requests-limit`,
+    # GitHub's Dependabot options reference, read 2026-12-22; security updates keep their own).
+    open-pull-requests-limit: 3
     # A release is proposed only once it is a week old, so that a hijacked one is likely
     # found and yanked first.
     cooldown:
@@ -274,12 +281,21 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # At most three proposals of this ecosystem open at once (`open-pull-requests-limit`,
+    # GitHub's Dependabot options reference, read 2026-12-22; security updates keep their own).
+    open-pull-requests-limit: 3
     # A release is proposed only once it is a week old, so that a hijacked one is likely
     # found and yanked first.
     cooldown:
       default-days: 7
     commit-message:
       prefix: build
+    # One proposal for every package update of a week (GitHub's Dependabot options reference,
+    # `groups`, read 2026-12-22), since each proposal runs the full Quality workflow.
+    groups:
+      every-package:
+        patterns:
+          - "*"
     # No major version of two tools whose majors are decisions, not updates: TypeScript's
     # next major is a migration of its own (a roadmap card), and @types/node follows the
     # Node version the packages require (pnpm-workspace.yaml's catalog), moved with it.
@@ -294,12 +310,21 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # At most three proposals of this ecosystem open at once (`open-pull-requests-limit`,
+    # GitHub's Dependabot options reference, read 2026-12-22; security updates keep their own).
+    open-pull-requests-limit: 3
     # A release is proposed only once it is a week old, so that a hijacked one is likely
     # found and yanked first.
     cooldown:
       default-days: 7
     commit-message:
       prefix: ci
+    # One proposal for every action update of a week (GitHub's Dependabot options reference,
+    # `groups`, read 2026-12-22), since each proposal runs the full Quality workflow.
+    groups:
+      every-action:
+        patterns:
+          - "*"
 "#,
 );
 
