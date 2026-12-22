@@ -44,6 +44,8 @@ overrides:
   # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff: css-what before 8.1.0,
   # reached through astro's svgo and css-select, which ask for ^7.0.0.
   "css-what": "^8.1.0"
+  # GHSA-wp8c-jm64-5g84: parse5 before 8.1.1, reached through jsdom, which asks for ^8.1.0.
+  "parse5": "^8.1.1"
 
 # The register of the advisories `pnpm audit` ignores, each a traced exception decided by the
 # maintainer: an advisory with no fixed release, reached only by development tools. Each id

@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `visual-gpu`'s bench says a directory standing where its GPU-time baseline should be in its own words on every system, when it reads, asks whether it can write, and writes the baseline (`BenchIo`): Windows opens a directory as access denied, so that the bench asked there to make it readable instead of moving the directory away.
 
+### Security
+
+- The playground's tests run jsdom on parse5 8.1.1, forced by an override until jsdom asks for it, the release that fixes a denial of service in parsing (GHSA-wp8c-jm64-5g84, high, parse5 before 8.1.1); `pnpm audit` finds no known vulnerability again.
+
 ## [0.45.0] - 2026-12-20
 
 ### Added
