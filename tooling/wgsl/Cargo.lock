@@ -927,7 +927,7 @@ dependencies = [
 
 [[package]]
 name = "wgsl-test"
-version = "0.45.0"
+version = "0.46.0"
 dependencies = [
  "libc",
  "naga",
