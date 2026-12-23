@@ -6,8 +6,13 @@ extern crate alloc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::{Exact, Flushed, Raw, StateError, StateRecord, total};
-use crate::{Binary32, Binary64};
+use core::num::NonZeroU32;
+
+use super::{
+    BoxType, Exact, Flushed, Raw, RecordKey, StateError, StateRecord, box_record_bytes,
+    read_box_record, total, write_box_record,
+};
+use crate::{Binary32, Binary64, Precision, SampleRate};
 
 crate::box_state! {
     /// A state holding one field of every kind, in an order that differs from their widths.
@@ -412,7 +417,7 @@ fn numbers_each_refusal_by_its_code_and_says_it_in_words() {
                 exact: 48,
             },
             10,
-            "the state is 48 bytes, not 7",
+            "7 bytes where exactly 48 are written or read",
         ),
         (
             StateError::OutOfRange {
@@ -446,9 +451,387 @@ fn numbers_each_refusal_by_its_code_and_says_it_in_words() {
             14,
             "field `memory` holds a value that is not finite (0x000000007F800000)",
         ),
+        (
+            StateError::RecordFormat { format: 2 },
+            4,
+            "the record is of format 2, which this engine does not read",
+        ),
+        (
+            StateError::OtherBoxType,
+            5,
+            "the record is of another box type",
+        ),
+        (
+            StateError::OtherAlgorithm {
+                given: 8,
+                expected: 7,
+            },
+            6,
+            "the record is of algorithm version 8, not 7",
+        ),
+        (
+            StateError::StateVersion {
+                given: 4,
+                supported: 3,
+            },
+            7,
+            "the record holds state version 4, not 3",
+        ),
+        (
+            StateError::OtherPrecision {
+                given: 64,
+                expected: 32,
+            },
+            8,
+            "the record's samples are of 64 bits, not 32",
+        ),
+        (
+            StateError::OtherRate {
+                given: 48_000,
+                expected: 44_100,
+            },
+            9,
+            "the record is at 48000 Hz, not 44100 Hz",
+        ),
     ];
     for (error, code, words) in cases {
         assert_eq!(error.code(), code);
         assert_eq!(alloc::format!("{error}"), words);
+    }
+}
+
+/// The algorithm version the records below are keyed on, 7: no default.
+const ALGORITHM: NonZeroU32 = NonZeroU32::MIN.saturating_add(6);
+
+/// The module hash the records below are keyed on: the bytes 0xC0 to 0xDF.
+const HASH: [u8; 32] = [
+    0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA, 0xCB, 0xCC, 0xCD, 0xCE, 0xCF,
+    0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8, 0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF,
+];
+
+/// The key of a built-in box type `every~`, algorithm 7, in binary32 at 44.1 kHz: no field
+/// at its default.
+fn built_in() -> RecordKey<'static> {
+    RecordKey {
+        box_type: BoxType::BuiltIn("every~"),
+        algorithm: ALGORITHM,
+        precision: Precision::Binary32,
+        // 44.1 kHz, which no fallback is: the header bytes would show 48 kHz.
+        rate: SampleRate::new(44_100).unwrap_or(SampleRate::HZ_48000),
+    }
+}
+
+/// The key of a module box type of hash [`HASH`], otherwise [`built_in`]'s.
+fn module() -> RecordKey<'static> {
+    RecordKey {
+        box_type: BoxType::Module(&HASH),
+        ..built_in()
+    }
+}
+
+/// [`built_in`]'s record of [`every`], written by hand: its header, then its state.
+fn built_in_bytes() -> Vec<u8> {
+    let mut bytes = vec![0x01, 0x00, 0x00];
+    bytes.extend([0x06, 0x00, 0x00, 0x00]);
+    bytes.extend(*b"every~");
+    bytes.extend(header_tail());
+    bytes.extend(every_bytes());
+    bytes
+}
+
+/// [`module`]'s record of [`every`], written by hand.
+fn module_bytes() -> Vec<u8> {
+    let mut bytes = vec![0x01, 0x00, 0x01];
+    bytes.extend(HASH);
+    bytes.extend(header_tail());
+    bytes.extend(every_bytes());
+    bytes
+}
+
+/// The header's fields after its box type, written by hand: algorithm 7, state version 3,
+/// 32 bits, 44,100 Hz (0xAC44), 48 bytes of payload.
+fn header_tail() -> [u8; 17] {
+    [
+        0x07, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x20, 0x44, 0xAC, 0x00, 0x00, 0x30, 0x00,
+        0x00, 0x00,
+    ]
+}
+
+/// Each header field of [`built_in_bytes`] with its offset and width, counted by hand: the
+/// name's length and bytes are one field.
+const BUILT_IN_HEADER: [(&str, usize, usize); 8] = [
+    ("record format", 0, 2),
+    ("box type", 2, 1),
+    ("box type name", 3, 10),
+    ("algorithm version", 13, 4),
+    ("state version", 17, 4),
+    ("precision", 21, 1),
+    ("sample rate", 22, 4),
+    ("payload length", 26, 4),
+];
+
+#[test]
+fn keys_a_record_on_the_box_type_algorithm_precision_and_rate_it_is_given() {
+    let rate = built_in().rate;
+    assert_eq!(
+        RecordKey::of(
+            BoxType::BuiltIn("every~"),
+            ALGORITHM,
+            Precision::Binary32,
+            rate
+        ),
+        built_in()
+    );
+    assert_eq!(
+        RecordKey::of(BoxType::Module(&HASH), ALGORITHM, Precision::Binary32, rate),
+        module()
+    );
+}
+
+#[test]
+fn writes_a_record_as_its_header_then_its_state() {
+    for (key, bytes, size) in [
+        (built_in(), built_in_bytes(), 78),
+        (module(), module_bytes(), 100),
+    ] {
+        assert_eq!(box_record_bytes::<Every>(&key), size);
+        assert_eq!(bytes.len(), size_usize(size));
+        let mut out = vec![0x5A; bytes.len()];
+        assert_eq!(write_box_record(&every(), &key, &mut out), Ok(()));
+        assert_eq!(out, bytes);
+    }
+}
+
+/// `size` as a `usize`, for a length compared with a buffer's.
+fn size_usize(size: u32) -> usize {
+    usize::try_from(size).unwrap_or(usize::MAX)
+}
+
+#[test]
+fn reads_back_the_record_it_wrote_under_its_own_key() {
+    for (key, bytes) in [(built_in(), built_in_bytes()), (module(), module_bytes())] {
+        assert_eq!(read_box_record::<Every>(&bytes, &key), Ok(every()));
+    }
+    let nothing = read_box_record::<Nothing>(
+        &[
+            0x01, 0x00, 0x01, 0xC0, 0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC6, 0xC7, 0xC8, 0xC9, 0xCA,
+            0xCB, 0xCC, 0xCD, 0xCE, 0xCF, 0xD0, 0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xD6, 0xD7, 0xD8,
+            0xD9, 0xDA, 0xDB, 0xDC, 0xDD, 0xDE, 0xDF, 0x07, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x20, 0x44, 0xAC, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        ],
+        &module(),
+    );
+    assert_eq!(nothing, Ok(Nothing {}));
+}
+
+#[test]
+fn refuses_each_header_field_that_differs_from_its_key_with_its_error() {
+    let cases: [(usize, &[u8], StateError); 10] = [
+        (0, &[0x02, 0x00], StateError::RecordFormat { format: 2 }),
+        (0, &[0x00, 0x01], StateError::RecordFormat { format: 256 }),
+        (2, &[0x01], StateError::OtherBoxType),
+        (
+            2,
+            &[0x02],
+            StateError::OutOfRange {
+                field: "box type",
+                value: 2,
+            },
+        ),
+        (3, &[0x05], StateError::OtherBoxType),
+        (12, b"!", StateError::OtherBoxType),
+        (
+            13,
+            &[0x08],
+            StateError::OtherAlgorithm {
+                given: 8,
+                expected: 7,
+            },
+        ),
+        (
+            17,
+            &[0x04],
+            StateError::StateVersion {
+                given: 4,
+                supported: 3,
+            },
+        ),
+        (
+            22,
+            &[0x80, 0xBB],
+            StateError::OtherRate {
+                given: 48_000,
+                expected: 44_100,
+            },
+        ),
+        (
+            26,
+            &[0x2F],
+            StateError::OtherSize {
+                given: 47,
+                exact: 48,
+            },
+        ),
+    ];
+    for (at, patch, error) in cases {
+        let mut bytes = built_in_bytes();
+        if let Some(field) = bytes.get_mut(at..at.saturating_add(patch.len())) {
+            field.copy_from_slice(patch);
+        }
+        assert_eq!(
+            read_box_record::<Every>(&bytes, &built_in()),
+            Err(error),
+            "{at}"
+        );
+    }
+    for precision in [0x00, 0x40, 0xFF] {
+        let mut bytes = built_in_bytes();
+        if let Some(field) = bytes.get_mut(21) {
+            *field = precision;
+        }
+        assert_eq!(
+            read_box_record::<Every>(&bytes, &built_in()),
+            Err(StateError::OtherPrecision {
+                given: precision,
+                expected: 32
+            })
+        );
+    }
+    let wider = RecordKey {
+        precision: Precision::Binary64,
+        ..built_in()
+    };
+    assert_eq!(
+        read_box_record::<Every>(&built_in_bytes(), &wider),
+        Err(StateError::OtherPrecision {
+            given: 32,
+            expected: 64
+        })
+    );
+}
+
+#[test]
+fn tells_a_module_from_a_built_in_box_type_and_one_hash_from_another() {
+    assert_eq!(
+        read_box_record::<Every>(&module_bytes(), &built_in()),
+        Err(StateError::OtherBoxType)
+    );
+    assert_eq!(
+        read_box_record::<Every>(&built_in_bytes(), &module()),
+        Err(StateError::OtherBoxType)
+    );
+    for at in 3..35 {
+        let mut bytes = module_bytes();
+        if let Some(byte) = bytes.get_mut(at) {
+            *byte ^= 0x01;
+        }
+        assert_eq!(
+            read_box_record::<Every>(&bytes, &module()),
+            Err(StateError::OtherBoxType),
+            "{at}"
+        );
+    }
+    let shorter = RecordKey {
+        box_type: BoxType::BuiltIn("every"),
+        ..built_in()
+    };
+    assert_eq!(
+        read_box_record::<Every>(&built_in_bytes(), &shorter),
+        Err(StateError::OtherBoxType)
+    );
+}
+
+#[test]
+fn refuses_a_record_that_ends_inside_each_header_field_naming_it() {
+    let bytes = built_in_bytes();
+    for (field, at, width) in BUILT_IN_HEADER {
+        for end in at..at.saturating_add(width) {
+            let short = bytes.get(..end).unwrap_or_default();
+            assert_eq!(
+                read_box_record::<Every>(short, &built_in()),
+                Err(StateError::Truncated { field }),
+                "{field} {end}"
+            );
+        }
+    }
+    let hashed = module_bytes();
+    for end in 3..35 {
+        let short = hashed.get(..end).unwrap_or_default();
+        assert_eq!(
+            read_box_record::<Every>(short, &module()),
+            Err(StateError::Truncated {
+                field: "box type hash"
+            }),
+            "{end}"
+        );
+    }
+    let short = built_in_bytes();
+    assert_eq!(
+        read_box_record::<Every>(short.get(..31).unwrap_or_default(), &built_in()),
+        Err(StateError::Truncated { field: "phase" })
+    );
+}
+
+#[test]
+fn refuses_bytes_past_its_state() {
+    let mut bytes = built_in_bytes();
+    bytes.extend([0x00, 0x00]);
+    assert_eq!(
+        read_box_record::<Every>(&bytes, &built_in()),
+        Err(StateError::Trailing { extra: 2 })
+    );
+}
+
+#[test]
+fn writes_a_record_only_into_its_exact_size_and_leaves_the_buffer_as_it_was_else() {
+    for len in [0, 77, 79, 48] {
+        let mut out = vec![0x5A; len];
+        assert_eq!(
+            write_box_record(&every(), &built_in(), &mut out),
+            Err(StateError::OtherSize {
+                given: u32::try_from(len).unwrap_or(u32::MAX),
+                exact: 78
+            })
+        );
+        assert_eq!(out, vec![0x5A; len]);
+    }
+    let mut refused = every();
+    refused.memory = Binary32::from_bits(1);
+    let mut out = vec![0x5A; 78];
+    assert_eq!(
+        write_box_record(&refused, &built_in(), &mut out),
+        Err(StateError::Subnormal {
+            field: "memory",
+            bits: 1
+        })
+    );
+    assert_eq!(out, vec![0x5A; 78]);
+}
+
+#[test]
+fn reads_what_it_writes_at_every_rate_and_precision_of_the_matrix() {
+    for rate in crate::tests::rates() {
+        for precision in Precision::ALL {
+            let key = RecordKey {
+                precision,
+                rate,
+                ..built_in()
+            };
+            let mut out = vec![0x5A; 78];
+            assert_eq!(write_box_record(&every(), &key, &mut out), Ok(()));
+            assert_eq!(
+                out.get(21..26).map(<[u8]>::to_vec),
+                Some(
+                    [
+                        [precision.bits()].as_slice(),
+                        rate.hz().to_le_bytes().as_slice()
+                    ]
+                    .concat()
+                ),
+                "{} {precision:?}",
+                rate.hz()
+            );
+            assert_eq!(read_box_record::<Every>(&out, &key), Ok(every()));
+        }
     }
 }

@@ -7,7 +7,8 @@
 //! the delivery of events down cables of events, a frame admitting at most its capacity of box
 //! events ([`HostEvent`], [`Delivery`], [`EventReport`]), and a box written as its
 //! configuration and its state ([`Split`], [`Parts`]), the state declared by one field list
-//! with its canonical encoding ([`box_state!`], [`state`]).
+//! with its canonical encoding and carried in a record keyed on its instance ([`box_state!`],
+//! [`state`]).
 //!
 //! The engine computes in binary64 by default and in binary32 as a host setting
 //! ([`Precision`]): the plan and every box are generic over the [`Sample`] type, the
