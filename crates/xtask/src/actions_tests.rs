@@ -3162,11 +3162,15 @@ fn stops_each_gate_at_whichever_read_fails() {
     // 107 derives each count from the registries). The crate kinds gate of
     // the modules reads their three manifests, adding three (counted on a run, 2026-12-19).
     // The preflight's grep, the tool of the search for a mutant left in place, added two.
+    // The Windows workflow, a text file of the fake, is read by five gates of every tracked
+    // text file: history, conflict markers, list counts, retired patterns and citations
+    // (counted on a run, 2026-12-23).
     assert_eq!(
         calls,
         1615 + 187
             + 3
             + 2
+            + 5
             + 12 * crate::tests::extra_fake_sources()
             + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"

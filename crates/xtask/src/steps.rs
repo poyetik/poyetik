@@ -384,7 +384,7 @@ pub enum Action {
     /// Require the GPU workspace to build the CPU reference as the root does
     /// ([`cpu_reference_gate`](crate::supply_chain::cpu_reference_gate)).
     CpuReferenceGate,
-    /// Require CI to run exactly the workflow xtask defines ([`workflow_gate`](crate::workflow::workflow_gate)).
+    /// Require CI to run exactly the workflows xtask defines ([`workflow_gate`](crate::workflow::workflow_gate)).
     WorkflowGate,
     /// Require the parts of the full check to run every step of it once ([`parts_gate`](crate::parts::parts_gate)).
     PartsGate,
@@ -2867,7 +2867,7 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
             action: Action::HistoryGate,
         },
         Step {
-            name: "CI runs exactly the workflow xtask defines".to_owned(),
+            name: "CI runs exactly the workflows xtask defines".to_owned(),
             action: Action::WorkflowGate,
         },
         Step {

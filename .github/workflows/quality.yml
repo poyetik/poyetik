@@ -5,8 +5,9 @@
 # On demand, because the full check is long and commits are frequent: on a push only when the
 # last commit's message holds [ci] alone on a line (xtask refuses it anywhere else), on every
 # pull request, and by hand (Run workflow). A push whose marker names parts ([ci gates
-# bindings-audio-wasm], in the order of `cargo xtask list --full --parts`), or a run by hand given
-# parts, checks only those, without the final part: never a full check.
+# bindings-audio-wasm], in the order of `cargo xtask list --full --parts`, the platform part
+# windows last), or a run by hand given parts, checks only those, without the final part: never a
+# full check.
 # Every line of this file but its comments and blank lines is xtask's (`workflow_text`): the
 # workflow gate refuses any other, an action's commit hash and its tag comment apart, which
 # Dependabot updates. A change of CI is a change of xtask.
@@ -18,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       parts:
-        description: The parts to check, separated by spaces, as cargo xtask list --full --parts gives them, final apart; empty for every part
+        description: The parts to check, separated by spaces, as cargo xtask list --full --parts gives them, final apart, and windows; empty for every part
         type: string
         default: ''
 
@@ -44,6 +45,7 @@ jobs:
     outputs:
       parts: ${{ steps.parts.outputs.parts }}
       full: ${{ steps.parts.outputs.full }}
+      windows: ${{ steps.parts.outputs.windows }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -249,55 +251,14 @@ jobs:
 
   windows:
     name: windows
-    # The tests of the GPU workspace and of the WGSL tools on Windows, Direct3D 12 on WARP, its
-    # software adapter, on full runs only. WARP is pinned (Microsoft.Direct3D.WARP on NuGet, its
-    # SHA-256 checked, copied beside the test programs, which Windows loads before System32's):
-    # a test-only tool, never shipped. Its license, the Microsoft Software License Terms of
-    # Microsoft Direct3D WARP, allows using it to test on Windows and forbids distributing it,
-    # so it is downloaded on each run and removed before the Rust cache is saved (the
-    # maintainer's decision of 2026-11-29). Its version and hash are xtask's `WARP`.
+    # The Windows part (windows-isolated.yml, which also runs alone by hand), on full runs and
+    # on those that ask for it, red when it fails. On a full run, no part of the gate yet: DirectX 12's FXC refuses or aborts on
+    # kernels the suite holds to compile on every backend, whose limits are to be measured first.
     needs: parts
-    if: needs.parts.outputs.full == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 90
-    # No part of the gate yet: DirectX 12's FXC refuses or aborts on kernels the suite holds to
-    # compile on every backend, whose limits are to be measured first.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The runner's processor
-        shell: pwsh
-        run: Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name
-      - name: Install the Rust toolchain
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: windows
-          workspaces: |
-            crates/visual-gpu -> target
-            tooling/wgsl -> target
-          cache-on-failure: false
-      - name: Install WARP 1.0.22, pinned
-        shell: bash
-        run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/warp.nupkg" https://www.nuget.org/api/v2/package/Microsoft.Direct3D.WARP/1.0.22
-          cd "$RUNNER_TEMP"
-          echo "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be  warp.nupkg" | sha256sum -c
-          /c/Windows/System32/tar.exe -xf warp.nupkg build/native/bin/x64/d3d10warp.dll
-          sha256sum build/native/bin/x64/d3d10warp.dll
-          cd "$GITHUB_WORKSPACE"
-          for dir in crates/visual-gpu/target/debug crates/visual-gpu/target/debug/deps tooling/wgsl/target/debug tooling/wgsl/target/debug/deps; do mkdir -p "$dir"; cp "$RUNNER_TEMP/build/native/bin/x64/d3d10warp.dll" "$dir"; done
-      - name: cargo xtask check --full --part windows, then WARP removed
-        shell: bash
-        run: |
-          # The runner image sets npm's settings for every step (npm_config_prefix on
-          # windows-2025), which the preflight refuses; the Windows part runs no TypeScript.
-          for variable in $(compgen -e | grep -i '^npm_config_'); do unset "$variable"; done
-          cargo xtask check --full --part windows && checked=0 || checked=$?
-          rm -f crates/visual-gpu/target/debug/d3d10warp.dll crates/visual-gpu/target/debug/deps/d3d10warp.dll tooling/wgsl/target/debug/d3d10warp.dll tooling/wgsl/target/debug/deps/d3d10warp.dll
-          exit "$checked"
+    if: needs.parts.outputs.windows == 'true'
+    uses: ./.github/workflows/windows-isolated.yml
+    with:
+      report_only: ${{ needs.parts.outputs.full == 'true' }}
 
   final:
     name: final

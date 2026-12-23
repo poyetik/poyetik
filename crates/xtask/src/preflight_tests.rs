@@ -1031,7 +1031,13 @@ fn reads_node_releases_alike_everywhere() {
             .collect();
         assert_eq!(
             required(&answers, text, TOOLCHAIN, MANIFEST, &CLEAN).is_ok(),
-            crate::workflow_gate(&[crate::WORKFLOW.to_owned()], QUALITY, text).is_ok(),
+            crate::workflow_gate(
+                &[crate::WORKFLOW.to_owned()],
+                QUALITY,
+                crate::tests::WINDOWS,
+                text
+            )
+            .is_ok(),
             "{text:?}: the same verdict from the preflight and the workflow gate"
         );
     }

@@ -2,7 +2,7 @@
 
 use crate::{
     history::header_prefix,
-    parts::{Part, full_parts},
+    parts::{PLATFORM_PARTS, Part, full_parts},
     steps::Failure,
     workspace::{PACKAGES, RUST_CRATES},
 };
@@ -174,17 +174,29 @@ pub fn matrix_parts() -> Vec<Part> {
         .collect()
 }
 
-/// The marker asking CI to run `parts`, the one form of it [`ci_marker`] accepts: `[ci]`
-/// for every part of the matrix, else `[ci <part> <part>…]`, the parts in the order of
-/// [`matrix_parts`], separated by one space.
+/// The parts a run may name, by hand or with a marker.
+///
+/// They are the parts of [`matrix_parts`], then the platform parts ([`PLATFORM_PARTS`]), which
+/// a full run checks too; a run naming some parts checks those alone, without the final part.
+#[must_use]
+pub fn nameable_parts() -> Vec<Part> {
+    matrix_parts().into_iter().chain(PLATFORM_PARTS).collect()
+}
+
+/// The marker asking CI to run `parts`, the one form of it [`ci_marker`] accepts.
+///
+/// It is `[ci]` for every part of the matrix (a full run, which checks the platform parts too),
+/// else `[ci <part> <part>…]`, the parts in the order of [`nameable_parts`], separated by one
+/// space.
 #[must_use]
 pub fn ci_parts_marker(parts: &[Part]) -> String {
-    let named: Vec<String> = matrix_parts()
+    let every = matrix_parts().iter().all(|part| parts.contains(part));
+    let named: Vec<String> = nameable_parts()
         .into_iter()
         .filter(|part| parts.contains(part))
         .map(Part::name)
         .collect();
-    if named.len() == matrix_parts().len() || named.is_empty() {
+    if every || named.is_empty() {
         CI_MARKER.to_owned()
     } else {
         format!("{CI_PARTS_MARKER}{}]", named.join(" "))
@@ -192,13 +204,14 @@ pub fn ci_parts_marker(parts: &[Part]) -> String {
 }
 
 /// Reads parts named by `names`, separated by white space, in any order: each a part of
-/// [`matrix_parts`] by its name, each once; given back in the order of [`matrix_parts`].
+/// [`nameable_parts`] by its name, each once; given back in the order of
+/// [`nameable_parts`].
 ///
 /// # Errors
 ///
 /// Returns why a name is none, or is repeated, or that no part is named.
 pub fn named_parts(names: &str) -> Result<Vec<Part>, String> {
-    let known = matrix_parts();
+    let known = nameable_parts();
     let mut chosen: Vec<Part> = Vec::new();
     for name in names.split_whitespace() {
         let part = known
@@ -206,7 +219,7 @@ pub fn named_parts(names: &str) -> Result<Vec<Part>, String> {
             .copied()
             .find(|part| part.name() == name)
             .ok_or_else(|| {
-                format!("unknown part \"{name}\" (one of the parts the list gives, the final one apart (see: cargo xtask list --full --parts))")
+                format!("unknown part \"{name}\" (one of the parts the list gives, the final one apart, or {} (see: cargo xtask list --full --parts))", platform_names())
             })?;
         if chosen.contains(&part) {
             return Err(format!("part \"{name}\" named twice"));
@@ -263,7 +276,8 @@ pub fn ci_marker(message: &str) -> Option<String> {
         .collect();
     if markers.iter().any(|line| marker_parts(line).is_none()) {
         return Some(format!(
-            "invalid commit message: {CI_MARKER} asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart (see: cargo xtask list --full --parts)); write one alone on a line, or none at all"
+            "invalid commit message: {CI_MARKER} asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart, then {} (see: cargo xtask list --full --parts)); write one alone on a line, or none at all",
+            platform_names()
         ));
     }
     let mut asked = markers.iter().filter_map(|line| marker_parts(line));
@@ -302,18 +316,36 @@ pub fn ci_parts(event: &str, message: &str, input: &str) -> Result<Vec<Part>, St
 
 /// The outputs of the workflow's first job, as GitHub reads them from `$GITHUB_OUTPUT`.
 ///
-/// `parts`, the names of `parts` as a JSON array (the matrix of the check), and `full`,
-/// whether they are every part of the matrix (only then does the final part run).
+/// `parts`, the names of the parts of the matrix among `parts` as a JSON array (the matrix
+/// of the check); `full`, whether they are every part of the matrix (only then does the
+/// final part run); and `windows`, whether the Windows job runs ([`Part::Windows`]): on a
+/// full run, and on a run naming it, which has no final part, so is never a full check.
 #[must_use]
-pub fn ci_outputs(parts: &[Part]) -> [String; 2] {
-    let names: Vec<String> = parts
+pub fn ci_outputs(parts: &[Part]) -> [String; 3] {
+    let matrix: Vec<Part> = matrix_parts()
+        .into_iter()
+        .filter(|part| parts.contains(part))
+        .collect();
+    let names: Vec<String> = matrix
         .iter()
         .map(|part| format!("\"{}\"", part.name()))
         .collect();
+    let full = matrix == matrix_parts();
     [
         format!("parts=[{}]", names.join(",")),
-        format!("full={}", parts == matrix_parts().as_slice()),
+        format!("full={full}"),
+        format!("windows={}", full || parts.contains(&Part::Windows)),
     ]
+}
+
+/// The names of the platform parts ([`PLATFORM_PARTS`]), as a run names them, for the
+/// messages that list what a run may name.
+fn platform_names() -> String {
+    PLATFORM_PARTS
+        .iter()
+        .map(|part| part.name())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Checks a recorded commit message, as it is, against the convention of

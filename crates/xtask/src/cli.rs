@@ -46,7 +46,7 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         the unviable mutants of every mutation part); --part
                         windows, a platform part, which `list --full --parts` does not
                         give, repeats the tests of the workspaces apart on Windows
-                        (CI's full runs only)
+                        (CI's full runs, and the runs that name it)
   check --gates         run the preflight and the static gates of either mode only,
                         every one whatever fails, their tool runs included (rustdoc,
                         cargo-deny, the frozen JavaScript install, pnpm audit,
@@ -111,7 +111,9 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         workflow checks, as the outputs of its first job: every part
                         for a pull_request, the <parts> given by hand for a
                         workflow_dispatch (empty: every part), those the CI marker
-                        of <message> asks for on a push (used by the workflow)
+                        of <message> asks for on a push; windows, the platform part,
+                        may be named too, last, alone or with others (used by the
+                        workflow)
   apt-install           fill the copy of Ubuntu's archive snapshot at
                         /var/cache/poyetik-apt with what it lacks, install the
                         system packages of CI from it, and prove that each package

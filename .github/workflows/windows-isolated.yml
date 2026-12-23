@@ -1,0 +1,116 @@
+# Windows isolated: the Windows part of the check (`cargo xtask check --full --part windows`: the
+# tests of the GPU workspace and of the WGSL tools, on Direct3D 12) alone, or some of its tests.
+# The Quality workflow calls it; by hand (Run workflow), it runs without the rest of the check,
+# to debug a failure seen on Windows only:
+#
+#   gh workflow run windows-isolated.yml --ref <branch> -f workspace=tooling/wgsl \
+#     -f tests='test(refuses_a_buffer)'
+#
+# Given no tests, it runs the whole part, the proof. Given a filterset of cargo-nextest, it runs
+# those tests of that workspace, each in its own process, so that one that aborts hides no
+# other: a diagnosis, never a proof (doc tests are not run). Another workflow calls it with
+# `uses: ./.github/workflows/windows-isolated.yml` and the same inputs. What the tests print is
+# the artifact windows-log.
+#
+# The tests run on WARP, Direct3D 12's software adapter, pinned (Microsoft.Direct3D.WARP on
+# NuGet, its SHA-256 checked, copied beside the test programs, which Windows loads before
+# System32's): a test-only tool, never shipped. Its license, the Microsoft Software License
+# Terms of Microsoft Direct3D WARP, allows using it to test on Windows and forbids distributing
+# it, so it is downloaded on each run and removed before the Rust cache is saved (the
+# maintainer's decision of 2026-11-29). Its version and hash are xtask's `WARP`.
+#
+# Every line of this file but its comments and blank lines is xtask's (`windows_workflow_text`),
+# as quality.yml's are: a change of CI is a change of xtask.
+name: Windows isolated
+
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: The tests to run, a cargo-nextest filterset such as test(refuses_a_buffer); empty for the whole Windows part
+        type: string
+        default: ''
+      workspace:
+        description: The workspace of these tests, not read when none is given
+        type: choice
+        options:
+          - crates/visual-gpu
+          - tooling/wgsl
+  workflow_call:
+    inputs:
+      tests:
+        type: string
+        default: ''
+      workspace:
+        type: string
+        default: ''
+      # Whether a failure is only reported, the calling run staying green.
+      report_only:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: windows
+    runs-on: windows-2025
+    timeout-minutes: 90
+    continue-on-error: ${{ inputs.report_only == true }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The runner's processor
+        shell: pwsh
+        run: Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+      # Saved only by a green run of the whole part: never with WARP in it, nor half built.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows
+          workspaces: |
+            crates/visual-gpu -> target
+            tooling/wgsl -> target
+          cache-on-failure: false
+          save-if: ${{ inputs.tests == '' }}
+      - uses: taiki-e/install-action@25f51f6b1bf4e18876107cece836f4f77ac17c8c # v2.90.7
+        if: inputs.tests != ''
+        with:
+          tool: cargo-nextest@0.9.152
+      - name: Install WARP 1.0.22, pinned
+        shell: bash
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/warp.nupkg" https://www.nuget.org/api/v2/package/Microsoft.Direct3D.WARP/1.0.22
+          cd "$RUNNER_TEMP"
+          echo "afc058f4d1066edc4231a38f3ab3592b1930f7287d4ac700e6a056e0874bb0be  warp.nupkg" | sha256sum -c
+          /c/Windows/System32/tar.exe -xf warp.nupkg build/native/bin/x64/d3d10warp.dll
+          sha256sum build/native/bin/x64/d3d10warp.dll
+          cd "$GITHUB_WORKSPACE"
+          for dir in crates/visual-gpu/target/debug crates/visual-gpu/target/debug/deps tooling/wgsl/target/debug tooling/wgsl/target/debug/deps; do mkdir -p "$dir"; cp "$RUNNER_TEMP/build/native/bin/x64/d3d10warp.dll" "$dir"; done
+      - name: The Windows part or the tests asked for, then WARP removed
+        shell: bash
+        env:
+          TESTS: ${{ inputs.tests }}
+          WORKSPACE: ${{ inputs.workspace }}
+          # Git's bash would rewrite an argument that looks like a path, as a filterset's /regex/.
+          MSYS_NO_PATHCONV: 1
+        run: |
+          # The runner image sets npm's settings for every step (npm_config_prefix on
+          # windows-2025), which the preflight refuses; the Windows part runs no TypeScript.
+          for variable in $(compgen -e | grep -i '^npm_config_'); do unset "$variable"; done
+          if [ -z "$TESTS" ]; then
+            cargo xtask check --full --part windows
+          else
+            cargo nextest run --manifest-path "$WORKSPACE/Cargo.toml" --workspace --locked --run-ignored all --no-fail-fast --no-tests fail --no-capture -E "$TESTS"
+          fi 2>&1 | tee "$RUNNER_TEMP/windows.log" && checked=0 || checked=$?
+          rm -f crates/visual-gpu/target/debug/d3d10warp.dll crates/visual-gpu/target/debug/deps/d3d10warp.dll tooling/wgsl/target/debug/d3d10warp.dll tooling/wgsl/target/debug/deps/d3d10warp.dll
+          exit "$checked"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-log
+          path: ${{ runner.temp }}/windows.log
+          if-no-files-found: ignore

@@ -1002,6 +1002,7 @@ pub const RUST_CRATES: [RustCrate; 23] = [
         test_data: &[
             ".githooks/",
             ".github/workflows/quality.yml",
+            ".github/workflows/windows-isolated.yml",
             "conformance/test-matrix.json",
             "crates/xtask/tests/fixtures/apt/",
             "spec/README.md",

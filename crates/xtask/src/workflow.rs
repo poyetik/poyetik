@@ -13,6 +13,10 @@ use crate::{
 /// The CI workflow.
 pub const WORKFLOW: &str = ".github/workflows/quality.yml";
 
+/// The workflow of the Windows job alone, which [`WORKFLOW`] calls and a developer starts by
+/// hand ([`windows_workflow_text`]).
+pub const WINDOWS_WORKFLOW: &str = ".github/workflows/windows-isolated.yml";
+
 /// The Node.js release CI uses, pinned.
 pub const NODE_VERSION_FILE: &str = ".node-version";
 
@@ -73,7 +77,7 @@ pub const WORKFLOW_TRIGGERS: [&str; 9] = [
     "  workflow_dispatch:",
     "    inputs:",
     "      parts:",
-    "        description: The parts to check, separated by spaces, as cargo xtask list --full --parts gives them, final apart; empty for every part",
+    "        description: The parts to check, separated by spaces, as cargo xtask list --full --parts gives them, final apart, and windows; empty for every part",
     "        type: string",
     "        default: ''",
 ];
@@ -227,19 +231,21 @@ pub const SOFTWARE_GPU: [&str; 1] = [
     "ls /usr/share/vulkan/icd.d/lvp_icd*.json >/dev/null || { echo \"::error::no software GPU: lavapipe's Vulkan driver is not declared (the tests of the workspaces apart need it)\"; exit 1; }",
 ];
 
-/// The only conditions the workflow may hold, exactly.
+/// The only conditions the check's workflow may hold, exactly.
 ///
 /// The upload of the reports after a failure; the maintainer's decision that a push runs
 /// the check only when its last commit asks for it with a marker, `[ci]` or `[ci <part>…]`
 /// (pull requests and manual runs always run it), held by the job reading the parts; a
-/// check only of the parts it read, if any; and the final part only after every part
-/// (`full`, [`ci_outputs`](crate::commits::ci_outputs)), so that a run of some parts is never a full check. Any other
+/// check only of the parts it read, if any; the final part only after every part
+/// (`full`, [`ci_outputs`](crate::commits::ci_outputs)), so that a run of some parts is never a full check; and the
+/// Windows part on a full run or a run naming it (`windows`). Any other
 /// condition, or a variant of these, could skip the check without anyone deciding it.
-pub const WORKFLOW_CONDITIONS: [&str; 4] = [
+pub const WORKFLOW_CONDITIONS: [&str; 5] = [
     "if: failure()",
     "if: github.event_name != 'push' || contains(github.event.head_commit.message, '[ci]') || contains(github.event.head_commit.message, '[ci ')",
     "if: needs.parts.outputs.parts != '[]'",
     "if: needs.parts.outputs.full == 'true'",
+    "if: needs.parts.outputs.windows == 'true'",
 ];
 
 /// The exact concurrency of the workflow.
@@ -407,6 +413,7 @@ pub(crate) fn parts_job(ci: &str, timeout: u32) -> Vec<String> {
         "    outputs:".to_owned(),
         "      parts: ${{ steps.parts.outputs.parts }}".to_owned(),
         "      full: ${{ steps.parts.outputs.full }}".to_owned(),
+        "      windows: ${{ steps.parts.outputs.windows }}".to_owned(),
         "    steps:".to_owned(),
         "      - uses: actions/checkout@".to_owned(),
         "        with:".to_owned(),
@@ -427,7 +434,7 @@ pub(crate) fn parts_job(ci: &str, timeout: u32) -> Vec<String> {
     ]
 }
 
-/// The one workflow CI may run, line by line, without its comments and blank lines: each
+/// The check's workflow, line by line, without its comments and blank lines: each
 /// line using an action ends with `@`, where the workflow pins a full commit hash
 /// ([`workflow_gate`]).
 ///
@@ -439,7 +446,8 @@ pub(crate) fn parts_job(ci: &str, timeout: u32) -> Vec<String> {
 /// condition), reads the parts to check with `cargo xtask ci-parts` ([`ci_parts`](crate::commits::ci_parts)), the
 /// commit message and the parts given by hand passed through the environment, never
 /// written into the script. A job `check` runs those parts, one per job of its matrix and
-/// all of them whatever fails (every part of [`matrix_parts`](crate::commits::matrix_parts) for a full check), after the
+/// all of them whatever fails (every part of [`matrix_parts`](crate::commits::matrix_parts) for a full check, the
+/// Windows part in a job of its own, `windows_job`), after the
 /// browsers and the audio output ([`AUDIO_SINK`]) its live tests need, and the software
 /// GPU ([`SOFTWARE_GPU`]) its GPU tests need; each uploads the
 /// unviable mutants it found, if it ran mutants ([`UNVIABLE_UPLOAD`]), as the artifact `unviable-<part>`
@@ -449,7 +457,7 @@ pub(crate) fn parts_job(ci: &str, timeout: u32) -> Vec<String> {
 /// so a run of some parts never has a final job, and is never a full check.
 #[must_use]
 pub fn workflow_text() -> Vec<String> {
-    let [failure, ci, some, every] = WORKFLOW_CONDITIONS;
+    let [failure, ci, some, every, windows] = WORKFLOW_CONDITIONS;
     let [parts_timeout, check_timeout, final_timeout] = JOB_TIMEOUTS;
     let each = "${{ matrix.part }}";
     let mut lines = vec!["name: Quality".to_owned()];
@@ -510,7 +518,7 @@ pub fn workflow_text() -> Vec<String> {
             .map(|path| format!("            {path}")),
     );
     lines.extend(["          if-no-files-found: ignore".to_owned()]);
-    lines.extend(windows_job(every));
+    lines.extend(windows_job(windows));
     lines.extend(final_job(every, final_timeout));
     lines
 }
@@ -618,33 +626,118 @@ fn split_downloads() -> Vec<String> {
         .collect()
 }
 
-/// The Windows job, held by `full` (a full run only, like the final job): the Windows part
-/// ([`Part::Windows`]) on [`WINDOWS_RUNNER`], its tests on the pinned [`WARP`], downloaded
-/// and checked in the runner's temporary directory, outside the working tree the part
-/// records, then copied beside the test programs ([`warp_dirs`]) and removed in the step
-/// that runs the check, whatever it found, its exit code kept. Its Rust cache is saved on a
-/// green job only (`cache-on-failure: false`): a job that fails, times out or is cancelled
-/// before the removal saves nothing, so that WARP, a test-only tool Microsoft's license lets
-/// no one distribute, is never cached, with no condition of its own (the workflow holds only
-/// [`WORKFLOW_CONDITIONS`]). The package, a zip, is unpacked by Windows' own `tar`
-/// (bsdtar, in System32), since the `tar` of the job's bash, Git's GNU tar, reads no zip.
-/// It installs only what the part's preflight requires: git and grep come with the runner's
-/// image, rustup's toolchain is the pinned one. It is no part of the gate yet
-/// (`continue-on-error`, and the final job does not wait for it): DirectX 12's FXC refuses or
-/// aborts on kernels the suite holds to compile on every backend, limits to be measured before
-/// the job holds a run (#53 step 5).
-pub(crate) fn windows_job(full: &str) -> Vec<String> {
+/// The Windows job of the check, held by `asked` (a full run, or a run naming the Windows
+/// part, [`ci_outputs`](crate::commits::ci_outputs)): a call of [`WINDOWS_WORKFLOW`], whose
+/// job runs the Windows part. A run that names the part is red when it fails; on a full run it
+/// is no part of the gate yet (`report_only`, and the final job does not wait for it):
+/// DirectX 12's FXC refuses or aborts on kernels the suite holds to compile on every backend,
+/// limits to be measured before the job holds a run (#53 step 5).
+pub(crate) fn windows_job(asked: &str) -> Vec<String> {
     let windows = Part::Windows.name();
-    let (version, sha256) = WARP;
-    let dirs = warp_dirs();
-    let mut lines = vec![
+    vec![
         format!("  {windows}:"),
         format!("    name: {windows}"),
         "    needs: parts".to_owned(),
-        format!("    {full}"),
+        format!("    {asked}"),
+        format!("    uses: ./{WINDOWS_WORKFLOW}"),
+        "    with:".to_owned(),
+        "      report_only: ${{ needs.parts.outputs.full == 'true' }}".to_owned(),
+    ]
+}
+
+/// The Windows workflow ([`WINDOWS_WORKFLOW`]), line by line, as [`workflow_text`] gives the
+/// check's.
+///
+/// It holds one Windows job, called by the check (`windows_job`) or started by hand, which
+/// needs no other job, so that a failure seen on Windows alone is run again without the check.
+///
+/// Given no `tests`, it runs the Windows part ([`Part::Windows`]), the proof. Given `tests`,
+/// a filterset of cargo-nextest, it runs the tests it selects in `workspace`, one of the
+/// workspaces apart, ignored ones included: a diagnosis, never a proof, since doc tests are
+/// not run. cargo-nextest runs each test in a process of its own, so that one that aborts
+/// takes no other's result with it, one at a time (`--no-capture`), so that two tests never
+/// share the adapter, and fails when the filterset selects none.
+///
+/// Its tests run on the pinned `WARP`, downloaded and checked in the runner's temporary
+/// directory, outside the working tree the part records, then copied beside the test programs
+/// (`warp_dirs`) and removed in the step that runs them, whatever it found, its exit code
+/// kept. The Rust cache is saved on a green job only (`cache-on-failure: false`): a job that
+/// fails, times out or is cancelled before the removal saves nothing, so that WARP, a
+/// test-only tool Microsoft's license lets no one distribute, is never cached; and only by a
+/// run of the whole part (`save-if`), since a run of some tests builds one workspace, a cache
+/// the next whole run would restore and never complete. The package, a zip, is unpacked by
+/// Windows' own `tar` (bsdtar, in System32), since the `tar` of the job's bash, Git's GNU tar,
+/// reads no zip.
+///
+/// What the tests print is uploaded as the artifact `windows-log`, whatever the outcome, a
+/// timeout included (`always()`). `report_only` keeps a failure from failing the calling run;
+/// a run by hand has no such input, so its failure is red. git and grep come with the runner's
+/// image, rustup's toolchain is the pinned one, and cargo-nextest its pin of [`PINNED_TOOLS`].
+#[must_use]
+pub fn windows_workflow_text() -> Vec<String> {
+    let mut lines = windows_inputs();
+    lines.extend(WORKFLOW_PERMISSIONS.map(str::to_owned));
+    lines.extend(windows_set_up());
+    lines.extend(windows_run());
+    lines
+}
+
+/// The name and the triggers of [`windows_workflow_text`]: by hand, whose workspace is one of
+/// the workspaces apart, or called, with the one input a run by hand does not have,
+/// `report_only`.
+fn windows_inputs() -> Vec<String> {
+    let mut lines: Vec<String> = [
+        "name: Windows isolated",
+        "on:",
+        "  workflow_dispatch:",
+        "    inputs:",
+        "      tests:",
+        "        description: The tests to run, a cargo-nextest filterset such as test(refuses_a_buffer); empty for the whole Windows part",
+        "        type: string",
+        "        default: ''",
+        "      workspace:",
+        "        description: The workspace of these tests, not read when none is given",
+        "        type: choice",
+        "        options:",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    lines.extend(ApartWorkspace::ALL.map(|apart| format!("          - {}", apart.dir())));
+    lines.extend(
+        [
+            "  workflow_call:",
+            "    inputs:",
+            "      tests:",
+            "        type: string",
+            "        default: ''",
+            "      workspace:",
+            "        type: string",
+            "        default: ''",
+            "      report_only:",
+            "        type: boolean",
+            "        default: false",
+        ]
+        .map(str::to_owned),
+    );
+    lines
+}
+
+/// The job of [`windows_workflow_text`] up to the tests: its toolchain, its cache,
+/// cargo-nextest when only some tests are asked for, and WARP beside the test programs.
+fn windows_set_up() -> Vec<String> {
+    let windows = Part::Windows.name();
+    let (version, sha256) = WARP;
+    let nextest = PINNED_TOOLS
+        .into_iter()
+        .filter(|(name, _)| *name == "cargo-nextest")
+        .map(|(name, pinned)| format!("          tool: {name}@{pinned}"));
+    let mut lines = vec![
+        "jobs:".to_owned(),
+        format!("  {windows}:"),
+        format!("    name: {windows}"),
         format!("    runs-on: {WINDOWS_RUNNER}"),
         format!("    timeout-minutes: {WINDOWS_TIMEOUT}"),
-        "    continue-on-error: true".to_owned(),
+        "    continue-on-error: ${{ inputs.report_only == true }}".to_owned(),
         "    steps:".to_owned(),
         "      - uses: actions/checkout@".to_owned(),
         "        with:".to_owned(),
@@ -663,6 +756,13 @@ pub(crate) fn windows_job(full: &str) -> Vec<String> {
     lines.extend(ApartWorkspace::ALL.map(|apart| format!("            {} -> target", apart.dir())));
     lines.extend([
         "          cache-on-failure: false".to_owned(),
+        "          save-if: ${{ inputs.tests == '' }}".to_owned(),
+        "      - uses: taiki-e/install-action@".to_owned(),
+        "        if: inputs.tests != ''".to_owned(),
+        "        with:".to_owned(),
+    ]);
+    lines.extend(nextest);
+    lines.extend([
         format!("      - name: Install WARP {version}, pinned"),
         "        shell: bash".to_owned(),
         "        run: |".to_owned(),
@@ -676,27 +776,54 @@ pub(crate) fn windows_job(full: &str) -> Vec<String> {
         "          cd \"$GITHUB_WORKSPACE\"".to_owned(),
         format!(
             "          for dir in {}; do mkdir -p \"$dir\"; cp \"$RUNNER_TEMP/{WARP_DLL}\" \"$dir\"; done",
-            dirs.join(" ")
+            warp_dirs().join(" ")
         ),
-        format!("      - name: cargo xtask check --full --part {windows}, then WARP removed"),
+    ]);
+    lines
+}
+
+/// The last steps of [`windows_workflow_text`]: the Windows part or the tests asked for, WARP
+/// removed whatever they found, and what they printed uploaded.
+fn windows_run() -> Vec<String> {
+    let windows = Part::Windows.name();
+    vec![
+        "      - name: The Windows part or the tests asked for, then WARP removed".to_owned(),
         "        shell: bash".to_owned(),
+        "        env:".to_owned(),
+        // The inputs reach the script through the environment, never written into it; Git's
+        // bash would rewrite an argument holding a path, as a filterset's `/regex/` looks.
+        "          TESTS: ${{ inputs.tests }}".to_owned(),
+        "          WORKSPACE: ${{ inputs.workspace }}".to_owned(),
+        "          MSYS_NO_PATHCONV: 1".to_owned(),
         "        run: |".to_owned(),
         // The runner image sets npm's settings for every step (npm_config_prefix on
         // windows-2025, seen in PR 83's run, 2026-12-20), which the preflight refuses in any
-        // case; the Windows part runs no TypeScript, so they are unset for the check alone.
+        // case; the Windows part runs no TypeScript, so they are unset for the tests alone.
         "          for variable in $(compgen -e | grep -i '^npm_config_'); do unset \"$variable\"; done"
             .to_owned(),
-        format!("          cargo xtask check --full --part {windows} && checked=0 || checked=$?"),
+        "          if [ -z \"$TESTS\" ]; then".to_owned(),
+        format!("            cargo xtask check --full --part {windows}"),
+        "          else".to_owned(),
+        "            cargo nextest run --manifest-path \"$WORKSPACE/Cargo.toml\" --workspace --locked --run-ignored all --no-fail-fast --no-tests fail --no-capture -E \"$TESTS\""
+            .to_owned(),
+        "          fi 2>&1 | tee \"$RUNNER_TEMP/windows.log\" && checked=0 || checked=$?"
+            .to_owned(),
         format!(
             "          rm -f {}",
-            dirs.iter()
+            warp_dirs()
+                .iter()
                 .map(|dir| format!("{dir}/d3d10warp.dll"))
                 .collect::<Vec<_>>()
                 .join(" ")
         ),
         "          exit \"$checked\"".to_owned(),
-    ]);
-    lines
+        "      - uses: actions/upload-artifact@".to_owned(),
+        "        if: always()".to_owned(),
+        "        with:".to_owned(),
+        "          name: windows-log".to_owned(),
+        "          path: ${{ runner.temp }}/windows.log".to_owned(),
+        "          if-no-files-found: ignore".to_owned(),
+    ]
 }
 
 /// The DLL of WARP's package the Windows job uses: the x64 one, at this path in the listing of
@@ -726,12 +853,17 @@ pub(crate) fn workflow_line(expected: &str, found: &str) -> bool {
         })
 }
 
-/// The first line where `workflow` is not [`workflow_text`], said with its number, if
-/// there is one: its blank lines and the lines holding only a comment apart, which execute
-/// nothing (a `#` line of a `run` block is a comment of the shell).
-pub(crate) fn workflow_difference(workflow: &str) -> Option<String> {
+/// The first line where `workflow`, the text of the file `path`, is not `defined`
+/// ([`workflow_text`] or [`windows_workflow_text`]), said with its number, if there is one:
+/// its blank lines and the lines holding only a comment apart, which execute nothing (a `#`
+/// line of a `run` block is a comment of the shell).
+pub(crate) fn workflow_difference(
+    path: &str,
+    defined: Vec<String>,
+    workflow: &str,
+) -> Option<String> {
     if !workflow.ends_with('\n') {
-        return Some(format!("{WORKFLOW} does not end with a line break"));
+        return Some(format!("{path} does not end with a line break"));
     }
     let shown = |expected: &str| {
         if expected.ends_with('@') {
@@ -744,30 +876,32 @@ pub(crate) fn workflow_difference(workflow: &str) -> Option<String> {
         let text = line.trim_start();
         !text.is_empty() && !text.starts_with('#')
     });
-    for expected in workflow_text() {
+    for expected in defined {
         let Some((line, number)) = found.next() else {
             return Some(format!(
-                "{WORKFLOW} ends where xtask's workflow goes on with `{}`",
+                "{path} ends where xtask's workflow goes on with `{}`",
                 shown(&expected)
             ));
         };
         if !workflow_line(&expected, line) {
             return Some(format!(
-                "{WORKFLOW}:{number}: `{line}`, where xtask's workflow has `{}`",
+                "{path}:{number}: `{line}`, where xtask's workflow has `{}`",
                 shown(&expected)
             ));
         }
     }
     found.next().map(|(line, number)| {
-        format!("{WORKFLOW}:{number}: `{line}`, after the end of xtask's workflow")
+        format!("{path}:{number}: `{line}`, after the end of xtask's workflow")
     })
 }
 
-/// Checks that CI runs exactly the workflow xtask defines, so that it can neither change
+/// Checks that CI runs exactly the workflows xtask defines, so that it can neither change
 /// without a commit to xtask nor pass without checking.
 ///
-/// `workflows` are the workflow files tracked by git: only [`WORKFLOW`]. Its lines, its
-/// blank lines and comment lines apart, are those of [`workflow_text`], in order, each
+/// `workflows` are the workflow files tracked by git: only [`WORKFLOW`], whose text is
+/// `workflow`, and [`WINDOWS_WORKFLOW`], whose text is `windows`. Their lines, their
+/// blank lines and comment lines apart, are those of [`workflow_text`] and of
+/// [`windows_workflow_text`], in order, each
 /// action pinned to a full commit hash in lowercase, then nothing or ` # <tag>`; so every
 /// setting is xtask's, and any other (a default shell, a condition, a step, a runner, a
 /// credential kept) is refused. `.node-version` pins one Node.js release, [`NODE_FLOOR`] or
@@ -782,19 +916,27 @@ pub(crate) fn workflow_difference(workflow: &str) -> Option<String> {
 ///
 /// # Errors
 ///
-/// Returns every other workflow, the first line where the workflow differs from xtask's,
+/// Returns every other workflow, the first line where each workflow differs from xtask's,
 /// and a loose Node.js release.
 pub fn workflow_gate(
     workflows: &[String],
     workflow: &str,
+    windows: &str,
     node_version: &str,
 ) -> Result<(), Failure> {
     let mut problems: Vec<String> = workflows
         .iter()
-        .filter(|path| *path != WORKFLOW)
-        .map(|path| format!("{path}: the only workflow is {WORKFLOW}, which xtask checks"))
+        .filter(|path| ![WORKFLOW, WINDOWS_WORKFLOW].contains(&path.as_str()))
+        .map(|path| {
+            format!("{path}: the only workflows are {WORKFLOW} and {WINDOWS_WORKFLOW}, which xtask checks")
+        })
         .collect();
-    problems.extend(workflow_difference(workflow));
+    problems.extend(workflow_difference(WORKFLOW, workflow_text(), workflow));
+    problems.extend(workflow_difference(
+        WINDOWS_WORKFLOW,
+        windows_workflow_text(),
+        windows,
+    ));
     if !node_release(node_version).is_some_and(supported) {
         problems.push(format!(
             "{NODE_VERSION_FILE} must pin one Node.js release, {}.{} or later (X.Y.Z): found {:?}",
