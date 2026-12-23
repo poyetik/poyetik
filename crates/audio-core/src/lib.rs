@@ -5,7 +5,9 @@
 //! types a host loads at run time ([`Store`]), and the changes of a box's parameters a plan
 //! applies, each at its frame, ramped along its parameter's kind ([`Change`], [`Ramp`]), and
 //! the delivery of events down cables of events, a frame admitting at most its capacity of box
-//! events ([`HostEvent`], [`Delivery`], [`EventReport`]).
+//! events ([`HostEvent`], [`Delivery`], [`EventReport`]), and a box written as its
+//! configuration and its state ([`Split`], [`Parts`]), the state declared by one field list
+//! with its canonical encoding ([`box_state!`], [`state`]).
 //!
 //! The engine computes in binary64 by default and in binary32 as a host setting
 //! ([`Precision`]): the plan and every box are generic over the [`Sample`] type, the
@@ -67,6 +69,7 @@ mod rate;
 mod render;
 mod settings;
 mod split;
+pub mod state;
 mod store;
 mod subnormals;
 

@@ -40,13 +40,19 @@ pub(crate) struct Tuning {
     rate: Binary64,
 }
 
-/// `osc~`'s state (decision 14): every value it changes after it is built.
-#[derive(Debug)]
-pub(crate) struct Phase {
-    /// Current phase, in cycles, within `[0, 1)`.
-    pub(crate) phase: Binary64,
-    /// Phase increment per sample, in cycles.
-    pub(crate) increment: Binary64,
+audio_core::box_state! {
+    /// `osc~`'s state (decision 14): every value it changes after it is built, both
+    /// recursive and so flushed: the phase zero or normal (`keeps_its_phase_zero_or_normal`),
+    /// the increment a frequency flushed as a parameter (decision 11) over a rate of at most
+    /// `SampleRate::MAX`, zero or normal in binary64
+    /// (`writes_its_state_and_reads_it_back_at_every_rate_and_frequency`).
+    #[derive(Debug)]
+    pub(crate) struct Phase: version 1 {
+        /// Current phase, in cycles, within `[0, 1)`.
+        pub(crate) phase: Binary64 as audio_core::state::Flushed,
+        /// Phase increment per sample, in cycles.
+        pub(crate) increment: Binary64 as audio_core::state::Flushed,
+    }
 }
 
 impl<S: Sample, const N: usize> Split<S, N> for Osc {

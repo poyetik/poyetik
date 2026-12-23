@@ -295,6 +295,32 @@ impl Binary64 {
     const fn made(value: f64) -> Self {
         Self(value)
     }
+
+    /// Its bits: what a state writes of it (`crate::state`).
+    #[must_use]
+    pub(crate) const fn to_bits(self) -> u64 {
+        self.0.to_bits()
+    }
+
+    /// The value of bits `bits`: what a state reads.
+    #[must_use]
+    pub(crate) const fn from_bits(bits: u64) -> Self {
+        Self(f64::from_bits(bits))
+    }
+}
+
+impl Binary32 {
+    /// Its bits: what a state writes of it (`crate::state`).
+    #[must_use]
+    pub(crate) const fn to_bits(self) -> u32 {
+        self.0.to_bits()
+    }
+
+    /// The value of bits `bits`: what a state reads.
+    #[must_use]
+    pub(crate) const fn from_bits(bits: u32) -> Self {
+        Self(f32::from_bits(bits))
+    }
 }
 
 impl From<SampleRate> for Binary64 {

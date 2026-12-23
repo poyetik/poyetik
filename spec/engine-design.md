@@ -361,6 +361,18 @@ The seek law (decision 24) generalizes this law to any frame.
 Sub-decisions:
 
 - **A box is written as its configuration and its state** (decided 2026-12-21). A box type implements `audio_core::Split`, whose bodies take its configuration shared and its state exclusive (`(&Config, &mut State, …)`, no `self`), and `audio_core::Parts` owns one of each and is the box the plan calls. So a value a box changes after it is built can only live in its state, which the borrow checker holds: what `save` writes is the whole of what changes. The guarantee covers every box type the library ships (`split_boxes_gate` refuses a box trait implemented on a box type in the library's sources), not a test's fake box, whose whole self is its state. The cost was measured on 2026-12-22 by `pnpm benchmarks:check`, on this change and on its base: every render count of `osc~` and `dac~` is the same instruction for instruction, the calls through `Parts` adding none, and loading a plan of oscillators costs 0.16% to 0.20% fewer instructions.
+- **A box's state is declared by one field list** (decided 2026-12-21). `audio_core::box_state!` writes a state's struct and its encoding from the same list, so that no field can be in the struct and missing from its bytes: it gives the state its version and its exact size (`audio_core::state::StateRecord`), and writes and reads the fields in the order listed, little-endian, with no padding. Each field names its kind, a closed list: `Exact`, an integer by its bytes or a flag, one byte, 0 or 1; `Flushed`, a recursive value by its bits, zero or normal, a subnormal or non-finite value refused both ways (decision 11); `Raw`, a held input by its bits, any value, every NaN written as the canonical NaN (`spec/box-contract.md`, section 3), the only NaN read. Each value has exactly one encoding and the reader accepts only what the writer writes, so `write(read(b)) == b`; a refusal is a `StateError`, named by its field, with the code of the table below, and a refused write leaves its buffer as it was. The record that carries a box's state (its box type, versions, precision and rate), rings, nested states and the engine's own state come with the rest of #12 step 28.
+
+| Code | `StateError` | When |
+|---|---|---|
+| 2 | `Truncated` | the bytes end inside a field |
+| 3 | `Trailing` | bytes follow the last field |
+| 10 | `OtherSize` | a buffer written to is not the state's exact size |
+| 11 | `OutOfRange` | a flag other than 0 or 1 |
+| 12 | `NonCanonicalNan` | a raw field holds a NaN other than the canonical one |
+| 13 | `Subnormal` | a flushed field holds a subnormal number |
+| 14 | `NonFinite` | a flushed field holds an infinity or a NaN |
+
 
 **Consequences.** Engine: `save` and `restore` in the box contract. Patch format: an optional state per box, versioned (#3 step 8). Hash: unchanged. Tests: the resume law over every box and random patches; old state versions migrate; malformed state is refused, never trusted.
 

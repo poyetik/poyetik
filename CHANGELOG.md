@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A box written as its configuration and its state (`spec/engine-design.md`, decision 14): `audio_core::Split` and `audio_core::SplitDriven`, whose bodies take the configuration shared and the state exclusive, and `audio_core::Parts`, which owns both and is the box the plan calls; `osc~` and `dac~` are written so, and `cargo xtask check` refuses a box trait implemented on a box type in the audio library's sources (`split_boxes_gate`).
+- A box's state declared by one field list (`spec/engine-design.md`, decision 14): `audio_core::box_state!` writes the state's struct and its encoding from the same list, its version and exact size in `audio_core::state::StateRecord`, each field of a closed kind (`Exact`, `Flushed`, `Raw`), little-endian, every value with one encoding that the reader alone accepts, a refusal an `audio_core::state::StateError` named by its field and coded; `osc~`'s state is declared so.
 
 ## [0.50.0] - 2026-12-30
 

@@ -316,6 +316,43 @@ fn writes_only_its_single_outlet() {
 }
 
 #[test]
+fn writes_its_state_and_reads_it_back_at_every_rate_and_frequency() {
+    use audio_core::state::StateRecord;
+    // Every rate of the matrix, crossed with the ends of the range and the smallest
+    // frequency a parameter keeps (2^-126 Hz, binary32's smallest normal): the increment is
+    // then the smallest, and stays normal, so that the state is always written; its bytes
+    // are the phase's bits then the increment's, little-endian, and read back to the same.
+    assert_eq!(super::Phase::BYTES, 16);
+    for rate in audio_testkit::matrix::sample_rates() {
+        for frequency in [
+            0.0_f64,
+            f64::from(f32::MIN_POSITIVE),
+            1.0_f64,
+            440.0_f64,
+            20_000.0_f64,
+        ] {
+            let mut osc = super::Osc::new(rate, param(frequency));
+            let mut out: [Block<Binary64>; 1] = [Binary64::SILENCE];
+            for _ in 0_u8..3_u8 {
+                Object::process(&mut osc, &[], &mut out);
+                let mut bytes = [0_u8; 16];
+                assert_eq!(osc.state().write(&mut bytes), Ok(()), "{frequency} Hz");
+                let phase = osc.state().phase.bits().to_le_bytes();
+                let increment = osc.state().increment.bits().to_le_bytes();
+                assert_eq!(bytes.get(..8), Some(&phase[..]));
+                assert_eq!(bytes.get(8..), Some(&increment[..]));
+                let read = super::Phase::read(&bytes)
+                    .map(|read| (read.phase.bits(), read.increment.bits()));
+                assert_eq!(
+                    read,
+                    Ok((osc.state().phase.bits(), osc.state().increment.bits()))
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn keeps_its_phase_within_one_cycle_at_every_rate() {
     // Every rate of the matrix, with frequencies at the limits, below, at and above
     // Nyquist, and at the edges of the wrap (`wrap_edges`): one subtraction must always
