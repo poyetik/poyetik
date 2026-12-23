@@ -1065,7 +1065,7 @@ fn probe_once(construct: &str, count: usize) -> String {
         ])
         .env("WGSL_FXC_CHILD", format!("{construct}:{count}"))
         .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
         .spawn()
         .expect("a child");
     let mut out = child.stdout.take().expect("its output");
@@ -1090,7 +1090,21 @@ fn probe_once(construct: &str, count: usize) -> String {
         let status = child.wait().expect("its status");
         text.lines()
             .find_map(|line| line.strip_prefix("FXC-RESULT "))
-            .map_or_else(|| format!("ended: {status}"), str::to_owned)
+            .map_or_else(
+                || {
+                    // A child that ended well without a result ran no probe: what it printed,
+                    // so that the run says why, and the parent fails instead of reading a
+                    // refusal into it.
+                    let said: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+                    let tail = said.get(said.len().saturating_sub(4)..).unwrap_or_default();
+                    if status.success() {
+                        format!("no result: {}", tail.join(" | "))
+                    } else {
+                        format!("ended: {status}")
+                    }
+                },
+                str::to_owned,
+            )
     } else {
         drop(child.kill());
         drop(child.wait());
@@ -1127,6 +1141,7 @@ fn probes_what_fxc_compiles() {
             .expect("a GPU of its own")
             .reading_at_most(Depth::at_most(16_000).expect("a depth"))
             .reading_broad_at_most(crate::Breadth::MOST);
+        crate::tests::trace(&format!("fxc probe child: {spec} on {}", gpu.adapter()));
         let compiled = crate::Kernel::new(&gpu, &probe_source(construct, count), "main")
             .and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop));
         let said = match compiled {
@@ -1158,6 +1173,10 @@ fn probes_what_fxc_compiles() {
     for (construct, most) in PROBED {
         let at_most = probe_once(construct, most);
         crate::tests::trace(&format!("fxc probe: {construct} {most}: {at_most}"));
+        assert!(
+            !at_most.starts_with("no result"),
+            "the probe measured nothing: {construct} {most}: {at_most}"
+        );
         if at_most.starts_with("ok") {
             crate::tests::trace(&format!(
                 "fxc probe: {construct}: all {most} ({} levels)",
@@ -1170,6 +1189,10 @@ fn probes_what_fxc_compiles() {
             let middle = good.midpoint(bad);
             let outcome = probe_once(construct, middle);
             crate::tests::trace(&format!("fxc probe: {construct} {middle}: {outcome}"));
+            assert!(
+                !outcome.starts_with("no result"),
+                "the probe measured nothing: {construct} {middle}: {outcome}"
+            );
             if outcome.starts_with("ok") {
                 good = middle;
             } else {
