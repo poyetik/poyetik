@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Windows part of the check runs alone: the workflow `.github/workflows/windows-isolated.yml` (xtask's `windows_workflow_text`, `WINDOWS_WORKFLOW`), which the check's workflow calls, is started by hand (`gh workflow run windows-isolated.yml`), for the whole part, or for the tests a cargo-nextest filterset selects in one of the workspaces apart, each in a process of its own, so that one that aborts hides no other's result; what they print is uploaded as the artifact `windows-log`. A run of some tests is a diagnosis, never a proof.
+- A run of some parts of the check can name the Windows part, last: `[ci windows]` alone on a line of a push's last commit, or `windows` among the parts given by hand (`nameable_parts`), starts the Windows job without the rest of the check, red when it fails; such a run has no final job, so it is never a full check.
+
+### Changed
+
+- **Breaking (`xtask`):** the check holds two workflows: `workflow_gate` takes the text of `WINDOWS_WORKFLOW` after the check's, and refuses any third; `ci_outputs` gives three outputs, `windows` after `parts` and `full`, whether the Windows job runs, its `parts` holding only the parts of the matrix, and `WORKFLOW_CONDITIONS` holds a fifth condition, the Windows job's.
+
 ## [0.47.0] - 2026-12-23
 
 ### Added

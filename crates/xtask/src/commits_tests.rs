@@ -173,7 +173,7 @@ fn confines_the_ci_marker_to_a_line_of_its_own() {
         "none"
     );
     let expected = Some(
-        "invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart (see: cargo xtask list --full --parts)); write one alone on a line, or none at all"
+        "invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart, then windows (see: cargo xtask list --full --parts)); write one alone on a line, or none at all"
             .to_owned(),
     );
     for message in [
@@ -212,7 +212,7 @@ fn confines_the_ci_marker_to_a_line_of_its_own() {
             ""
         )
         .map_err(|failure| failure.summary),
-        Err("the history breaks the commit rules: commit 1111111: invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart (see: cargo xtask list --full --parts)); write one alone on a line, or none at all".to_owned()),
+        Err("the history breaks the commit rules: commit 1111111: invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart, then windows (see: cargo xtask list --full --parts)); write one alone on a line, or none at all".to_owned()),
         "the history refuses it too"
     );
     assert_eq!(
@@ -264,7 +264,7 @@ fn refuses_github_s_skip_markers_in_any_case() {
         commit_msg_gate(message).map_err(|failure| failure.summary),
         Err(
             "invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts \
-             of it (in the order the list gives, the final part apart (see: cargo xtask list \
+             of it (in the order the list gives, the final part apart, then windows (see: cargo xtask list \
              --full --parts)); write one alone on a line, or none at all"
                 .to_owned()
         ),
@@ -301,15 +301,15 @@ fn refuses_github_s_skip_markers_in_any_case() {
     }
 }
 
-/// The parts named by `names`, separated by spaces, as the matrix names them.
+/// The parts named by `names`, separated by spaces, as a run names them.
 fn parts_named(names: &str) -> Vec<crate::Part> {
     names
         .split(' ')
         .map(|name| {
-            crate::matrix_parts()
+            crate::nameable_parts()
                 .into_iter()
                 .find(|part| part.name() == name)
-                .expect("a part of the matrix")
+                .expect("a part a run may name")
         })
         .collect()
 }
@@ -332,6 +332,21 @@ fn writes_the_ci_marker_of_some_parts_in_one_form() {
         "[ci coverage]",
         "the final part is no part of the matrix"
     );
+    assert_eq!(
+        crate::ci_parts_marker(&[crate::Part::Windows]),
+        "[ci windows]",
+        "the platform part alone"
+    );
+    assert_eq!(
+        crate::ci_parts_marker(&parts_named("windows gates")),
+        "[ci gates windows]",
+        "the platform part after the matrix's"
+    );
+    assert_eq!(
+        crate::ci_parts_marker(&crate::nameable_parts()),
+        "[ci]",
+        "every part and the platform part: a full run, which checks both"
+    );
 }
 
 #[test]
@@ -344,7 +359,7 @@ fn reads_parts_named_by_hand_in_any_order_each_once() {
     assert_eq!(
         crate::named_parts("final"),
         Err(
-            "unknown part \"final\" (one of the parts the list gives, the final one apart (see: cargo xtask list --full --parts))"
+            "unknown part \"final\" (one of the parts the list gives, the final one apart, or windows (see: cargo xtask list --full --parts))"
                 .to_owned()
         ),
         "the final part runs only after every part"
@@ -352,7 +367,7 @@ fn reads_parts_named_by_hand_in_any_order_each_once() {
     assert_eq!(
         crate::named_parts("rust Rust"),
         Err(
-            "unknown part \"Rust\" (one of the parts the list gives, the final one apart (see: cargo xtask list --full --parts))"
+            "unknown part \"Rust\" (one of the parts the list gives, the final one apart, or windows (see: cargo xtask list --full --parts))"
                 .to_owned()
         ),
         "names as the matrix writes them"
@@ -362,6 +377,11 @@ fn reads_parts_named_by_hand_in_any_order_each_once() {
         Err("part \"gates\" named twice".to_owned())
     );
     assert_eq!(crate::named_parts("  "), Err("no part named".to_owned()));
+    assert_eq!(
+        crate::named_parts("windows gates"),
+        Ok(vec![crate::Part::Gates, crate::Part::Windows]),
+        "the platform part, after the matrix's"
+    );
 }
 
 #[test]
@@ -371,12 +391,14 @@ fn accepts_a_marker_of_some_parts_only_in_its_one_form() {
         "ci: x\n\n  [ci tooling-oracle]  \n",
         "ci: x\n\n[CI GATES BINDINGS-AUDIO-WASM]\n",
         "ci: x\n\n[ci gates]\n\nAgain:\n[ci gates]\n",
+        "ci: x\n\n[ci windows]\n",
+        "ci: x\n\n[ci gates windows]\n",
         "ci: x\n\n[cite] a source, [circa] then\n",
     ] {
         assert_eq!(crate::ci_marker(message), None, "{message:?}");
     }
     let refused = Some(
-        "invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart (see: cargo xtask list --full --parts)); write one alone on a line, or none at all"
+        "invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart, then windows (see: cargo xtask list --full --parts)); write one alone on a line, or none at all"
             .to_owned(),
     );
     for message in [
@@ -384,6 +406,7 @@ fn accepts_a_marker_of_some_parts_only_in_its_one_form() {
         "ci: x\n\n[ci gates  bindings-audio-wasm]\n",
         "ci: x\n\n[ci nope]\n",
         "ci: x\n\n[ci final]\n",
+        "ci: x\n\n[ci windows gates]\n",
         "ci: x\n\n[ci gates gates]\n",
         "ci: x\n\n[ci ]\n",
         "ci: x\n\n[ci gates\n",
@@ -434,7 +457,7 @@ fn reads_the_parts_a_run_of_the_workflow_checks() {
     assert_eq!(
         crate::ci_parts("workflow_dispatch", "", "nope"),
         Err(
-            "unknown part \"nope\" (one of the parts the list gives, the final one apart (see: cargo xtask list --full --parts))"
+            "unknown part \"nope\" (one of the parts the list gives, the final one apart, or windows (see: cargo xtask list --full --parts))"
                 .to_owned()
         )
     );
@@ -448,13 +471,23 @@ fn reads_the_parts_a_run_of_the_workflow_checks() {
         Ok(parts_named("gates bindings-audio-wasm"))
     );
     assert_eq!(
+        crate::ci_parts("workflow_dispatch", "", "windows"),
+        Ok(vec![crate::Part::Windows]),
+        "by hand, the platform part alone"
+    );
+    assert_eq!(
+        crate::ci_parts("push", "ci: x\n\n[ci windows]\n", ""),
+        Ok(vec![crate::Part::Windows]),
+        "a push asking for the platform part alone"
+    );
+    assert_eq!(
         crate::ci_parts("push", "docs: x\n", ""),
         Ok(Vec::new()),
         "a push asking for nothing"
     );
     assert_eq!(
         crate::ci_parts("push", "ci: x\n\n[ci bindings-audio-wasm gates]\n", ""),
-        Err("invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart (see: cargo xtask list --full --parts)); write one alone on a line, or none at all".to_owned()),
+        Err("invalid commit message: [ci] asks CI to run, and `[ci <part> <part>…]` some parts of it (in the order the list gives, the final part apart, then windows (see: cargo xtask list --full --parts)); write one alone on a line, or none at all".to_owned()),
         "a marker in another form"
     );
     assert_eq!(
@@ -469,15 +502,47 @@ fn writes_the_parts_as_the_outputs_of_the_first_job() {
         crate::ci_outputs(&parts_named("gates bindings-audio-wasm")),
         [
             "parts=[\"gates\",\"bindings-audio-wasm\"]".to_owned(),
-            "full=false".to_owned()
+            "full=false".to_owned(),
+            "windows=false".to_owned()
         ]
     );
     assert_eq!(
         crate::ci_outputs(&[]),
-        ["parts=[]".to_owned(), "full=false".to_owned()],
+        [
+            "parts=[]".to_owned(),
+            "full=false".to_owned(),
+            "windows=false".to_owned()
+        ],
         "none: no job of the matrix"
     );
-    let [parts, full] = crate::ci_outputs(&crate::matrix_parts());
+    assert_eq!(
+        crate::ci_outputs(&[crate::Part::Windows]),
+        [
+            "parts=[]".to_owned(),
+            "full=false".to_owned(),
+            "windows=true".to_owned()
+        ],
+        "the platform part alone: its job, none of the matrix, no final part"
+    );
+    assert_eq!(
+        crate::ci_outputs(&parts_named("gates windows")),
+        [
+            "parts=[\"gates\"]".to_owned(),
+            "full=false".to_owned(),
+            "windows=true".to_owned()
+        ],
+        "the platform part beside a part of the matrix"
+    );
+    assert_eq!(
+        crate::ci_outputs(&crate::nameable_parts()),
+        crate::ci_outputs(&crate::matrix_parts()),
+        "every part with the platform part named: the same full run"
+    );
+    let [parts, full, windows] = crate::ci_outputs(&crate::matrix_parts());
+    assert_eq!(
+        windows, "windows=true",
+        "every part: the platform part runs"
+    );
     assert!(
         parts.starts_with("parts=[\"rust\",\"coverage\",\"mutation-0\","),
         "{parts}"
@@ -507,7 +572,7 @@ fn cli_prints_the_parts_of_a_run_or_why_not() {
         run(&["ci-parts", "push", "ci: x\n\n[ci coverage]\n", ""]),
         (
             0,
-            "parts=[\"coverage\"]\nfull=false\n".to_owned(),
+            "parts=[\"coverage\"]\nfull=false\nwindows=false\n".to_owned(),
             String::new()
         )
     );
@@ -516,7 +581,7 @@ fn cli_prints_the_parts_of_a_run_or_why_not() {
         (
             1,
             String::new(),
-            "error: unknown part \"nope\" (one of the parts the list gives, the final one apart (see: cargo xtask list --full --parts))\n"
+            "error: unknown part \"nope\" (one of the parts the list gives, the final one apart, or windows (see: cargo xtask list --full --parts))\n"
                 .to_owned()
         ),
         "a part that is none fails the run"

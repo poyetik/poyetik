@@ -81,7 +81,8 @@ pub use commit_citations::{
 pub use commits::{
     CI_MARKER, CI_MARKER_EXEMPT, CI_PARTS_MARKER, COMMIT_HEADER_MAX, COMMIT_SCOPE_EXTRAS,
     COMMIT_TYPES, SCOPES_SINCE, SKIP_MARKER_EXEMPT, ci_marker, ci_outputs, ci_parts,
-    ci_parts_marker, commit_msg_gate, commit_scopes, matrix_parts, named_parts, skip_marker,
+    ci_parts_marker, commit_msg_gate, commit_scopes, matrix_parts, nameable_parts, named_parts,
+    skip_marker,
 };
 pub use conflicts::{GIT_ATTRIBUTES, MARKER_SIZE, binary_suffixes, conflict_marker_gate};
 pub use constructors::delegating_new_gate;
@@ -219,9 +220,9 @@ pub use vocabulary::{VOCABULARY, vocabulary_gate, vocabulary_sources};
 pub use wgsl::{COPIES, INVALID_SHADERS, copies_gate, wgsl_command, wgsl_gate};
 pub use workflow::{
     APT_SETUP, AUDIO_SINK, JOB_TIMEOUTS, MIRI_TIMEOUT, NIGHTLY_COMPONENTS, NODE_VERSION_FILE,
-    PLAYWRIGHT_OUTPUTS, RUNNER, SOFTWARE_GPU, WASM_MODULES, WORKFLOW, WORKFLOW_CONDITIONS,
-    WORKFLOW_PERMISSIONS, WORKFLOW_TRIGGERS, apt_source, failure_uploads, system_packages,
-    workflow_concurrency, workflow_gate, workflow_text,
+    PLAYWRIGHT_OUTPUTS, RUNNER, SOFTWARE_GPU, WASM_MODULES, WINDOWS_WORKFLOW, WORKFLOW,
+    WORKFLOW_CONDITIONS, WORKFLOW_PERMISSIONS, WORKFLOW_TRIGGERS, apt_source, failure_uploads,
+    system_packages, windows_workflow_text, workflow_concurrency, workflow_gate, workflow_text,
 };
 pub use workspace::{
     ApartWorkspace, CHANGES_DIFF, CONFORMANCE_EXPORT, COVERAGE_DIR, COVERAGE_LOCALITY,

@@ -744,6 +744,7 @@ pub(crate) const UNTRACKED_DATA: [(&str, &str); 3] = [
     ),
     (
         "git ls-files -z --others --exclude-per-directory=.gitignore -- .github/workflows/quality.yml \
+         .github/workflows/windows-isolated.yml \
          crates/xtask/tests/fixtures/apt/ spec/README.md *.npmrc *.pnpmfile.cjs *.pnpmfile.mjs",
         "",
     ),
@@ -1928,6 +1929,7 @@ pub(crate) fn passing() -> Fake {
     history_answers(&mut fake);
     for (path, text) in [
         (super::WORKFLOW, QUALITY),
+        (super::WINDOWS_WORKFLOW, WINDOWS),
         (super::NODE_VERSION_FILE, "22.23.4\n"),
         (super::RUST_TOOLCHAIN_FILE, TOOLCHAIN),
     ] {
@@ -3071,6 +3073,9 @@ pub(crate) fn one_mutant(status: &str, mutator: &str, line: u64) -> String {
 
 /// The repository's workflow, as the workflow gate reads it.
 pub(crate) const QUALITY: &str = include_str!("../../../.github/workflows/quality.yml");
+
+/// The repository's Windows workflow, which the check's calls.
+pub(crate) const WINDOWS: &str = include_str!("../../../.github/workflows/windows-isolated.yml");
 
 /// Whether the gate whose failures open with `context` reports `problem` in `found`: alone, in
 /// its summary, or as a whole line of its details.

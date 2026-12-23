@@ -11,7 +11,7 @@ use crate::{
     steps::{Cmd, Dir, Failure, add_untracked, fused_args, optimized_args, remedied, step_verdict},
     test_code::{VERSION_VARIABLES, under_root},
     vendored::VENDORED_CRATES,
-    workflow::{NODE_VERSION_FILE, WORKFLOW, workflow_gate},
+    workflow::{NODE_VERSION_FILE, WINDOWS_WORKFLOW, WORKFLOW, workflow_gate},
     workspace::{
         CargoWorkspace, NATIVE_TARGETS, PORTABILITY_PACKAGES, PORTABILITY_TARGETS, RUST_CRATES,
         RustCrate, WASM_PACKAGES, WASM_TARGET, WINDOWS_TARGET, package_args,
@@ -564,7 +564,7 @@ pub(crate) fn normalized(file: &str, root: &str) -> String {
     parts.join("/")
 }
 
-/// Lists the workflows tracked by git and reads the one of the checks, then checks them
+/// Lists the workflows tracked by git and reads the two of the checks, then checks them
 /// ([`workflow_gate`]).
 pub(crate) fn workflows(runner: &mut dyn Runner) -> Result<(), Failure> {
     let workflows: Vec<String> = list_tracked(runner, &["*.yml", "*.yaml"], "the YAML files")?
@@ -572,9 +572,11 @@ pub(crate) fn workflows(runner: &mut dyn Runner) -> Result<(), Failure> {
         .filter(|path| path.starts_with(".github/workflows/"))
         .collect();
     let workflow = read_file(runner, WORKFLOW)?;
+    let windows = read_file(runner, WINDOWS_WORKFLOW)?;
     workflow_gate(
         &workflows,
         &workflow,
+        &windows,
         &read_file(runner, NODE_VERSION_FILE)?,
     )
 }

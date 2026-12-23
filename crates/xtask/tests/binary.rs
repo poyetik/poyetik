@@ -257,7 +257,7 @@ mod tests {
         assert!(asked.status.success(), "the parts asked for");
         assert_eq!(
             text(&asked.stdout),
-            "parts=[\"coverage\",\"gates\"]\nfull=false\n",
+            "parts=[\"coverage\",\"gates\"]\nfull=false\nwindows=false\n",
             "as the outputs of the workflow's first job"
         );
         assert!(asked.stderr.is_empty(), "nothing on stderr");

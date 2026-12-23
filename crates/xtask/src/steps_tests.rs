@@ -277,7 +277,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
     "One version everywhere, changelog well formed, released sections as on main",
     "Commit messages, and a changelog entry for each change of behavior",
-    "CI runs exactly the workflow xtask defines",
+    "CI runs exactly the workflows xtask defines",
     "The parts of CI run every check of the full check once",
     "Comparisons of the shipped modules' floats with a zero, a subnormal or the smallest \
      normal, and their class tests of a zero or a subnormal, each reviewed (built with their \
@@ -1217,6 +1217,10 @@ fn runs_every_step_and_reports_success() {
         // The build-time code register, read by its gate and by two gates reading every
         // tracked text file, one of which the count of the fake's files above already
         // follows (counted on a run, 2026-11-19).
+        + 2
+        // The Windows workflow, read by the workflow step, and by one gate reading every
+        // tracked text file that the count of the fake's files above does not follow
+        // (counted on a run, 2026-12-23: six reads, as of the check's workflow).
         + 2
         + page_operations()
         // The crate of each TypeScript package that has one, read by the linked conformance
@@ -3574,7 +3578,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
             "One version everywhere, changelog well formed, released sections as on main",
             "Commit messages, and a changelog entry for each change of behavior",
-            "CI runs exactly the workflow xtask defines",
+            "CI runs exactly the workflows xtask defines",
             "The parts of CI run every check of the full check once",
             "JavaScript dependencies",
             "JavaScript vulnerabilities",

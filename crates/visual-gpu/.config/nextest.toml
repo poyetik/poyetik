@@ -1,5 +1,6 @@
 # The slow group of this workspace's tests, run last in every mutant run (cargo-nextest,
-# which only cargo-mutants runs here; xtask's MUTANT_TEST_TOOL). Each mutant's tests stop at
+# which cargo-mutants runs here, and the Windows workflow for the tests asked for by hand;
+# xtask's MUTANT_TEST_TOOL). Each mutant's tests stop at
 # their first failure, so a mutant a fast test catches stops in seconds instead of waiting
 # behind the slow tests. A priority only orders the tests: every test still runs when no
 # test fails, so no verdict depends on this file (xtask's nextest config gate allows nothing
