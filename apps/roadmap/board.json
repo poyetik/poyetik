@@ -1,7 +1,7 @@
 {
   "version": 1,
   "title": "Poyetik",
-  "nextId": 62,
+  "nextId": 64,
   "cards": [
     {
       "id": 3,
@@ -3696,6 +3696,48 @@
         },
         {
           "title": "A separate fast WebAssembly module built on top of the strict simd128 one, loaded only by an export that opted in, the strict module unchanged and still the default",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 62,
+      "title": "Windows CI job: native audio conformance on x86_64 Windows",
+      "description": "CI proves native audio conformance (the same hashes as WebAssembly) on x86_64 Linux only, and on aarch64 only by the native check on the maintainer's Mac: the engine's native build on Windows is never compared with the references. Run the native conformance on the Windows job (#53), so that the same corpus gives the same hashes on Windows as on every other target.",
+      "column": "later",
+      "milestone": "M1 Engine",
+      "createdAt": "2026-12-23",
+      "updatedAt": "2026-12-23",
+      "tasks": [
+        {
+          "title": "Native conformance on the Windows job: the conformance corpus rendered natively on x86_64 Windows, its hashes compared with the committed references",
+          "done": false
+        },
+        {
+          "title": "What Windows changes for the engine stated where it is claimed: the floating-point mode, the toolchain and the C runtime, each tested or listed in the known deviations",
+          "done": false
+        }
+      ]
+    },
+    {
+      "id": 63,
+      "title": "WebKit and Safari: the browser pages checked in Safari, then on an iPhone",
+      "description": "The browser tests run Playwright's WebKit (WebKitGTK on Linux), which is not Safari, and no check runs Safari. Check the browser pages (the playground, the roadmap) in a real Safari on macOS, then on an iPhone, and record what differs from Playwright's WebKit.",
+      "column": "later",
+      "milestone": "M1 Engine",
+      "createdAt": "2026-12-23",
+      "updatedAt": "2026-12-23",
+      "tasks": [
+        {
+          "title": "A written protocol for checking the browser pages in Safari on macOS (versions, pages, what to compare with Playwright's WebKit), and a record of each run",
+          "done": false
+        },
+        {
+          "title": "The pages checked in a real Safari on macOS: layout, accessibility and live sound, each difference from Playwright's WebKit recorded",
+          "done": false
+        },
+        {
+          "title": "The pages checked on an iPhone, with the real-device protocol of #18 step 1",
           "done": false
         }
       ]
