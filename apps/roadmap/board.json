@@ -586,7 +586,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-10",
+      "updatedAt": "2026-12-23",
       "tasks": [
         {
           "title": "Run the full workflow once and record its duration, the number of mutants tested and whether the caches were reused",
@@ -630,6 +630,10 @@
         },
         {
           "title": "The WGSL workspace's mutation run measured on CI: its duration, its mutants and its slowest tests, recorded in crates/xtask/README.md with the runner's processor; then its jobs (one against three, measured), and its slow group set from the measured tests",
+          "done": false
+        },
+        {
+          "title": "Drop the override of pnpm-workspace.yaml that gives astro's svgo css-select 7 (domutils 4.1, past its advisories) once svgo asks for css-select 7 or a domutils release past them: read each new svgo release's dependencies",
           "done": false
         }
       ]

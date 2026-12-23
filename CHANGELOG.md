@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking (`audio-core`):** `audio_core::PortSpec` has a third field, `kind`, what the port carries (`audio_core::PortKind::Signal` for every port a box declared): a literal of it names its kind.
 - `cargo xtask check --gates`, and so the light check the pre-push hook runs, refuse an unviable mutant of the lines changed since the merge base that `mutants-unviable.txt` does not review: they build each mutant of those lines in both workspaces with cargo-mutants' `--check` mode, test none, and read the unviable ones into `unviable_gate`, a diff whose header quotes a path (one out of printable ASCII) refused rather than read as of no workspace, so that the commit creating such a mutant carries its review and no commit of a block leaves the full check red; the light check's preflight refuses a shared `CARGO_TARGET_DIR` for them, as every command that starts cargo-mutants does.
 
+### Security
+
+- The development tools no longer install `domutils` before 4.1.0 (GHSA-42h4-gpjh-8xhf, GHSA-67qx-9g9r-35qr, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp, two high and four moderate), which the roadmap's Astro reaches through svgo and css-select 6: an override of `pnpm-workspace.yaml` gives svgo css-select 7, which asks for domutils ^4.0.2, until svgo asks for it (#22 step 12); the roadmap's built page is byte for byte the same.
+
 ## [0.46.0] - 2026-12-22
 
 ### Added
