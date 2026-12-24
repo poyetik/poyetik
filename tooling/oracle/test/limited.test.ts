@@ -45,6 +45,7 @@ import {
   towardZero32,
   TREE_LEVELS,
   underRead,
+  type Detector,
   type LimitedPlan,
 } from "../src/limited.ts";
 import { MAX_FRAMES, measure, sineBounds } from "../src/measure.ts";
@@ -1202,5 +1203,169 @@ describe("the response's error", () => {
       const expected = taps + 1 + 3.4 * Math.PI * (taps - 1) + 3.25 + 7 + 21.6 * Math.PI;
       expect(Math.abs(perSpread - expected)).toBeLessThan(1e-9 * expected);
     }
+  });
+});
+
+describe("the response error's soundness, against a response computed in double-double", () => {
+  // Light review of catch-up run 10, finding L3-4: responseError is pinned by literals
+  // recomputed from its own list of steps, which cannot see a step missing from the list. This
+  // law computes each phase's response at the exact angular frequency in double-double
+  // arithmetic (about 106 bits, an error near 2^-100 relative, far below the bound's 2^-53
+  // scale), from the same coefficients, apart from the oracle's code, and holds the oracle's
+  // largest gain G within responseError of it.
+
+  /** A double-double: `hi + lo`, `|lo|` at most half an ulp of `hi`. */
+  type Double2 = readonly [number, number];
+
+  /** `first + second` exactly, as a double-double (Knuth's two-sum). */
+  const twoSum = (first: number, second: number): Double2 => {
+    const sum = first + second;
+    const virtual = sum - first;
+    return [sum, first - (sum - virtual) + (second - virtual)];
+  };
+
+  /** `value` split into two halves of 26 bits (Dekker). */
+  const split = (value: number): Double2 => {
+    const scaled = 134_217_729 * value;
+    const high = scaled - (scaled - value);
+    return [high, value - high];
+  };
+
+  /** `first·second` exactly, as a double-double (Dekker's product, no fused multiply-add). */
+  const twoProduct = (first: number, second: number): Double2 => {
+    const product = first * second;
+    const [firstHigh, firstLow] = split(first);
+    const [secondHigh, secondLow] = split(second);
+    return [product, firstHigh * secondHigh - product + firstHigh * secondLow + firstLow * secondHigh + firstLow * secondLow];
+  };
+
+  /** `x + y`. */
+  const add = (x: Double2, y: Double2): Double2 => {
+    const [sum, error] = twoSum(x[0], y[0]);
+    return twoSum(sum, error + x[1] + y[1]);
+  };
+
+  /** `x·y`. */
+  const multiply = (x: Double2, y: Double2): Double2 => {
+    const [product, error] = twoProduct(x[0], y[0]);
+    return twoSum(product, error + x[0] * y[1] + x[1] * y[0]);
+  };
+
+  /** `x / whole`, `whole` a whole number. */
+  const divide = (x: Double2, whole: number): Double2 => {
+    const first = x[0] / whole;
+    const [product, error] = twoProduct(first, whole);
+    const rest = (x[0] - product - error + x[1]) / whole;
+    return twoSum(first, rest);
+  };
+
+  /** `-x`. */
+  const negate = (x: Double2): Double2 => [-x[0], -x[1]];
+
+  /** 2π as a double-double: `2·Math.PI` and the rest of 2π below it, 2.4492935982947064e-16. */
+  const TWO_PI: Double2 = [2 * Math.PI, 2.449_293_598_294_706_4e-16];
+
+  /** `sin x` and `cos x`, `x` reduced by whole turns to within π, then their Taylor series. */
+  const sineCosine = (x: Double2): { readonly sin: Double2; readonly cos: Double2 } => {
+    const turns = Math.round(x[0] / TWO_PI[0]);
+    const reduced = add(x, negate(multiply(TWO_PI, [turns, 0])));
+    let term: Double2 = [1, 0];
+    let [sin, cos]: [Double2, Double2] = [[0, 0], [0, 0]];
+    for (let power = 0; power < 60; power += 1) {
+      // term = r^power / power!; even powers feed the cosine, odd ones the sine, with the sign
+      // (-1)^⌊power/2⌋.
+      const signed = Math.floor(power / 2) % 2 === 0 ? term : negate(term);
+      if (power % 2 === 0) {
+        cos = add(cos, signed);
+      } else {
+        sin = add(sin, signed);
+      }
+      term = divide(multiply(term, reduced), power + 1);
+    }
+    return { sin, cos };
+  };
+
+  /** `sqrt x`, `x` at least 0: the binary64 root, then one Newton step in double-double. */
+  const root = (x: Double2): Double2 => {
+    const first = Math.sqrt(x[0]);
+    if (first === 0) {
+      return [0, 0];
+    }
+    const square = multiply([first, 0], [first, 0]);
+    const rest = add(x, negate(square));
+    return twoSum(first, rest[0] / (2 * first));
+  };
+
+  /** The gain of `phase`'s response at `omega` radians per frame, computed in double-double. */
+  const gainAt = (phase: readonly number[], omega: Double2): Double2 => {
+    let [real, imaginary]: [Double2, Double2] = [[0, 0], [0, 0]];
+    phase.forEach((coefficient, tap) => {
+      const { sin, cos } = sineCosine(multiply(omega, [tap, 0]));
+      real = add(real, multiply([coefficient, 0], cos));
+      imaginary = add(imaginary, negate(multiply([coefficient, 0], sin)));
+    });
+    return root(add(multiply(real, real), multiply(imaginary, imaginary)));
+  };
+
+  /** Whether `oracle` lies within `bound` of the double-double `exact`. */
+  const within = (oracle: number, exact: Double2, bound: number): boolean => Math.abs(oracle - exact[0] - exact[1]) <= bound;
+
+  test("computes sines, cosines and roots in double-double to within 2^-100 of known values", () => {
+    // sin(π/6) = 1/2, cos(π/3) = 1/2 and sin(π/2) = 1, at angles given in double-double.
+    const sixth = divide(TWO_PI, 12);
+    expect(Math.abs(sineCosine(sixth).sin[0] - 0.5 + sineCosine(sixth).sin[1])).toBeLessThan(2 ** -100);
+    expect(Math.abs(sineCosine(divide(TWO_PI, 6)).cos[0] - 0.5 + sineCosine(divide(TWO_PI, 6)).cos[1])).toBeLessThan(2 ** -100);
+    // Far from zero: 127 turns and a quarter reduce to π/2.
+    const quarter = add(multiply(TWO_PI, [127, 0]), divide(TWO_PI, 4));
+    expect(Math.abs(sineCosine(quarter).sin[0] - 1 + sineCosine(quarter).sin[1])).toBeLessThan(2 ** -90);
+    // √2 squared is 2.
+    const two = multiply(root([2, 0]), root([2, 0]));
+    expect(Math.abs(two[0] - 2 + two[1])).toBeLessThan(2 ** -100);
+  });
+
+  /**
+   * Whether the oracle's largest gain at `frequency` and `rate`, at ω as the oracle computes
+   * it (`2π·f / rate` in binary64), lies within responseError of the largest gain of
+   * `phases` computed in double-double at the exact ω, the interval's ends of gain 1 among
+   * them; with the exact gains, so that a control can read them.
+   */
+  const holds = (detector: Detector, frequency: number, rate: number, phases: readonly (readonly number[])[]): { readonly held: boolean; readonly largest: Double2; readonly gains: readonly Double2[] } => {
+    const interpolator = interpolatorOf(detector);
+    const omega = divide(multiply(TWO_PI, [frequency, 0]), rate);
+    const bound = responseError(interpolator.taps, spread(interpolator));
+    const gains = phases.map((phase) => gainAt(phase, omega));
+    const one: Double2 = [1, 0];
+    const largest = gains.reduce((best, gain) => (gain[0] + gain[1] > best[0] + best[1] ? gain : best), one);
+    const oracle = underRead((2 * Math.PI * frequency) / rate, interpolator).high;
+    return { held: within(oracle, largest, bound), largest, gains };
+  };
+
+  test.each<[Detector, number, number]>([
+    ["standard", 1000, 48_000],
+    ["standard", 23_999, 48_000],
+    ["precise", 1000, 48_000],
+    ["precise", 3999, 8000],
+    ["mastering", 1000, 48_000],
+    ["mastering", 23_999, 48_000],
+  ])("holds the %s detector's largest gain at %i Hz and %i Hz within responseError of the double-double response", (detector, frequency, rate) => {
+    const { held, largest, gains } = holds(detector, frequency, rate, interpolatorOf(detector).phases);
+    expect(held, `${detector}, ${String(frequency)} Hz: against ${String(largest[0])}`).toBe(true);
+    // The control: a phase's gain differs from 1, so that the comparison reads a response.
+    expect(gains.some((gain) => Math.abs(gain[0] - 1) > 1e-9)).toBe(true);
+  });
+
+  test("refuses a response planted with each coefficient off by 2^-10 of itself, beyond the bound", () => {
+    // Every coefficient of every phase scaled by 1 + 2^-10: each phase's gain, near 1 at
+    // 1 kHz, moves by about a thousandth, above the interval's ends, far beyond the standard
+    // detector's bound, about 1e-13 (computed below).
+    const interpolator = interpolatorOf("standard");
+    const scaled = interpolator.phases.map((phase) => phase.map((coefficient) => coefficient * (1 + 2 ** -10)));
+    const honest = holds("standard", 1000, 48_000, interpolator.phases);
+    const cheat = holds("standard", 1000, 48_000, scaled);
+    const bound = responseError(interpolator.taps, spread(interpolator));
+    // The plant took: the largest gain is a phase's and moved by more than twice the bound.
+    expect(Math.abs(cheat.largest[0] - honest.largest[0])).toBeGreaterThan(2 * bound);
+    expect(honest.held).toBe(true);
+    expect(cheat.held).toBe(false);
   });
 });
