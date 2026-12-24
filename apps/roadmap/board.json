@@ -3249,7 +3249,7 @@
       "column": "next",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-26",
-      "updatedAt": "2026-12-23",
+      "updatedAt": "2026-12-24",
       "tasks": [
         {
           "title": "xtask runs the Windows job's part on Windows: the preflight accepts Windows for that part alone and refuses it for every other, and the tests of the GPU and WGSL workspaces run there (no Unix path such as /dev/null outside a test marked for Unix, each test that cannot run on Windows stated with its reason)",
@@ -3277,6 +3277,10 @@
         },
         {
           "title": "The Windows failures counted again once wgsl-test refuses a uniform past the device's limit: the constants case aborts the test process on an allocation of 20 GiB (run 51325403240), so two of wgsl-test's 304 unit tests had no result, and its binary's tests, its integration tests and its doc tests never ran",
+          "done": false
+        },
+        {
+          "title": "The 20 GiB allocation in naga's HLSL writer that aborts the WGSL tests on Windows after the FXC tests, as on main: find the input that triggers it, then avoid it or report it upstream; until then it is a memory hazard for any run of those tests on a 16 GB machine",
           "done": false
         }
       ]
