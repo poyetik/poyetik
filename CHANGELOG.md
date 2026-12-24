@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.48.0] - 2026-12-24
+
 ### Added
 
 - The Windows part of the check runs alone: the workflow `.github/workflows/windows-isolated.yml` (xtask's `windows_workflow_text`, `WINDOWS_WORKFLOW`), which the check's workflow calls, is started by hand (`gh workflow run windows-isolated.yml`), for the whole part, or for the tests a cargo-nextest filterset selects in one of the workspaces apart, each in a process of its own, so that one that aborts hides no other's result; what they print is uploaded as the artifact `windows-log`. A run of some tests is a diagnosis, never a proof.
