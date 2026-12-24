@@ -514,6 +514,54 @@ fn says_when_the_device_refuses_a_pipeline() {
 }
 
 #[test]
+fn refuses_a_binding_the_device_cannot_bind_when_it_compiles_the_kernel() {
+    // DirectX 12's compiler, FXC, refuses a constant buffer of more than 4,096 16-byte
+    // entries (error X4601, the WGSL tools workspace's README, "Measurements"), which is
+    // WebGPU's default uniform binding limit, 65,536 bytes; so the harness
+    // refuses a binding the device cannot bind before any backend compiles it, the same
+    // refusal on every backend, at the limit accepted and one entry past it refused.
+    let storage_limit: u64 = 128 << 20_u32;
+    for (declared, bytes, limit) in [
+        ("var<uniform> table: array<vec4<u32>, 4096>", 65_536, None),
+        (
+            "var<uniform> table: array<vec4<u32>, 4097>",
+            65_552,
+            Some(65_536),
+        ),
+        (
+            "var<storage, read> table: array<vec4<u32>, 8388608>",
+            storage_limit,
+            None,
+        ),
+        (
+            "var<storage, read> table: array<vec4<u32>, 8388609>",
+            storage_limit + 16,
+            Some(storage_limit),
+        ),
+    ] {
+        let source = format!(
+            "@group(0) @binding(0) {declared};
+@group(0) @binding(1) var<storage, read_write> output: u32;
+@compute @workgroup_size(1)
+fn main() {{ output = table[4095].x; }}
+"
+        );
+        let refused = limit.map(|limit| RunError::TooLarge {
+            adapter: gpu().adapter().to_owned(),
+            group: 0,
+            binding: 0,
+            bytes,
+            limit,
+        });
+        assert_eq!(
+            Kernel::new(gpu(), &source, "main").err(),
+            refused,
+            "{declared}: {bytes} bytes declared"
+        );
+    }
+}
+
+#[test]
 fn refuses_a_buffer_larger_than_the_device_binds() {
     let add = kernel(ADD);
     let uniform = params(1.0, 1);
@@ -545,28 +593,6 @@ fn refuses_a_buffer_larger_than_the_device_binds() {
             "{bytes} bytes of input, never read back, WebGPU's default storage binding limit being 128 MiB"
         );
     }
-    let wide = kernel(
-        "@group(0) @binding(0) var<uniform> table: array<vec4<u32>, 4097>;
-@group(0) @binding(1) var<storage, read_write> output: u32;
-@compute @workgroup_size(1)
-fn main() { output = table[4096].x; }
-",
-    );
-    assert_eq!(
-        wide.run(
-            &[(0, 0, Data::Zeroed(65_552)), (0, 1, Data::Zeroed(4))],
-            Workgroups(1, 1, 1)
-        )
-        .err(),
-        Some(RunError::TooLarge {
-            adapter: gpu().adapter().to_owned(),
-            group: 0,
-            binding: 0,
-            bytes: 65_552,
-            limit: 65_536,
-        }),
-        "WebGPU's default uniform binding limit, 64 KiB"
-    );
 }
 
 #[test]
@@ -1542,7 +1568,7 @@ fn says_each_error_on_one_safe_line() {
                 bytes: 134_217_732,
                 limit: 134_217_728,
             },
-            "too large on Test\\u{d}GPU: group 0 binding 2: 134217732 bytes given, at most \
+            "too large on Test\\u{d}GPU: group 0 binding 2: 134217732 bytes, at most \
              134217728 bound",
         ),
         (

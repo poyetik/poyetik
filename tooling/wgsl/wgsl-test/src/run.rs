@@ -22,7 +22,7 @@ use naga::compact::{KeepUnused, compact};
 
 use crate::compare::{Inputs, MIXED, Mismatch, Place, Tolerance, Values};
 use crate::depth::{Breadth, Depth, Spawn, on_deep_stack, spawned};
-use crate::layout::{self, Access, Binding, Scalar};
+use crate::layout::{self, Access, Binding, Scalar, Size};
 use crate::mapped::Mapped;
 use crate::queue::{Poll, Queue, Unfinished, WAIT_SLICES, polled, slices};
 use crate::safe::safe_message;
@@ -87,9 +87,10 @@ pub enum RunError {
         /// The most the device dispatches in one dimension.
         limit: u32,
     },
-    /// A buffer given is larger than the device binds: its binding's limit, the least of the
-    /// device's largest buffer and its largest binding of the buffer's kind (uniform or
-    /// storage).
+    /// A binding is larger than the device binds: the fewest bytes the shader declares for
+    /// it, refused by [`Kernel::new`] before any backend compiles it, or a buffer given for
+    /// it. Its limit is the least of the device's largest buffer and its largest binding of
+    /// the binding's kind (uniform or storage).
     TooLarge {
         /// The adapter's name and API.
         adapter: String,
@@ -97,7 +98,8 @@ pub enum RunError {
         group: u32,
         /// The binding in the group (`@binding`).
         binding: u32,
-        /// The bytes given.
+        /// The bytes given, or the fewest the shader declares (all of a fixed size, one
+        /// element of a runtime-sized array).
         bytes: u64,
         /// The most the device binds there.
         limit: u64,
@@ -205,7 +207,7 @@ impl fmt::Display for RunError {
                 limit,
             } => write!(
                 formatter,
-                "too large on {}: group {group} binding {binding}: {bytes} bytes given, at most {limit} bound",
+                "too large on {}: group {group} binding {binding}: {bytes} bytes, at most {limit} bound",
                 safe_message(adapter)
             ),
             Self::BufferTooLarge {
@@ -887,7 +889,8 @@ impl<'gpu> Kernel<'gpu> {
     /// otherwise than as [`Tier::of`] reads one (a source may declare none),
     /// [`RunError::BadKernel`] when it has no compute entry point named `entry`, binds
     /// something other than a buffer, or uses an override constant with no default value
-    /// (setting one is roadmap #46 step 16), and [`RunError::Device`] when the device refuses the
+    /// (setting one is roadmap #46 step 16), [`RunError::TooLarge`] when a binding needs more
+    /// bytes than the device binds there, and [`RunError::Device`] when the device refuses the
     /// shader or its pipeline (a limit of this device exceeded), and [`RunError::NoThread`]
     /// when the system refuses the thread naga reads the shader on.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
@@ -937,6 +940,22 @@ impl<'gpu> Kernel<'gpu> {
     fn compiled(gpu: &'gpu Gpu, source: &str, entry: &str) -> Result<Self, RunError> {
         let (mut module, info) = naga_checked(source).map_err(RunError::InvalidShader)?;
         let bindings = layout::bindings(&module, &info, entry).map_err(RunError::BadKernel)?;
+        // A binding the device cannot bind is refused here, before any backend compiles it,
+        // so that every backend refuses it alike (DirectX 12's compiler refuses a uniform
+        // past the device's limit itself, others compile it and refuse every buffer).
+        if let Some((binding, bytes, limit)) = bindings.iter().find_map(|binding| {
+            let bytes = fewest(binding.size());
+            let limit = binding_limit(binding.access(), &gpu.limits);
+            (bytes > limit).then_some((binding, bytes, limit))
+        }) {
+            return Err(RunError::TooLarge {
+                adapter: gpu.adapter.clone(),
+                group: binding.group(),
+                binding: binding.binding(),
+                bytes,
+                limit,
+            });
+        }
         // Only what the entry point uses, as wgpu keeps when it compiles the pipeline: an
         // override nothing there reads needs no value.
         module
@@ -1152,6 +1171,14 @@ fn binding_limit(access: Access, limits: &wgpu::Limits) -> u64 {
         Access::Read | Access::ReadWrite => limits.max_storage_buffer_binding_size,
     }
     .min(limits.max_buffer_size)
+}
+
+/// The fewest bytes a buffer of `size` holds: all of a fixed size, a runtime-sized array's
+/// least (one element).
+const fn fewest(size: Size) -> u64 {
+    match size {
+        Size::Fixed(bytes) | Size::Runtime { least: bytes, .. } => bytes,
+    }
 }
 
 /// The refusal of a buffer that does not fit `binding`, or of a binding with none, for `why`.

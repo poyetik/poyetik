@@ -64,7 +64,15 @@ cargo test --manifest-path tooling/wgsl/Cargo.toml --workspace --locked -- --inc
 ## Measurements
 
 Dated records the code points to, each with its conditions. All on an Apple M2 Pro (Metal, 16 GiB)
-shared with other work.
+shared with other work, but the one on WARP below.
+
+- **The largest uniform DirectX 12's compiler takes** (CI run 51337465983, 2026-12-23, GitHub's
+  Windows runner, WARP, "Microsoft Basic Render Driver (dx12)", wgpu 30.0.2 compiling with FXC): a
+  kernel declaring `var<uniform>` of `array<vec4<u32>, 4097>` was refused by FXC, "error X4601:
+  the size of constant buffer table is 4097 16-byte entries, which exceeds maximum allowed size
+  of 4096 entries", as was the same kernel with another name; 4,096 entries is 65,536 bytes,
+  WebGPU's default uniform binding limit. So `Kernel::new` refuses a binding past the device's
+  limit before any backend compiles it (`refuses_a_binding_the_device_cannot_bind_when_it_compiles_the_kernel`).
 
 - **A callback taken as fired once the poll returned** (a debug build, 2026-11-24, load 2.5 to
   5.8): the stress test below, `Mapped`'s wait replaced by a `try_recv`, failed in 61 of 200,

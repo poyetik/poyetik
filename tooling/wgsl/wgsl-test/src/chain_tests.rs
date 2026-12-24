@@ -817,7 +817,6 @@ fn refuses_a_binding_that_does_not_fit_before_the_gpu() {
     let words = buffers.add(Data::U32(&[1])).expect("a buffer");
     let out = buffers.add(Data::Zeroed(4)).expect("a buffer");
     let odd = buffers.add(Data::Zeroed(12)).expect("a buffer");
-    let large = buffers.add(Data::Zeroed(65_552)).expect("a buffer");
     let bad = |group: u32, binding: u32, why: &str| {
         Err::<(), _>(RunError::BadLayout {
             group,
@@ -891,24 +890,6 @@ fn main() { written[0] = source[0]; }
             "its buffer is also bound at group 0 binding 0, and the kernel writes one of them",
         ),
         "written at the first binding, read at the second"
-    );
-    let wide = kernel(
-        "@group(0) @binding(0) var<uniform> wide: array<vec4<u32>, 4097>;
-@group(0) @binding(1) var<storage, read_write> first: array<u32>;
-@compute @workgroup_size(1)
-fn main() { first[0] = wide[4096].x; }
-",
-    );
-    assert_eq!(
-        buffers.bind(&wide, &[(0, 0, large), (0, 1, out)]).map(drop),
-        Err(RunError::TooLarge {
-            adapter: gpu().adapter().to_owned(),
-            group: 0,
-            binding: 0,
-            bytes: 65_552,
-            limit: 65_536
-        }),
-        "a uniform beyond WebGPU's 64 KiB"
     );
 }
 
