@@ -589,6 +589,25 @@ describe("the release at every rate of the test matrix", () => {
     expect(closest[1].toFixed(4)).toBe("0.0057");
   });
 
+  /**
+   * The share a stage reaches from zero in 168 frames at 8 kHz under a release of `releaseMs`,
+   * `1 - (k - 4·2^-53)^168`, `k` the binary64 of `e^(-1000/(releaseMs·8000))`, as the recipe
+   * computes it in decimal.
+   */
+  const recipeReached = (releaseMs: number): number => {
+    if (typeof RECIPE !== "object" || RECIPE === null || !("shares" in RECIPE) || !Array.isArray(RECIPE.shares)) {
+      throw new TypeError("the recipe holds no shares");
+    }
+    const rows: unknown[] = RECIPE.shares;
+    const found = rows.filter((each) => typeof each === "object" && each !== null && "release_ms" in each && each.release_ms === releaseMs);
+    const [row, ...others] = found;
+    if (typeof row !== "object" || row === null || !("rate" in row) || !("frames" in row) || !("reached" in row) || others.length > 0) {
+      throw new TypeError(`no one share of a ${String(releaseMs)} ms release: ${JSON.stringify(found)}`);
+    }
+    expect([row.rate, row.frames]).toStrictEqual([8000, 168]);
+    return Number(row.reached);
+  };
+
   test("refuses a recipe's binary64 written in another form", () => {
     expect(fromBits("0x3ff0000000000000")).toBe(1);
     for (const written of ["0x3FF0000000000000", "0x3ff000000000000", "3ff0000000000000", 1]) {
@@ -618,7 +637,8 @@ describe("the release at every rate of the test matrix", () => {
     // 32 and 128; L the lookahead's frames, halves up, at least one). Its rise is derived
     // (slowKeep) while it stays within 1 - 1/c of the need, c = 2 - 5/τ - 2.01·(1 - k), τ the
     // release's frames and k its keep: computed here from that formula, apart from the oracle.
-    // The control: the largest share is 8 kHz, mastering, 5 ms, 1 - e^(-168/800) computed apart.
+    // The control: the largest share is 8 kHz, mastering, 5 ms, 1 - (k_s)^168, as the recipe
+    // computes it (spec/limited-keep-vectors.json).
     let largest = 0;
     for (const rate of RATES) {
       const share = derivedShare(rate / 10);
@@ -630,7 +650,7 @@ describe("the release at every rate of the test matrix", () => {
         }
       }
     }
-    expect(largest).toBeCloseTo(0.189_415_754_029_812_92, 10);
+    expect(largest).toBeCloseTo(recipeReached(RELEASE_MS), 10);
   });
 
   /** `x`, a finite binary64 of 0 or more, as an exact integer count of 2^-1074. */
@@ -736,13 +756,13 @@ describe("the release at every rate of the test matrix", () => {
 
   test("refuses the share's precondition for a slow stage at a 10 ms release, the cheat it catches", () => {
     // At 8 kHz a 10 ms release keeps e^(-1/80) a frame: over the 168 frames of the tightest
-    // case (mastering, 5 ms), 1 - (k - 4u)^168, about 1 - e^(-2.1) = 0.878 (computed apart),
+    // case (mastering, 5 ms), 1 - (k - 4u)^168, about 1 - e^(-2.1) = 0.878 (the recipe's),
     // far above the share of the default release, about 0.498: the precondition bites
     // outside the release it was derived for.
     // The row goes through the law's own check, reached against the derived share: the
     // default release passes it at those frames, the 10 ms release fails it.
     const reached = reachedBy(keep(10, 8000) - 4 * 2 ** -53, 168);
-    expect(reached).toBeCloseTo(0.877_543_571_747_018, 10);
+    expect(reached).toBeCloseTo(recipeReached(10), 10);
     expect(reached).toBeGreaterThan(derivedShare(800));
     expect(reachedBy(slowKeep(8000), 168)).toBeLessThanOrEqual(derivedShare(800));
     expect(derivedShare(800)).toBeCloseTo(0.498, 3);
@@ -751,7 +771,8 @@ describe("the release at every rate of the test matrix", () => {
 
   test("counts the frames of the slow stage's rise within its share at every rate, as computed apart", () => {
     // floor(ln(1 - s) / ln(k_s)) with s = 1 - 1/c, c = 2 - 5/τ - 2.01·(1 - k), k = e^(-1/τ),
-    // k_s = k - 4·2^-53 and τ = rate/10, computed apart in decimal arithmetic of 60 digits;
+    // k_s = k - 4·2^-53 and τ = rate/10, computed apart in decimal arithmetic of 60 digits by
+    // the recipe spec/limited-keep-vectors.json;
     // the closest to a whole frame, 8 kHz, is 0.0057 of a frame above it.
     expect(Object.keys(RISE_FRAMES).map(Number)).toStrictEqual(RATES);
     for (const rate of RATES) {
