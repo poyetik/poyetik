@@ -261,8 +261,9 @@ mod tests {
         /// The plan's fields, as the vectors hold them, and the bound each may lie off the
         /// oracle's, laid out alike (0 for the counts and the frequency, exact on both sides).
         Plan(Value, Value),
-        /// The kind of the refusal.
-        Refused(&'static str),
+        /// The kind of the refusal, and the start where the plan knows it: a case ending
+        /// before its start is refused with the start it would have had.
+        Refused(&'static str, Option<f64>),
     }
 
     /// The larger and smaller of two numbers, compared and selected (`f64::max` and
@@ -1066,10 +1067,13 @@ mod tests {
         let lookahead = frames_of(input.lookahead, input.rate);
         let window = lookahead + 2.0_f64;
         if frequency <= 0.0_f64 || frequency >= input.rate / 2.0_f64 {
-            return (Derived::Refused("not-between-dc-and-nyquist"), unsound);
+            return (
+                Derived::Refused("not-between-dc-and-nyquist", None),
+                unsound,
+            );
         }
         if input.rate / frequency > window {
-            return (Derived::Refused("period-exceeds-window"), unsound);
+            return (Derived::Refused("period-exceeds-window", None), unsound);
         }
         let interpolator = pushed(
             interpolator(&input.detector),
@@ -1238,11 +1242,11 @@ mod tests {
         let start = settled - 1.0_f64 + decayed.larger(1.0_f64) + lookahead - 1.0_f64;
         // A case ending before its start, refused as the oracle refuses it: not measurable.
         if input.frames < start {
-            return (Derived::Refused("not-measurable"), unsound);
+            return (Derived::Refused("not-measurable", Some(start)), unsound);
         }
         let measured = (input.frames - start).smaller(f64::from(MAX_FRAMES));
         let Some(fit) = conditioning(frequency, input, measured) else {
-            return (Derived::Refused("not-measurable"), unsound);
+            return (Derived::Refused("not-measurable", None), unsound);
         };
         let middle = f64::midpoint(within.0, within.1);
         let middle_bound =
@@ -1285,7 +1289,7 @@ mod tests {
             );
             unsound.extend(margin_decision(lenient, strict, format.key()));
             if !has_margin(middle, limited, fit) {
-                return (Derived::Refused("no-margin"), unsound);
+                return (Derived::Refused("no-margin", None), unsound);
             }
             assert_eq!(
                 allowances.insert(
@@ -1478,8 +1482,8 @@ mod tests {
     /// kind.
     fn differences(derived: &Derived, expected: &Value) -> Vec<String> {
         match (derived, expected.get("refused").and_then(Value::as_str)) {
-            (Derived::Refused(kind), Some(wanted)) if *kind == wanted => Vec::new(),
-            (Derived::Refused(kind), wanted) => {
+            (Derived::Refused(kind, _), Some(wanted)) if *kind == wanted => Vec::new(),
+            (Derived::Refused(kind, _), wanted) => {
                 vec![format!(
                     "refused as {kind}, where the vector holds {wanted:?}"
                 )]
@@ -1688,6 +1692,83 @@ mod tests {
         })
     }
 
+    /// The input of step 128's examples: a 1 kHz sine at `amplitude`, phase π/2, over
+    /// `frames` at 48 kHz, through the standard detector at a lookahead of 1.5 ms.
+    fn example(amplitude: f64, frames: f64) -> Input {
+        Input {
+            rate: 48_000.0_f64,
+            sample_rate: SampleRate::HZ_48000,
+            detector: "standard".to_owned(),
+            lookahead: 1.5_f64,
+            frequency: 1000.0_f64,
+            amplitude,
+            phase: core::f64::consts::FRAC_PI_2,
+            cables: None,
+            frames,
+        }
+    }
+
+    /// The start `derived` gives: an accepted plan's, exact (its bound 0), or a refusal's for
+    /// a case ending before it.
+    fn start_of(derived: &Derived) -> Option<f64> {
+        match derived {
+            Derived::Plan(plan, bounds) => {
+                assert_eq!(
+                    at(bounds, &["start"]),
+                    Some(0.0_f64),
+                    "a start held exactly"
+                );
+                at(plan, &["start"])
+            }
+            Derived::Refused(_, start) => *start,
+        }
+    }
+
+    #[test]
+    fn plans_step_128_s_examples_at_the_starts_the_oracle_s_tests_hold() {
+        // Light review of catch-up run 10, finding L1-2: the oracle's tests hold these starts
+        // as derived apart by these plans, which kept no test of them. Over 130,000 frames,
+        // 0.89 (a steady need of zero) and 0.8906 (above one) are planned; over 4,000 frames,
+        // each and 0.875 are refused as ending before the start they carry.
+        for (amplitude, frames, refused, start) in [
+            (0.89_f64, 130_000.0_f64, false, 74_202.0_f64),
+            (0.8906_f64, 130_000.0_f64, false, 106_898.0_f64),
+            (0.89_f64, 4_000.0_f64, true, 90_548.0_f64),
+            (0.8906_f64, 4_000.0_f64, true, 106_898.0_f64),
+            (0.875_f64, 4_000.0_f64, true, 89_875.0_f64),
+        ] {
+            let (derived, unsound) = plan(&example(amplitude, frames), 0.0_f64);
+            let context = format!("{amplitude} over {frames} frames");
+            assert_eq!(
+                unsound,
+                Vec::<String>::new(),
+                "{context}: no decision at its boundary"
+            );
+            assert_eq!(
+                matches!(derived, Derived::Refused("not-measurable", _)),
+                refused,
+                "{context}: refused as ending before its start"
+            );
+            assert_eq!(
+                start_of(&derived).map(f64::to_bits),
+                Some(start.to_bits()),
+                "{context}: the start"
+            );
+        }
+    }
+
+    #[test]
+    fn carries_no_start_for_a_refusal_that_knows_none() {
+        // A full-scale sine at phase 0 ending where it settles, 155 frames (the oracle's case
+        // of that name), is refused by the fit, not by its length: it carries no start.
+        let input = Input {
+            phase: 0.0_f64,
+            ..example(1.0_f64, 155.0_f64)
+        };
+        let (derived, _unsound) = plan(&input, 0.0_f64);
+        assert!(matches!(derived, Derived::Refused("not-measurable", None)));
+        assert_eq!(start_of(&Derived::Refused("no-margin", None)), None);
+    }
     #[test]
     fn refuses_an_infinite_error_with_an_infinite_excess_too() {
         // Light review of catch-up run 10, finding L1-3: an infinite error passed the domain,
@@ -2020,7 +2101,7 @@ mod tests {
                         .filter_map(|loose| loose.split(':').next().map(str::to_owned)),
                 );
             }
-            if let Derived::Refused(kind) = derived {
+            if let Derived::Refused(kind, _) = derived {
                 kinds.push(kind);
             }
             failures.extend(
@@ -2100,7 +2181,7 @@ mod tests {
         assert_eq!(differences(&derived, &extra).len(), 1, "{name}: a key more");
         assert_eq!(
             differences(
-                &Derived::Refused("no-margin"),
+                &Derived::Refused("no-margin", None),
                 &serde_json::json!({ "refused": "not-measurable" })
             ),
             ["refused as no-margin, where the vector holds Some(\"not-measurable\")"],
