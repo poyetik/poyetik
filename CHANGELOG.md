@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Dependabot proposes its updates on the `dev` branch, which a train carries to `main` with the rest of its work (`DEPENDABOT_CONFIG`, `target-branch` in each ecosystem); only that branch's manifests are then checked, and security updates, off for the repository, would still go to `main` without these settings.
 - **Breaking (`xtask`):** the check holds two workflows: `workflow_gate` takes the text of `WINDOWS_WORKFLOW` after the check's, and refuses any third; `ci_outputs` gives three outputs, `windows` after `parts` and `full`, whether the Windows job runs, its `parts` holding only the parts of the matrix, and `WORKFLOW_CONDITIONS` holds a fifth condition, the Windows job's.
 
 ## [0.47.0] - 2026-12-23

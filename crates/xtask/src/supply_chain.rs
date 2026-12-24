@@ -246,6 +246,12 @@ updates:
     r#"
     schedule:
       interval: weekly
+    # Proposals go to the dev branch, and a train carries them to main with the rest of
+    # its work (GitHub's Dependabot options reference, `target-branch`, read 2026-12-24).
+    # Only that branch's manifests are then checked, and these settings no longer apply to
+    # security updates, which go to the default branch (the same reference); they are off
+    # for the repository (see the cargo entry's groups).
+    target-branch: dev
     # At most three proposals of this ecosystem open at once (`open-pull-requests-limit`,
     # GitHub's Dependabot options reference, read 2026-12-22; security updates keep their own).
     open-pull-requests-limit: 3
@@ -281,6 +287,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Proposals go to the dev branch, as the cargo entry says.
+    target-branch: dev
     # At most three proposals of this ecosystem open at once (`open-pull-requests-limit`,
     # GitHub's Dependabot options reference, read 2026-12-22; security updates keep their own).
     open-pull-requests-limit: 3
@@ -310,6 +318,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Proposals go to the dev branch, as the cargo entry says.
+    target-branch: dev
     # At most three proposals of this ecosystem open at once (`open-pull-requests-limit`,
     # GitHub's Dependabot options reference, read 2026-12-22; security updates keep their own).
     open-pull-requests-limit: 3
