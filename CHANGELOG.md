@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `Kernel::new` (`wgsl-test`) refuses a binding the device cannot bind, the fewest bytes its shader declares past the device's limit, with `RunError::TooLarge`, before any backend compiles it, so that every backend refuses it alike: DirectX 12's compiler refused a uniform of more than 4,096 16-byte entries itself, where the others compiled it (the WGSL tools workspace's README, "Measurements"); `RunError::TooLarge` says the bytes without "given".
+- A source whose HLSL text, as DirectX 12's backend writes it whole before its compiler reads it, passes the harness's budget, 512 MiB, is refused by `Kernel::new` (`wgsl-test`) on every backend, with a new `RunError::TranslationTooLarge`, before any backend compiles it: naga 30.0.2's HLSL writer makes the text of a chain of named constants of nested arrays grow toward the cube of its length, which aborted the tests on DirectX 12 on a failed allocation; the budget is the largest text measured to compile on WARP, rounded up to a power of two (the WGSL tools workspace's README, "Measurements"); the text is counted by naga's own writer, with the options wgpu-hal gives it, into a sink that keeps none of it and stops at the budget, which takes naga's `hlsl-out` feature on every host.
 
 ### Fixed
 

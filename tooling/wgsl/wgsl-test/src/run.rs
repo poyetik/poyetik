@@ -27,6 +27,7 @@ use crate::mapped::Mapped;
 use crate::queue::{Poll, Queue, Unfinished, WAIT_SLICES, polled, slices};
 use crate::safe::safe_message;
 use crate::tier::Tier;
+use crate::translation::{HLSL_BUDGET, passes};
 use crate::validation::{Invalid, UNRUN, naga_checked, scanned, thread_refused};
 
 #[path = "chain.rs"]
@@ -103,6 +104,15 @@ pub enum RunError {
         bytes: u64,
         /// The most the device binds there.
         limit: u64,
+    },
+    /// The shader's HLSL text passes the most bytes a kernel may translate to: the text naga's
+    /// writer makes of it as DirectX 12's backend writes it, whole in memory before its compiler
+    /// reads it, and which grows far faster than the source for some sources (a chain of named
+    /// constants of nested arrays). Refused by [`Kernel::new`] on every backend, before any
+    /// compiles it, so that every backend accepts the same sources.
+    TranslationTooLarge {
+        /// The most bytes of HLSL text a kernel may translate to.
+        budget: u64,
     },
     /// A buffer of a set ([`Buffers`]) larger than the device makes: its largest buffer.
     BufferTooLarge {
@@ -209,6 +219,11 @@ impl fmt::Display for RunError {
                 formatter,
                 "too large on {}: group {group} binding {binding}: {bytes} bytes, at most {limit} bound",
                 safe_message(adapter)
+            ),
+            Self::TranslationTooLarge { budget } => write!(
+                formatter,
+                "translation too large: the shader's HLSL text, which DirectX 12's backend holds \
+                 whole before it compiles it, passes {budget} bytes; refused on every backend"
             ),
             Self::BufferTooLarge {
                 adapter,
@@ -881,7 +896,10 @@ impl<'gpu> Kernel<'gpu> {
     /// buffers it binds are read from it: the uniform and storage globals the entry point
     /// uses. The pipeline's layout is wgpu's, derived from the shader too. naga parses the
     /// source twice, for these checks and in wgpu, in a time the device's [`Breadth`] bounds
-    /// (the WGSL tools workspace's README, "Measurements").
+    /// (the WGSL tools workspace's README, "Measurements"). On every backend, its HLSL text is
+    /// then written once as DirectX 12's backend writes it, into a sink that keeps none of it
+    /// and stops at the harness's budget, so that a source whose text would pass it is refused
+    /// before any backend compiles it, the work and memory of the count within the budget.
     ///
     /// # Errors
     ///
@@ -890,7 +908,8 @@ impl<'gpu> Kernel<'gpu> {
     /// [`RunError::BadKernel`] when it has no compute entry point named `entry`, binds
     /// something other than a buffer, or uses an override constant with no default value
     /// (setting one is roadmap #46 step 16), [`RunError::TooLarge`] when a binding needs more
-    /// bytes than the device binds there, and [`RunError::Device`] when the device refuses the
+    /// bytes than the device binds there, [`RunError::TranslationTooLarge`] when its HLSL text
+    /// passes the harness's budget, and [`RunError::Device`] when the device refuses the
     /// shader or its pipeline (a limit of this device exceeded), and [`RunError::NoThread`]
     /// when the system refuses the thread naga reads the shader on.
     /// And, as every call on the device, [`RunError::Abandoned`], doing nothing, once a wait
@@ -928,11 +947,11 @@ impl<'gpu> Kernel<'gpu> {
         kernel.map(|kernel| Self { tier, ..kernel })
     }
 
-    /// [`Kernel::new`], on the caller's thread: naga's walks, wgpu's own parse of the
-    /// source and its translation for the GPU, and the drop of what they build and the kernel
-    /// does not keep, on the thread of [`on_deep_stack`] that runs it. The kernel keeps its
-    /// pipeline, which holds wgpu's own copy of the module, dropped with the kernel on its
-    /// owner's thread.
+    /// [`Kernel::new`], on the caller's thread: naga's walks, the count of its HLSL text,
+    /// wgpu's own parse of the source and its translation for the GPU, and the drop of what
+    /// they build and the kernel does not keep, on the thread of [`on_deep_stack`] that runs
+    /// it. The kernel keeps its pipeline, which holds wgpu's own copy of the module, dropped
+    /// with the kernel on its owner's thread.
     ///
     /// # Errors
     ///
@@ -954,6 +973,18 @@ impl<'gpu> Kernel<'gpu> {
                 binding: binding.binding(),
                 bytes,
                 limit,
+            });
+        }
+        // A source whose HLSL text passes the budget is refused here, on every backend, before
+        // any compiles it: DirectX 12's backend writes the whole text into memory first, and
+        // naga's writer makes it grow toward the cube of some sources' size. The count runs on
+        // this thread, naga's deep stack, since the writer recurses as naga's parse does, and on
+        // the module as validated, which wgpu-hal's writer is given, before the harness's own
+        // compaction below. A source naga cannot translate (an override with no default value)
+        // is left to the refusals that follow.
+        if passes(&module, &info, entry, &bindings, &gpu.limits, HLSL_BUDGET) {
+            return Err(RunError::TranslationTooLarge {
+                budget: HLSL_BUDGET,
             });
         }
         // Only what the entry point uses, as wgpu keeps when it compiles the pipeline: an

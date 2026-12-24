@@ -1,6 +1,8 @@
 //! Helpers of the crate's tests that more than one module's tests use: a device of a test's
-//! own, opened on any adapter of the machine, and an empty submission.
+//! own, opened on any adapter of the machine, an empty submission, and a chain of named
+//! constants with the length of its whole HLSL text, counted apart from the budget.
 
+use core::fmt::Write as _;
 use core::pin::pin;
 use core::task::{Context, Waker};
 
@@ -210,4 +212,85 @@ fn traces_a_panic_live_and_still_fails_the_test() {
         .err()
         .and_then(|payload| payload.downcast_ref::<&str>().copied());
     assert_eq!(failed, Some("a planted failure"), "unwound as before");
+}
+
+/// A sink of the test's own that counts every byte written, apart from the budget's
+/// [`crate::translation::Counting`]: it takes every write while its count is at most `cap`,
+/// and refuses each after the first that takes it past `cap`, so that the writer stops there
+/// and a test counts a text larger than any budget it holds only up to past that budget.
+struct Tally {
+    /// The bytes written.
+    bytes: u64,
+    /// The count past which it refuses the next write.
+    cap: u64,
+}
+
+impl core::fmt::Write for Tally {
+    fn write_str(&mut self, text: &str) -> core::fmt::Result {
+        if self.bytes > self.cap {
+            return Err(core::fmt::Error);
+        }
+        self.bytes = self
+            .bytes
+            .saturating_add(u64::try_from(text.len()).map_err(|_| core::fmt::Error)?);
+        Ok(())
+    }
+}
+
+/// A kernel declaring a chain of `count` named constants of nested arrays, each the array of
+/// the one before, which naga 30.0.2's HLSL writer writes in a text growing toward the cube
+/// of `count` (the WGSL tools workspace's README, "Measurements").
+pub(crate) fn constants_chain(count: u32) -> String {
+    let chained = (1..count).fold(String::new(), |mut chained, index| {
+        // Writing into a `String` cannot fail.
+        let _ = writeln!(
+            chained,
+            "const A{index} = array(A{});",
+            index.saturating_sub(1)
+        );
+        chained
+    });
+    format!("const A0 = array(1u);\n{chained}@compute @workgroup_size(1) fn main() {{ }}\n")
+}
+
+/// The bytes of the HLSL text naga's writer makes of `source`, a kernel `main` that binds
+/// nothing, has one entry point and no override, under the options of the budget, counted
+/// whole up to `cap` and past it at the write that passes it: naga's writer called by the test
+/// itself into a [`Tally`], on a stack the source's levels size, as the kernel's walks run.
+/// A count at most `cap` is the whole text's; a count past `cap` says only that the text
+/// passes it. Apart from [`crate::translation::Counting`],
+/// [`crate::translation::passes`] and [`crate::translation::written`]: a cheat in any of them leaves this count as it is.
+pub(crate) fn tallied(source: &str, cap: u64) -> u64 {
+    let stack = crate::validation::scanned(source, crate::Depth::DEFAULT, crate::Breadth::MOST)
+        .expect("a source the scan accepts");
+    let mut tally = Tally { bytes: 0, cap };
+    let mut done = Err("the work did not run".to_owned());
+    crate::depth::on_deep_stack(
+        stack,
+        &mut || {
+            done = crate::validation::naga_checked(source)
+                .map_err(|refused| refused.to_string())
+                .and_then(|(module, info)| {
+                    assert_eq!(
+                        (module.entry_points.len(), module.overrides.len()),
+                        (1, 0),
+                        "one entry point and no override: no module of its own for the writer"
+                    );
+                    let given = crate::translation::options(&[], &wgpu::Limits::default());
+                    let pipeline = naga::back::hlsl::PipelineOptions {
+                        entry_point: Some((naga::ShaderStage::Compute, "main".to_owned())),
+                    };
+                    naga::back::hlsl::Writer::new(&mut tally, &given, &pipeline)
+                        .write(&module, &info, None)
+                        .map(drop)
+                        .map_err(|refused| refused.to_string())
+                });
+        },
+        crate::depth::spawned,
+    )
+    .expect("a thread");
+    if tally.bytes <= cap {
+        assert_eq!(done, Ok(()), "written whole, within the cap");
+    }
+    tally.bytes
 }

@@ -74,6 +74,33 @@ shared with other work, but the one on WARP below.
   WebGPU's default uniform binding limit. So `Kernel::new` refuses a binding past the device's
   limit before any backend compiles it (`refuses_a_binding_the_device_cannot_bind_when_it_compiles_the_kernel`).
 
+- **The HLSL text of a chain of named constants** (2026-12-23, an Apple M2 Pro, naga 30.0.2's
+  HLSL writer with `wgsl-in` and `hlsl-out` at the WGSL tools' locked versions, naga's default
+  HLSL options, nothing run on a GPU): a kernel declaring `const A0 = array(1u);` then
+  `const A{i} = array(A{i-1});` was written in 15,975 bytes at 16 constants, 79,663 at 32,
+  481,727 at 64, 3,302,139 at 128 and 24,348,091 at 256: each doubling multiplies the text by
+  4.99, 6.05, 6.85 and 7.37, toward the cube of the count, since naga's constant evaluator puts
+  each constant's initializer in place of its name and the writer writes every level whole,
+  each wrapped constructor's name growing with the array's depth. At the corpus's 2,046
+  constants that is about 11.6 GiB, extrapolated, not measured; in CI's Windows job (run
+  51325403240) the test process aborted there on a failed allocation of 21,474,836,480 bytes,
+  the `String` wgpu-hal's DirectX 12 backend writes the text into before FXC reads it. So
+  `Kernel::new` writes that text once on every backend, into a sink that keeps none of it and
+  stops past a budget, and refuses a source past it before any backend compiles it
+  (`refuses_a_source_whose_translation_passes_the_budget_before_any_backend_compiles_it`).
+
+- **What FXC compiles on WARP** (CI runs 51702603251 and 51688106048, 2026-12-25, GitHub's
+  Windows runner, WARP, wgpu 30.0.2 compiling with FXC, a debug build; times from the job log's
+  timestamps, one run each). The FXC probe (`probes_what_fxc_compiles`) wrote each construct of
+  the corpus at its count through naga's HLSL writer with wgpu-hal's options, then compiled it:
+  functions (4,092) in 268,143 bytes of HLSL, structures (4,091) in 137,193, swizzle (4,096) in
+  20,791, binary (4,096) in 130,290, prefix (4,096) in 12,598 and `else if` (1,024 links) in
+  12,701,444, each compiled in 0.11 to 6.81 s; FXC's time does not follow the bytes. Inferred
+  types (4,092) write 369,116,934 bytes, which FXC compiled and ran in 13 min 58 s on main's run
+  (51688106048); the constants (2,045) pass 2 GiB, where the probe stops counting. So the HLSL
+  budget is 512 MiB, the inferred types' text rounded up to a power of two, derived from memory
+  and measured on WARP only (`HLSL_BUDGET`).
+
 - **A callback taken as fired once the poll returned** (a debug build, 2026-11-24, load 2.5 to
   5.8): the stress test below, `Mapped`'s wait replaced by a `try_recv`, failed in 61 of 200,
   85 of 200, then 338 of 1,000 runs, each a process of its own: about 35% (484 of 1,400), a
@@ -172,8 +199,8 @@ shared with other work, but the one on WARP below.
   stack: `Kernel::new` compiled expressions and chains to about 254 levels, structures to 527,
   constants to 127. Not measured: x86_64, Windows, the coverage build, the driver's own
   compile on naga's thread (lavapipe's, on Linux, compiled each construct alone at its limit
-  in CI, as "Stack of a source's base" says; mixed sources on it, and DirectX 12 with FXC on
-  WARP, not), short-circuit `&&` and `||` chains, which naga lowers to nested `if` statements (#46 step
+  in CI, as "Stack of a source's base" says, and FXC on WARP, as "What FXC compiles on WARP"
+  says; mixed sources on either, not), short-circuit `&&` and `||` chains, which naga lowers to nested `if` statements (#46 step
   49), prefix, postfix and index chains and templates (counted as expression levels), the declarations the scan counts
   beyond functions, structures, inferred types and constants, and a third size per construct to test linearity.
 - **naga's parse time** (2026-11-26, load 1.6 to 3.4, medians of 3 runs a size, their spread

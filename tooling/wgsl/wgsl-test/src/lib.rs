@@ -35,7 +35,11 @@
 //! kernel binds are read from its shader ([`Binding`]), each buffer a test gives ([`Data`]) is
 //! checked against its binding before anything reaches the GPU, one dispatch runs, and every buffer
 //! the kernel may write comes back bit for bit ([`Outputs`]). Every failure wgpu reports is a
-//! [`RunError`], never a panic.
+//! [`RunError`], never a panic. A source whose HLSL text, as DirectX 12's backend writes it whole
+//! before its compiler reads it, would pass the harness's budget is refused on every backend
+//! before any compiles it ([`RunError::TranslationTooLarge`]): naga's writer makes the text of some
+//! sources grow toward the cube of their size (the WGSL tools workspace's README, "Measurements"),
+//! past what a process can allocate.
 //!
 //! Two limits remain, both wgpu's: it panics itself when the device is lost while it waits for the
 //! GPU, and on Metal it takes a command buffer the system aborted as completed, so a run the system
@@ -99,6 +103,7 @@ mod run;
 mod safe;
 mod statements;
 mod tier;
+mod translation;
 mod validation;
 
 #[cfg(test)]

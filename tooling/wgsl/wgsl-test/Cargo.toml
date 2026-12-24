@@ -13,7 +13,7 @@ categories = ["development-tools::testing", "graphics"]
 
 [dependencies]
 libc = "=0.2.191"
-naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in"] }
+naga = { version = "=30.0.2", default-features = false, features = ["wgsl-in", "hlsl-out"] }
 unicode-ident = "=1.0.27"
 wgpu = { version = "=30.0.2", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
 

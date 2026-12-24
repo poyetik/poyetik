@@ -562,6 +562,44 @@ fn main() {{ output = table[4095].x; }}
 }
 
 #[test]
+fn refuses_a_source_whose_translation_passes_the_budget_before_any_backend_compiles_it() {
+    // naga 30.0.2's HLSL writer makes a chain of named constants of nested arrays grow toward
+    // the cube of its length (the WGSL tools workspace's README, "Measurements"), which
+    // DirectX 12's backend writes whole into memory before its compiler reads it; so the
+    // harness counts that text on every backend and refuses a source past its budget before
+    // any backend compiles it. The chain's length is one whose text, counted apart by the
+    // test's own sink (`tallied`) up to past the budget, passes it, which is asserted before
+    // the kernel is compiled: a budget raised past it fails here, never passes for want of a
+    // large text. Both counts stop just past the budget, so that a chain longer than needed
+    // costs no more.
+    let count = 1_024_u32;
+    let source = crate::tests::constants_chain(count);
+    let budget = crate::translation::HLSL_BUDGET;
+    let counted = crate::tests::tallied(&source, budget);
+    assert!(
+        counted > budget,
+        "{count} constants: {counted} bytes counted, past the budget of {budget}"
+    );
+    assert_eq!(
+        Kernel::new(gpu(), &source, "main").err(),
+        Some(RunError::TranslationTooLarge {
+            budget: crate::translation::HLSL_BUDGET,
+        }),
+        "{count} constants on {}: refused by the budget, before the backend compiles it",
+        gpu().adapter()
+    );
+    // One constant: a text far within the budget, compiled and run on every backend.
+    assert_eq!(
+        Kernel::new(gpu(), &crate::tests::constants_chain(1), "main")
+            .and_then(|kernel| kernel.run(&[], Workgroups(1, 1, 1)))
+            .map(drop),
+        Ok(()),
+        "one constant on {}: compiled and run",
+        gpu().adapter()
+    );
+}
+
+#[test]
 fn refuses_a_buffer_larger_than_the_device_binds() {
     let add = kernel(ADD);
     let uniform = params(1.0, 1);
@@ -1577,6 +1615,11 @@ fn says_each_error_on_one_safe_line() {
                 binding: 0,
             },
             "not written: group 1 binding 0 is no read_write buffer of the kernel",
+        ),
+        (
+            RunError::TranslationTooLarge { budget: 16 },
+            "translation too large: the shader's HLSL text, which DirectX 12's backend holds \
+             whole before it compiles it, passes 16 bytes; refused on every backend",
         ),
         (
             RunError::Device {

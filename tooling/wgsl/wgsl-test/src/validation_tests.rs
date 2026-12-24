@@ -421,6 +421,7 @@ fn refuses_a_source_too_broad_for_naga_before_naga_reads_it() {
 /// kernel at the depth limit may meet, after naga's writer has run.
 const METAL_REFUSES: &str = "fatal error: bracket nesting level exceeded maximum of 256";
 
+
 /// The tests that compile a kernel at the depth limit, each holding 6.8 to 8.0 GiB through lavapipe
 /// on CI's runner (crates/xtask/README.md, "What the WGSL tests at the depth limit take in memory
 /// on CI's Linux runner, dated"): one at a time in a process, whatever its test threads, so that
@@ -461,22 +462,40 @@ fn holds_one_deep_kernel_at_a_time_after_any_failure() {
     );
 }
 
+/// The constructs of the corpus whose HLSL text at the limit passes the harness's budget
+/// ([`crate::translation::HLSL_BUDGET`]), refused by it on every backend: the constants,
+/// whose text at the corpus's count passes 2 GiB, measured by the FXC probe's run on WARP
+/// (CI run 51702603251), which counted up to 2 GiB, and is about 11.6 GiB, extrapolated from
+/// 16 to 256 constants (the WGSL tools workspace's README, "Measurements"). The largest text
+/// of the others, inferred types', is 369,116,934 bytes, within the budget.
+const PAST_THE_BUDGET: [&str; 1] = ["constants"];
+
+/// The constructs of the corpus, within the harness's budget, that FXC refuses at the limit on
+/// WARP, each with the words of its refusal: none, as the FXC probe's run measured them (CI run
+/// 51702603251).
+const FXC_REFUSES: [(&str, &str); 0] = [];
+
 #[test]
 fn compiles_each_construct_at_its_limit_as_its_backend_does() {
     let _deep = one_deep_at_a_time();
-    // Every construct of the corpus through the kernel's naga walks and the driver's
-    // compiler, on a device as broad as the corpus. On Metal (measured on an Apple M2 Pro,
-    // 2026-11-27), the four nested deepest in its translation are refused by its own
-    // compiler; every other backend is expected to compile all eight, unproven until CI runs
+    // Every construct of the corpus through the kernel's naga walks, the budget of its HLSL
+    // text and the driver's compiler, on a device as broad as the corpus. Those whose text
+    // passes the budget are refused by it on every backend, before any compiles them. Of the
+    // others, on Metal (measured on an Apple M2 Pro, 2026-11-27), the three nested deepest in
+    // its translation are refused by its own compiler, and on DirectX 12 those FXC refuses on
+    // WARP; every other backend is expected to compile them all, unproven until CI runs
     // lavapipe (Vulkan) and the Windows job WARP (DirectX 12, roadmap #53 step 2).
-    let metal_refuses = ["binary", "prefix", "else if", "constants"];
+    let metal_refuses = ["binary", "prefix", "else if"].map(|construct| (construct, METAL_REFUSES));
     let gpu = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
         .expect("a GPU of its own")
         .reading_broad_at_most(crate::Breadth::MOST);
-    if gpu.adapter().ends_with("(dx12)") {
-        return;
-    }
-    let metal = gpu.adapter().ends_with("(metal)");
+    let refuses: &[(&str, &str)] = if gpu.adapter().ends_with("(metal)") {
+        &metal_refuses
+    } else if gpu.adapter().ends_with("(dx12)") {
+        &FXC_REFUSES
+    } else {
+        &[]
+    };
     for (construct, source) in at_the_limit() {
         // Run once where it compiles: some drivers (lavapipe among them) compile a pipeline
         // only when it is first dispatched, so that a compile alone proves less (finding
@@ -490,13 +509,25 @@ fn compiles_each_construct_at_its_limit_as_its_backend_does() {
         let compiled = crate::Kernel::new(&gpu, &source, "main")
             .and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop));
         crate::tests::trace(&format!("{construct} at its limit: {compiled:?}"));
-        if metal && metal_refuses.contains(&construct) {
+        if PAST_THE_BUDGET.contains(&construct) {
+            assert_eq!(
+                compiled,
+                Err(crate::RunError::TranslationTooLarge {
+                    budget: crate::translation::HLSL_BUDGET,
+                }),
+                "{construct} on {}: refused by the budget of its HLSL text, before the backend \
+                 compiles it",
+                gpu.adapter()
+            );
+        } else if let Some(&(_, said)) = refuses.iter().find(|&&(refused, _)| refused == construct)
+        {
             assert!(
                 matches!(
                     &compiled,
-                    Err(crate::RunError::Device { why, .. }) if why.contains(METAL_REFUSES)
+                    Err(crate::RunError::Device { why, .. }) if why.contains(said)
                 ),
-                "{construct} on {}: refused by Metal's compiler alone: {compiled:?}",
+                "{construct} on {}: refused by the backend's compiler alone, \"{said}\": \
+                 {compiled:?}",
                 gpu.adapter()
             );
         } else {
@@ -1002,6 +1033,134 @@ const PROBED: [(&str, usize); 9] = [
     ("inferred types", 4_092),
 ];
 
+/// The most the probe waits for one child: past it, the child is stopped and its outcome is
+/// that time, never a refusal. Provisional, until measured: one sample stands above it, the
+/// longest compile seen on WARP at the corpus's counts, inferred types' 12 min 7 s (CI run
+/// 51325403240, a debug build, read from the job log's timestamps), without the count of its
+/// HLSL text, which the child now runs first, inside the same limit, and whose time is not
+/// measured yet. The run this probe makes measures both (each child's marks in the log), from
+/// which the limit is to be derived; until then a timeout decides nothing but where the probe
+/// stops.
+const CHILD_LIMIT: core::time::Duration = core::time::Duration::from_mins(20);
+
+/// The Windows job's limit, which the probe runs inside: `timeout-minutes: 90` of the
+/// `windows` job of `.github/workflows/quality.yml`. A copy, held by review: no test of the
+/// crate reads the workflow.
+const WINDOWS_JOB: core::time::Duration = core::time::Duration::from_mins(90);
+
+/// The most the probe waits on its children, all together: half the Windows job's limit, so
+/// that the job's other work keeps the other half (its toolchain, its builds, the other tests,
+/// and the probe's own work between children, none of it measured yet). Provisional, like
+/// [`CHILD_LIMIT`]. Once it is spent, the probe stops and names every construct it did not
+/// probe in full.
+const PROBE_BUDGET: core::time::Duration = core::time::Duration::from_mins(45);
+
+/// The step the probe counts its waits in: each wait on a child is made in slices of at most
+/// this, each counted whole, so the count is never under the time waited but by the
+/// condition variable's own lateness, and never above it by a slice or more. The count reads no
+/// clock and sleeps nowhere: it adds up the timeouts the probe's one timed wait on its child is
+/// split into, and it decides only how far the probe goes, never a test's verdict nor a figure
+/// it reports.
+const SLICE: core::time::Duration = core::time::Duration::from_secs(10);
+
+/// The most characters of a refusal a trace of the probe quotes.
+const TRACE_MOST: usize = 400;
+
+/// `text` on one line, its line breaks written ` | `, cut at [`TRACE_MOST`] characters: what
+/// a trace of the probe quotes of a refusal, naga's or the device's.
+fn traced(text: &str) -> String {
+    text.replace('\n', " | ").chars().take(TRACE_MOST).collect()
+}
+
+/// How long the probe may wait for its next child, having waited `spent` of `budget`:
+/// [`CHILD_LIMIT`], or what is left of the budget where less; `None` once the budget is spent,
+/// so that the probe stops before it starts a child it could not wait for.
+fn next_wait(
+    spent: core::time::Duration,
+    budget: core::time::Duration,
+) -> Option<core::time::Duration> {
+    budget
+        .checked_sub(spent)
+        .filter(|left| !left.is_zero())
+        .map(|left| left.min(CHILD_LIMIT))
+}
+
+/// The most bytes of HLSL text the probe counts for a source, 2^31. A text past it is not
+/// compiled: wgpu-hal writes the whole text into one `String` before FXC reads it, and the
+/// constants at the corpus's count aborted there, asking for 21,474,836,480 bytes (CI run
+/// 51325403240). Above inferred types' text at the corpus's count, about 335 MB (an estimate
+/// from naga's writer read in source, to check: the probe measures it), so that its compile
+/// runs. The count keeps no text, so a source past the cap costs the time naga's writer takes
+/// to write the cap's bytes, and no memory for them.
+const HLSL_CAP: u64 = 2_147_483_648;
+
+/// What naga's HLSL writer made of a source, as DirectX 12's backend runs it ([`hlsl_bytes`]).
+#[derive(Debug, PartialEq, Eq)]
+enum Hlsl {
+    /// The whole text, in bytes.
+    Bytes(u64),
+    /// More bytes than this cap: the writer was stopped there.
+    Past(u64),
+    /// Refused before the writer or by it, in the refusal's words.
+    Refused(String),
+}
+
+impl core::fmt::Display for Hlsl {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Bytes(bytes) => write!(formatter, "hlsl {bytes} bytes"),
+            Self::Past(cap) => write!(formatter, "hlsl more than {cap} bytes, stopped there"),
+            Self::Refused(why) => write!(formatter, "hlsl refused: {why}"),
+        }
+    }
+}
+
+/// The bytes of the HLSL text naga's writer makes of `source` ([`hlsl_written`]), counted
+/// up to `cap` by the budget's own sink ([`crate::translation::counting`]), on a thread whose
+/// stack the source's levels size, as [`crate::Kernel::new`] runs naga and wgpu-hal's writer,
+/// which recurses as naga's parse does; the thread started by `spawn`.
+fn hlsl_bytes(source: &str, cap: u64, spawn: crate::depth::Spawn) -> Hlsl {
+    let mut sink = crate::translation::counting(cap);
+    // Replaced by the writer's outcome, as the thread's work stores it.
+    let mut written = Err(super::UNRUN.to_owned());
+    let ran = super::scanned(
+        source,
+        Depth::at_most(16_000).expect("a depth"),
+        crate::Breadth::MOST,
+    )
+    .map_err(|refused| refused.to_string())
+    .and_then(|stack| {
+        crate::depth::on_deep_stack(
+            stack,
+            &mut || written = hlsl_written(source, &mut sink),
+            spawn,
+        )
+        .map_err(|why| format!("no thread: {why}"))
+    });
+    let (bytes, passed) = sink.state();
+    let counted = if passed {
+        Ok(Hlsl::Past(cap))
+    } else {
+        written.map(|()| Hlsl::Bytes(bytes))
+    };
+    ran.and(counted).unwrap_or_else(Hlsl::Refused)
+}
+
+/// Writes into `out` the HLSL text naga's writer makes of `source`, a kernel whose entry
+/// point is `main` and which binds nothing, as wgpu-hal 30.0.2's DirectX 12 backend writes it
+/// before FXC compiles it: the module naga parses and validates as [`crate::Kernel::new`]
+/// does, written by the budget's own path ([`crate::translation::written`], its options
+/// [`crate::translation::options`], held by review against wgpu-hal's source), with WebGPU's
+/// default limits ([`crate::Limits::WebGpu`]), which the probe's device opens with.
+///
+/// # Errors
+///
+/// Returns naga's refusal of the source, or of its translation, in its words.
+fn hlsl_written(source: &str, out: &mut dyn core::fmt::Write) -> Result<(), String> {
+    let (module, info) = super::naga_checked(source).map_err(|refused| refused.to_string())?;
+    crate::translation::written(&module, &info, "main", &[], &wgpu::Limits::default(), out)
+}
+
 /// A source of `count` of `construct`, as the corpus builds it at the limit.
 fn probe_source(construct: &str, count: usize) -> String {
     let main = "@compute @workgroup_size(1) fn main() { var x = 0u; var v = vec4<u32>(x); ";
@@ -1051,9 +1210,14 @@ fn probe_source(construct: &str, count: usize) -> String {
     }
 }
 
-/// What one child made of a probe: compiled and run, refused with the device's words, or
-/// ended otherwise (an abort, a time past the probe's limit).
-fn probe_once(construct: &str, count: usize) -> String {
+/// What one child made of a probe, waited for at most `limit`, and how long the probe counts it
+/// waited ([`SLICE`]): compiled and run, refused with the device's words, or ended otherwise
+/// (an abort, a time past `limit`, a text past [`HLSL_CAP`] not compiled).
+fn probe_once(
+    construct: &str,
+    count: usize,
+    limit: core::time::Duration,
+) -> (String, core::time::Duration) {
     use std::io::Read as _;
     let mut child = std::process::Command::new(std::env::current_exe().expect("its program"))
         .args([
@@ -1079,14 +1243,23 @@ fn probe_once(construct: &str, count: usize) -> String {
         ready.notify_all();
     }));
     let (slot, ready) = &*read;
-    let (mut taken, _) = ready
-        .wait_timeout_while(
-            slot.lock().expect("the slot"),
-            core::time::Duration::from_secs(60),
-            |text: &mut Option<String>| text.is_none(),
-        )
-        .expect("the slot");
-    if let Some(text) = taken.take() {
+    // Review, under the tests' clock rule ("a clock reached another way", left to review): the
+    // one timed wait of the tests, the condition variable's. Its expiry can only stop the
+    // probe (a child stopped, a bisection stopped, a construct not probed, each said in the
+    // log), never make a test pass nor be read as FXC's refusal; the slices it is made in
+    // count the probe's waits against its budget, and time nothing the probe reports.
+    let mut taken = slot.lock().expect("the slot");
+    let mut waited = core::time::Duration::ZERO;
+    while taken.is_none() && waited < limit {
+        let slice = SLICE.min(limit.saturating_sub(waited));
+        (taken, _) = ready
+            .wait_timeout_while(taken, slice, |text: &mut Option<String>| text.is_none())
+            .expect("the slot");
+        waited = waited.saturating_add(slice);
+    }
+    let text = taken.take();
+    drop(taken);
+    let outcome = if let Some(text) = text {
         let status = child.wait().expect("its status");
         probe_result(&text).map_or_else(
             || {
@@ -1106,8 +1279,9 @@ fn probe_once(construct: &str, count: usize) -> String {
     } else {
         drop(child.kill());
         drop(child.wait());
-        "past 60 s".to_owned()
-    }
+        format!("past {} s", limit.as_secs())
+    };
+    (outcome, waited)
 }
 
 /// The least depth whose levels hold `source`, by the library's own validation.
@@ -1152,28 +1326,143 @@ fn reads_the_probe_s_result_where_libtest_prints_it() {
 }
 
 #[test]
+fn counts_the_hlsl_text_naga_writes_for_direct3d_12_byte_for_byte() {
+    // Each construct the probe measures, at two small counts, its text written whole into a
+    // `String`, as wgpu-hal writes it: the count is that text's length, never the number of
+    // writes nor a model's.
+    // The count is exact for the options `translation::options` copies, held by review, and
+    // one entry point and no override constant (so `process_overrides` changes nothing) and no
+    // binding (so no register moves) keep the probe off what review alone holds: asserted for
+    // every source measured.
+    for (construct, _) in PROBED {
+        for count in [1_usize, 3] {
+            let source = probe_source(construct, count);
+            let (module, _) = super::naga_checked(&source).expect("a source naga accepts");
+            let bound: Vec<Option<String>> = module
+                .global_variables
+                .iter()
+                .filter(|(_, variable)| variable.binding.is_some())
+                .map(|(_, variable)| variable.name.clone())
+                .collect();
+            assert_eq!(
+                (module.entry_points.len(), module.overrides.len(), bound),
+                (1, 0, Vec::new()),
+                "one entry point, no override and no binding: {construct} {count}"
+            );
+            let mut text = String::new();
+            assert_eq!(
+                hlsl_written(&source, &mut text),
+                Ok(()),
+                "{construct} {count}"
+            );
+            let whole = u64::try_from(text.len()).expect("a length");
+            assert!(whole > 0, "a text written: {construct} {count}");
+            assert_eq!(
+                hlsl_bytes(&source, u64::MAX, crate::depth::spawned),
+                Hlsl::Bytes(whole),
+                "{construct} {count}"
+            );
+        }
+    }
+    // naga's refusal, whole, as the validation test of the same source holds it: a literal,
+    // never the crate's own validation of it.
+    let invalid = "fn f() -> f32 {\n    return 1u;\n}\n";
+    assert_eq!(
+        hlsl_bytes(invalid, u64::MAX, crate::depth::spawned),
+        Hlsl::Refused(
+            "2:12: invalid: Function [0] 'f' is invalid: The `return` expression Some([0]) does \
+             not match the declared return type Some([0]): at `1u`"
+                .to_owned()
+        ),
+        "a source naga refuses, in the validation's words, no text counted"
+    );
+    let refuse: crate::depth::Spawn = |_, _, _| Err(std::io::Error::other("no room"));
+    assert_eq!(
+        hlsl_bytes(VALID, u64::MAX, refuse),
+        Hlsl::Refused("no thread: no room".to_owned()),
+        "a thread the system refuses, in its words"
+    );
+}
+
+#[test]
+fn stops_the_hlsl_writer_at_its_cap_and_never_takes_a_cut_text_as_whole() {
+    let source = probe_source("constants", 8);
+    let mut text = String::new();
+    assert_eq!(hlsl_written(&source, &mut text), Ok(()), "written whole");
+    let whole = u64::try_from(text.len()).expect("a length");
+    let under = whole.checked_sub(1).expect("a text");
+    let counted = |cap| hlsl_bytes(&source, cap, crate::depth::spawned);
+    assert_eq!(
+        counted(whole),
+        Hlsl::Bytes(whole),
+        "at the cap: the whole text"
+    );
+    assert_eq!(
+        counted(under),
+        Hlsl::Past(under),
+        "a byte under it: stopped there, never the cut text taken as whole"
+    );
+    assert_eq!(counted(0), Hlsl::Past(0), "no byte allowed");
+    assert_eq!(
+        [
+            Hlsl::Bytes(whole).to_string(),
+            Hlsl::Past(under).to_string(),
+            Hlsl::Refused("no room".to_owned()).to_string(),
+        ],
+        [
+            format!("hlsl {whole} bytes"),
+            format!("hlsl more than {under} bytes, stopped there"),
+            "hlsl refused: no room".to_owned(),
+        ],
+        "as the probe's log says them"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one probe, parent and child, read top to bottom as the CI log prints it"
+)]
 fn probes_what_fxc_compiles() {
     if let Ok(spec) = std::env::var("WGSL_FXC_CHILD") {
         let (construct, count) = spec.split_once(':').expect("construct:count");
         let count: usize = count.parse().expect("a count");
+        let source = probe_source(construct, count);
+        // The text DirectX 12's backend gives FXC, counted on any host before the device is
+        // opened. No clock is read (CLAUDE.md, "Tests are deterministic"): the time of each
+        // step is the time between its two lines in the job's log, which stamps every line
+        // as the runner reads it, the child's error output reaching it unbuffered.
+        crate::tests::trace(&format!("fxc probe child: {spec}: hlsl begins"));
+        let hlsl = hlsl_bytes(&source, HLSL_CAP, crate::depth::spawned);
+        crate::tests::trace(&format!(
+            "fxc probe child: {spec}: {}",
+            traced(&hlsl.to_string())
+        ));
         let gpu = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
             .expect("a GPU of its own")
             .reading_at_most(Depth::at_most(16_000).expect("a depth"))
             .reading_broad_at_most(crate::Breadth::MOST);
         crate::tests::trace(&format!("fxc probe child: {spec} on {}", gpu.adapter()));
-        let compiled = crate::Kernel::new(&gpu, &probe_source(construct, count), "main")
-            .and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop));
-        let said = match compiled {
-            Ok(()) => "ok".to_owned(),
-            Err(error) => format!(
-                "refused: {}",
-                error
-                    .to_string()
-                    .replace('\n', " | ")
-                    .chars()
-                    .take(400)
-                    .collect::<String>()
-            ),
+        let said = if let Hlsl::Past(cap) = hlsl {
+            format!(
+                "not compiled: its HLSL text passes {cap} bytes, which wgpu-hal writes whole \
+                 before FXC reads it"
+            )
+        } else {
+            crate::tests::trace(&format!("fxc probe child: {spec}: compile begins"));
+            let made = crate::Kernel::new(&gpu, &source, "main");
+            crate::tests::trace(&format!(
+                "fxc probe child: {spec}: compile ends, {}",
+                if made.is_ok() { "compiled" } else { "refused" }
+            ));
+            match made.and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop)) {
+                Ok(()) => "ok".to_owned(),
+                // The harness's own budget, before FXC: no refusal of the device to bisect.
+                Err(error @ crate::RunError::TranslationTooLarge { .. }) => {
+                    format!("not compiled: {}", traced(&error.to_string()))
+                }
+                Err(error) => format!("refused: {}", traced(&error.to_string())),
+            }
         };
         let mut stdout = std::io::stdout();
         drop(std::io::Write::write_all(
@@ -1189,8 +1478,17 @@ fn probes_what_fxc_compiles() {
     }
     crate::tests::trace(&format!("fxc probe on {}", gpu.adapter()));
     drop(gpu);
+    // Every wait on a child is counted against `PROBE_BUDGET`; once it is spent, no child
+    // starts, and every construct not probed in full is named.
+    let mut spent = core::time::Duration::ZERO;
+    let mut unprobed: Vec<String> = Vec::new();
     for (construct, most) in PROBED {
-        let at_most = probe_once(construct, most);
+        let Some(limit) = next_wait(spent, PROBE_BUDGET) else {
+            unprobed.push(format!("{construct} (not started)"));
+            continue;
+        };
+        let (at_most, waited) = probe_once(construct, most, limit);
+        spent = spent.saturating_add(waited);
         crate::tests::trace(&format!("fxc probe: {construct} {most}: {at_most}"));
         assert!(
             !at_most.starts_with("no result"),
@@ -1203,10 +1501,27 @@ fn probes_what_fxc_compiles() {
             ));
             continue;
         }
+        if !at_most.starts_with("refused") {
+            // Neither compiled nor refused by the device (an abort, a time past the child's
+            // limit, a text past the cap): bisecting would read it as FXC's refusal.
+            crate::tests::trace(&format!("fxc probe: {construct}: not bisected: {at_most}"));
+            if limit < CHILD_LIMIT && at_most.starts_with("past") {
+                unprobed.push(format!("{construct} (cut short by the budget)"));
+            }
+            continue;
+        }
         let (mut good, mut bad) = (0_usize, most);
+        // The count and outcome that ended the bisection otherwise than as compiled or refused.
+        let mut stopped = None;
         while bad.saturating_sub(good) > 1 {
             let middle = good.midpoint(bad);
-            let outcome = probe_once(construct, middle);
+            let Some(step_limit) = next_wait(spent, PROBE_BUDGET) else {
+                unprobed.push(format!("{construct} (bisected between {good} and {bad})"));
+                stopped = Some((middle, "not probed: the probe's budget is spent".to_owned()));
+                break;
+            };
+            let (outcome, step_waited) = probe_once(construct, middle, step_limit);
+            spent = spent.saturating_add(step_waited);
             crate::tests::trace(&format!("fxc probe: {construct} {middle}: {outcome}"));
             assert!(
                 !outcome.starts_with("no result"),
@@ -1214,13 +1529,78 @@ fn probes_what_fxc_compiles() {
             );
             if outcome.starts_with("ok") {
                 good = middle;
-            } else {
+            } else if outcome.starts_with("refused") {
                 bad = middle;
+            } else {
+                stopped = Some((middle, outcome));
+                break;
             }
         }
+        let line = stopped.map_or_else(
+            || {
+                format!(
+                    "fxc probe: {construct}: at most {good} of {most} ({} levels)",
+                    levels_of(&probe_source(construct, good.max(1)))
+                )
+            },
+            |(middle, outcome)| {
+                format!("fxc probe: {construct}: bisection stopped at {middle}: {outcome}")
+            },
+        );
+        crate::tests::trace(&line);
+    }
+    crate::tests::trace(&format!(
+        "fxc probe: waited {} s of a budget of {} s",
+        spent.as_secs(),
+        PROBE_BUDGET.as_secs()
+    ));
+    if !unprobed.is_empty() {
         crate::tests::trace(&format!(
-            "fxc probe: {construct}: at most {good} of {most} ({} levels)",
-            levels_of(&probe_source(construct, good.max(1)))
+            "fxc probe: not probed in full: {}",
+            unprobed.join(", ")
         ));
     }
+}
+
+#[test]
+fn waits_for_each_child_within_the_probe_s_budget_and_the_windows_job() {
+    // The budget is half the Windows job's limit, and a child's wait never passes what is left
+    // of it, so the probe's waits end before the job does. Literals, in seconds.
+    let seconds = core::time::Duration::from_secs;
+    assert_eq!(
+        WINDOWS_JOB,
+        seconds(5_400),
+        "the job's `timeout-minutes: 90`, in seconds"
+    );
+    assert_eq!(
+        PROBE_BUDGET.saturating_mul(2),
+        WINDOWS_JOB,
+        "half the job's limit"
+    );
+    assert_eq!(
+        next_wait(seconds(0), seconds(2_700)),
+        Some(seconds(1_200)),
+        "a child's limit"
+    );
+    assert_eq!(
+        next_wait(seconds(2_000), seconds(2_700)),
+        Some(seconds(700)),
+        "the rest"
+    );
+    assert_eq!(
+        next_wait(seconds(2_699), seconds(2_700)),
+        Some(seconds(1)),
+        "a second left"
+    );
+    assert_eq!(next_wait(seconds(2_700), seconds(2_700)), None, "spent");
+    assert_eq!(
+        next_wait(seconds(3_000), seconds(2_700)),
+        None,
+        "spent past it"
+    );
+    assert_eq!(
+        traced(&format!("a\nb{}", "c".repeat(500))),
+        format!("a | b{}", "c".repeat(395)),
+        "on one line, cut at 400 characters"
+    );
 }
