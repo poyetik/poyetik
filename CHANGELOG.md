@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `spec/limited-keep-vectors.json`, the recipe of the oracle's keep tables and of the rise's frames at every rate of the test matrix, computed in decimal at 60 significant digits by the generator it embeds; the oracle's `limited.test.ts` and `audio-testkit`'s twin of the plans hold their tables to it bit for bit, and their margins to the nearest integer frame as the recipe computes them.
+
 ### Fixed
 
 - The docs of the bitwise equalities of `Change`, `Node` and `Patch` state their one direction: two values are equal only when every field is, a float by its bits, so two equal values render the same bits, while two that render the same bits may still be unequal (two boxes of different ids). A NaN equals itself, two NaNs of different payloads do not, and `Patch` compares its boxes through `Node`'s equality; 0.38.0's Breaking entry said "equal exactly when they render the same bits" and did not name `Patch`.

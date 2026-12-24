@@ -1,0 +1,120 @@
+{
+ "command": "python3 -I gen_limited_keeps.py conformance/test-matrix.json > spec/limited-keep-vectors.json, gen_limited_keeps.py being the generator below",
+ "python": "3.14.2",
+ "prec": 60,
+ "generator": "# Writes spec/limited-keep-vectors.json: at each rate of conformance/test-matrix.json, the\n# release keeps, the slow stage's stall, the frames each release stage takes from an onset of\n# 1e-3 over a steady need of 0 (an error of 1e-9, 84 frames settled, a lookahead of 72 frames)\n# and the frames of the slow stage's rise within its share, each computed in decimal\n# arithmetic of 60 digits (Python's decimal module) and, for the keeps, rounded once to the\n# nearest binary64, as the oracle's limited.ts and audio-testkit's limited_plans derive them.\nimport decimal, json, math, platform, struct, sys\nfrom decimal import Decimal as D\n\ncontext = decimal.Context(prec=60, rounding=decimal.ROUND_HALF_EVEN)\ndecimal.setcontext(context)\nUNIT = D(2) ** -53\nRELEASE_MS = D(100)\nFAST_MS = RELEASE_MS * D(\"0.5\") + (RELEASE_MS / 10) * D(\"0.5\")\nLOOKAHEAD = 72\nAFTER = 43 * LOOKAHEAD * UNIT\nONSET, ERROR, SETTLED = D(1e-3), D(1e-9), 84\n\n\ndef bits(x):\n    return \"0x%016x\" % struct.unpack(\"<Q\", struct.pack(\"<d\", x))[0]\n\n\ndef keep(milliseconds, rate):\n    return (D(-1000) / (milliseconds * rate)).exp()\n\n\ndef up(x):\n    # The least integer at or above x, and how far x is from the nearest integer.\n    whole = int(x.to_integral_value(rounding=decimal.ROUND_CEILING))\n    return whole, abs(x - x.to_integral_value(rounding=decimal.ROUND_HALF_EVEN))\n\n\ndef row(rate):\n    rate = D(rate)\n    fast, slow = keep(FAST_MS, rate), keep(RELEASE_MS, rate)\n    stall = 2 * (rate / 10 + 1)\n    fast_frames, fast_gap = up(((ONSET + ERROR) / (ERROR - AFTER)).ln() / -(fast + 4 * UNIT).ln())\n    above = (ONSET + ERROR) * (1 - (slow - 4 * UNIT) ** SETTLED)\n    room = ERROR - AFTER - stall * UNIT\n    slow_frames, slow_gap = up((above / room).ln() / -(slow + 4 * UNIT).ln())\n    tau = rate / 10\n    share = 1 - 1 / (2 - 5 / tau - D(\"2.01\") * (1 - slow))\n    rise = ((1 - share).ln() / (slow - 4 * UNIT).ln())\n    rise_frames = int(rise.to_integral_value(rounding=decimal.ROUND_FLOOR))\n    return {\n        \"rate\": int(rate),\n        \"fast\": bits(float(fast)),\n        \"slow\": bits(float(slow)),\n        \"stall\": int(stall),\n        \"fast_frames\": fast_frames,\n        \"slow_frames\": slow_frames,\n        \"rise_frames\": rise_frames,\n        # How far each count's unrounded value lies from an integer, so that binary64's own\n        # rounding of the same sums cannot cross it.\n        \"nearest_integer\": [str(+fast_gap.quantize(D(\"1e-6\"))), str(+slow_gap.quantize(D(\"1e-6\"))), str(+(rise - rise_frames).quantize(D(\"1e-6\")))],\n    }\n\n\nrates = json.load(open(sys.argv[1]))[\"sample_rates\"]\ndoc = {\n    \"command\": \"python3 -I gen_limited_keeps.py conformance/test-matrix.json > spec/limited-keep-vectors.json, gen_limited_keeps.py being the generator below\",\n    \"python\": platform.python_version(),\n    \"prec\": context.prec,\n    \"generator\": open(sys.argv[0]).read(),\n    \"rates\": [row(rate) for rate in rates],\n}\njson.dump(doc, sys.stdout, indent=1)\nsys.stdout.write(\"\\n\")\n",
+ "rates": [
+  {
+   "rate": 8000,
+   "fast": "0x3fefed67285554a5",
+   "slow": "0x3feff5c4329d9dfd",
+   "stall": 1602,
+   "fast_frames": 6079,
+   "slow_frames": 9209,
+   "rise_frames": 551,
+   "nearest_integer": [
+    "0.023649",
+    "0.158145",
+    "0.005674"
+   ]
+  },
+  {
+   "rate": 11025,
+   "fast": "0x3feff28057f10e97",
+   "slow": "0x3feff892af084e87",
+   "stall": 2207,
+   "fast_frames": 8378,
+   "slow_frames": 12353,
+   "rise_frames": 760,
+   "nearest_integer": [
+    "0.410717",
+    "0.110450",
+    "0.684640"
+   ]
+  },
+  {
+   "rate": 16000,
+   "fast": "0x3feff6b239ec71ce",
+   "slow": "0x3feffae1b08408b9",
+   "stall": 3202,
+   "fast_frames": 12158,
+   "slow_frames": 17350,
+   "rise_frames": 1105,
+   "nearest_integer": [
+    "0.047299",
+    "0.014004",
+    "0.526959"
+   ]
+  },
+  {
+   "rate": 22050,
+   "fast": "0x3feff93f759b54e4",
+   "slow": "0x3feffc492054a407",
+   "stall": 4412,
+   "fast_frames": 16756,
+   "slow_frames": 23218,
+   "rise_frames": 1524,
+   "nearest_integer": [
+    "0.178566",
+    "0.028433",
+    "0.881973"
+   ]
+  },
+  {
+   "rate": 44100,
+   "fast": "0x3feffc9f8d318dde",
+   "slow": "0x3feffe24825da42b",
+   "stall": 8822,
+   "fast_frames": 33511,
+   "slow_frames": 43424,
+   "rise_frames": 3053,
+   "nearest_integer": [
+    "0.357132",
+    "0.125575",
+    "0.272787"
+   ]
+  },
+  {
+   "rate": 48000,
+   "fast": "0x3feffce5c650feb1",
+   "slow": "0x3feffe4b238b1a37",
+   "stall": 9602,
+   "fast_frames": 36474,
+   "slow_frames": 46861,
+   "rise_frames": 3323,
+   "nearest_integer": [
+    "0.141897",
+    "0.372754",
+    "0.600291"
+   ]
+  },
+  {
+   "rate": 96000,
+   "fast": "0x3feffe72d987fe01",
+   "slow": "0x3fefff258edbf98e",
+   "stall": 19202,
+   "fast_frames": 72948,
+   "slow_frames": 87120,
+   "rise_frames": 6650,
+   "nearest_integer": [
+    "0.283794",
+    "0.201415",
+    "0.707346"
+   ]
+  },
+  {
+   "rate": 384000,
+   "fast": "0x3fefff9cb493da2e",
+   "slow": "0x3fefffc9632b308c",
+   "stall": 76802,
+   "fast_frames": 291791,
+   "slow_frames": 295616,
+   "rise_frames": 26613,
+   "nearest_integer": [
+    "0.135172",
+    "0.047190",
+    "0.346586"
+   ]
+  }
+ ]
+}

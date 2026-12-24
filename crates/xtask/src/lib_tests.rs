@@ -735,16 +735,16 @@ pub(crate) const UNTRACKED_DATA: [(&str, &str); 3] = [
         "git ls-files -z --others --exclude-per-directory=.gitignore -- \
          bindings/visual-wasm/benchmarks/suite.ts conformance/visual/display.json \
          spec/benchmarks.md spec/gpu-time-baseline.txt spec/gpu-time-runs.txt \
-         spec/exp-ln-vectors.json spec/limited-settling-vectors.json conformance/ \
-         bindings/audio-wasm/ts/blocks.ts \
+         spec/exp-ln-vectors.json spec/limited-keep-vectors.json \
+         spec/limited-settling-vectors.json conformance/ bindings/audio-wasm/ts/blocks.ts \
          tooling/wgsl/wgsl-test/tests/data/safe-message-vectors.json \
          tooling/wgsl/wgsl-test/tests/data/test-matrix.json \
-         tooling/wgsl/wgsl-test/tests/fixtures/ .githooks/",
+         tooling/wgsl/wgsl-test/tests/fixtures/",
         "",
     ),
     (
-        "git ls-files -z --others --exclude-per-directory=.gitignore -- .github/workflows/quality.yml \
-         .github/workflows/windows-isolated.yml \
+        "git ls-files -z --others --exclude-per-directory=.gitignore -- .githooks/ \
+         .github/workflows/quality.yml .github/workflows/windows-isolated.yml \
          crates/xtask/tests/fixtures/apt/ spec/README.md *.npmrc *.pnpmfile.cjs *.pnpmfile.mjs",
         "",
     ),

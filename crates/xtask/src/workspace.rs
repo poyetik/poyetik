@@ -931,6 +931,7 @@ pub const RUST_CRATES: [RustCrate; 23] = [
         test_data: &[
             "spec/box-contract.md",
             "spec/exp-ln-vectors.json",
+            "spec/limited-keep-vectors.json",
             "spec/limited-settling-vectors.json",
             "spec/measurement-vectors.json",
         ],

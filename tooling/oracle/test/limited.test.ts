@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { RENDER_FORMATS, type RenderFormat } from "../src/format.ts";
 import type { ProtectedOutput } from "../src/inputs.ts";
@@ -50,6 +51,7 @@ import { MAX_FRAMES, measure, sineBounds } from "../src/measure.ts";
 import { cablesOf, ideal, type Sine } from "../src/signal.ts";
 import { limit } from "./limiter-model.ts";
 import { LOOKAHEADS } from "../src/settling.ts";
+import { inCheckout } from "@poyetik/config/checkout";
 import { testMatrix } from "@poyetik/config/matrix";
 
 /** The protected output of the oracle's cases: the standard detector, 1.5 ms. */
@@ -511,7 +513,8 @@ describe("the release at every rate of the test matrix", () => {
    * `exp(-10/rate)` (the release, 100 ms); the stall `2·(rate/10 + 1)` in units of 2^-53; and
    * the frames the fast and the slow stage take from an onset of 1e-3 over a steady need of 0,
    * an error of 1e-9, 84 frames settled and a lookahead of 72 frames, rounded up (each at least
-   * 0.014 of a frame from an integer, far beyond binary64's rounding of the same sums).
+   * 0.014 of a frame from an integer, far beyond binary64's rounding of the same sums); the
+   * recipe, `spec/limited-keep-vectors.json`, computes each, held below.
    */
   const AT: Readonly<Record<number, { readonly fast: number; readonly slow: number; readonly stall: number; readonly fastFrames: number; readonly slowFrames: number }>> = {
     8000: { fast: 0.997729853416463, slow: 0.9987507809245809, stall: 1602, fastFrames: 6079, slowFrames: 9209 },
@@ -524,8 +527,71 @@ describe("the release at every rate of the test matrix", () => {
     384_000: { fast: 0.9999526526360734, slow: 0.9999739586724146, stall: 76_802, fastFrames: 291_791, slowFrames: 295_616 },
   };
 
+  /**
+   * The frames of the slow stage's rise within its share at each rate,
+   * `floor(ln(1 - s) / ln(k_s))`, `s = 1 - 1/c`, `c = 2 - 5/τ - 2.01·(1 - k)`, `k = e^(-1/τ)`,
+   * `k_s = k - 4·2^-53`, `τ = rate/10`, computed apart in decimal arithmetic of 60 digits
+   * (`spec/limited-keep-vectors.json`, its recipe).
+   */
+  const RISE_FRAMES: Readonly<Record<number, number>> = { 8000: 551, 11_025: 760, 16_000: 1105, 22_050: 1524, 44_100: 3053, 48_000: 3323, 96_000: 6650, 384_000: 26_613 };
+
   test("holds a row of values computed apart for each rate of the matrix, and no other", () => {
     expect(Object.keys(AT).map(Number)).toStrictEqual(RATES);
+  });
+
+  /** The rows of `spec/limited-keep-vectors.json`, the recipe of the values above. */
+  const RECIPE: unknown = JSON.parse(readFileSync(inCheckout("spec/limited-keep-vectors.json", new URL(import.meta.url)), "utf8"));
+
+  /** A binary64 written as its bits, `0x` and sixteen hexadecimal digits. */
+  const fromBits = (written: unknown): number => {
+    if (typeof written !== "string" || !/^0x[0-9a-f]{16}$/u.test(written)) {
+      throw new TypeError(`not the bits of a binary64: ${JSON.stringify(written)}`);
+    }
+    const view = new DataView(new ArrayBuffer(8));
+    view.setBigUint64(0, BigInt(written));
+    return view.getFloat64(0);
+  };
+
+  test("holds the values above and the rise's frames to the recipe that computes them", () => {
+    if (typeof RECIPE !== "object" || RECIPE === null || !("rates" in RECIPE) || !Array.isArray(RECIPE.rates)) {
+      throw new TypeError("the recipe holds no rows");
+    }
+    const rows: unknown[] = RECIPE.rates;
+    const read = rows.map((row) => {
+      if (typeof row !== "object" || row === null || !("rate" in row) || !("fast" in row) || !("slow" in row) || !("stall" in row) || !("fast_frames" in row) || !("slow_frames" in row) || !("rise_frames" in row)) {
+        throw new TypeError(`a row lacks a value: ${JSON.stringify(row)}`);
+      }
+      return [Number(row.rate), { fast: fromBits(row.fast), slow: fromBits(row.slow), stall: Number(row.stall), fastFrames: Number(row.fast_frames), slowFrames: Number(row.slow_frames), riseFrames: Number(row.rise_frames) }] as const;
+    });
+    expect(read.map(([rate]) => rate)).toStrictEqual(RATES);
+    for (const [rate, values] of read) {
+      const at = AT[rate];
+      expect({ ...values }, `${String(rate)} Hz`).toStrictEqual({ ...at, riseFrames: RISE_FRAMES[rate] });
+    }
+  });
+
+  test("lies, at its closest, 0.0057 of a frame above a whole frame for the rise, at 8 kHz, as the recipe gives it", () => {
+    if (typeof RECIPE !== "object" || RECIPE === null || !("rates" in RECIPE) || !Array.isArray(RECIPE.rates)) {
+      throw new TypeError("the recipe holds no rows");
+    }
+    const rows: unknown[] = RECIPE.rates;
+    const rise = rows.map((row) => {
+      if (typeof row !== "object" || row === null || !("rate" in row) || !("nearest_integer" in row) || !Array.isArray(row.nearest_integer)) {
+        throw new TypeError(`a row lacks its distances: ${JSON.stringify(row)}`);
+      }
+      const distances: unknown[] = row.nearest_integer;
+      return [Number(row.rate), Number(distances[2])] as const;
+    });
+    const closest = rise.reduce((best, each) => (each[1] < best[1] ? each : best));
+    expect(closest[0]).toBe(8000);
+    expect(closest[1].toFixed(4)).toBe("0.0057");
+  });
+
+  test("refuses a recipe's binary64 written in another form", () => {
+    expect(fromBits("0x3ff0000000000000")).toBe(1);
+    for (const written of ["0x3FF0000000000000", "0x3ff000000000000", "3ff0000000000000", 1]) {
+      expect(() => fromBits(written)).toThrow(new TypeError(`not the bits of a binary64: ${JSON.stringify(written)}`));
+    }
   });
 
   /** Each row with its rate, the rows the test above holds to the matrix's rates. */
@@ -564,10 +630,9 @@ describe("the release at every rate of the test matrix", () => {
     // floor(ln(1 - s) / ln(k_s)) with s = 1 - 1/c, c = 2 - 5/τ - 2.01·(1 - k), k = e^(-1/τ),
     // k_s = k - 4·2^-53 and τ = rate/10, computed apart in decimal arithmetic of 60 digits;
     // the closest to a whole frame, 8 kHz, is 0.0057 of a frame above it.
-    const frames: Record<number, number> = { 8000: 551, 11_025: 760, 16_000: 1105, 22_050: 1524, 44_100: 3053, 48_000: 3323, 96_000: 6650, 384_000: 26_613 };
-    expect(Object.keys(frames).map(Number)).toStrictEqual(RATES);
+    expect(Object.keys(RISE_FRAMES).map(Number)).toStrictEqual(RATES);
     for (const rate of RATES) {
-      expect(riseFrames(rate), `${String(rate)} Hz`).toBe(frames[rate]);
+      expect(riseFrames(rate), `${String(rate)} Hz`).toBe(RISE_FRAMES[rate]);
     }
   });
 

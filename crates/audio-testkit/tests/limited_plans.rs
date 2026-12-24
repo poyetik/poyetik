@@ -62,6 +62,9 @@ mod tests {
 
     /// The shared vectors: the oracle's plans of sines through the limiter.
     const VECTORS: &str = include_str!("../../../spec/limited-settling-vectors.json");
+    /// The recipe of [`AT_EVERY_RATE`]'s values, computed once in decimal arithmetic of 60
+    /// digits, its generator recorded in the file.
+    const RECIPE: &str = include_str!("../../../spec/limited-keep-vectors.json");
 
     /// The interpolator of ITU-R BS.1770-4, Annex 2, as the standard prints it: twelve rows
     /// of the four phases.
@@ -1769,6 +1772,80 @@ mod tests {
         assert!(matches!(derived, Derived::Refused("not-measurable", None)));
         assert_eq!(start_of(&Derived::Refused("no-margin", None)), None);
     }
+
+    /// The binary64 `written` as its bits, `0x` and sixteen lowercase hexadecimal digits.
+    fn from_bits(written: &str) -> Option<f64> {
+        let digits = written.strip_prefix("0x")?;
+        (digits.len() == 16
+            && digits
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
+        .then(|| u64::from_str_radix(digits, 16).ok().map(f64::from_bits))
+        .flatten()
+    }
+
+    #[test]
+    fn reads_a_recipe_s_binary64_only_in_its_one_form() {
+        assert_eq!(
+            from_bits("0x3ff0000000000000").map(f64::to_bits),
+            Some(1.0_f64.to_bits())
+        );
+        for written in [
+            "0x3FF0000000000000",
+            "0x3ff000000000000",
+            "3ff0000000000000",
+            "0x3ff00000000000000",
+            "0x+ff0000000000000",
+        ] {
+            assert_eq!(from_bits(written), None, "{written}");
+        }
+    }
+
+    #[test]
+    fn holds_the_values_at_every_rate_to_the_recipe_that_computes_them() {
+        let recipe: Value = serde_json::from_str(RECIPE).expect("the recipe reads");
+        assert_eq!(
+            recipe["prec"].as_u64(),
+            Some(60_u64),
+            "decimal arithmetic of 60 digits"
+        );
+        let rows = recipe["rates"].as_array().expect("a list of rows");
+        assert_eq!(rows.len(), AT_EVERY_RATE.len(), "a row per rate");
+        for (row, (hz, fast, slow, stall, fast_frames, slow_frames)) in
+            rows.iter().zip(AT_EVERY_RATE)
+        {
+            let bits = |key: &str| from_bits(row[key].as_str().expect("bits")).map(f64::to_bits);
+            let count = |key: &str| row[key].as_u64().expect("a count");
+            assert_eq!(row["rate"].as_u64(), Some(u64::from(hz)), "the rate");
+            assert_eq!(
+                (bits("fast"), bits("slow")),
+                (Some(fast.to_bits()), Some(slow.to_bits())),
+                "{hz} Hz: the keeps"
+            );
+            for (key, value) in [
+                ("stall", stall),
+                ("fast_frames", fast_frames),
+                ("slow_frames", slow_frames),
+            ] {
+                assert_eq!(count(key).to_string(), value.to_string(), "{hz} Hz: {key}");
+            }
+            // The comment above states each count at least 0.014 of a frame from an integer:
+            // the recipe's distances of the two stages' unrounded frames, in millionths.
+            let gaps = row["nearest_integer"].as_array().expect("the distances");
+            for (gap, stage) in gaps.iter().zip(["fast", "slow"]) {
+                let millionths = gap
+                    .as_str()
+                    .and_then(|text| text.strip_prefix("0."))
+                    .and_then(|digits| digits.parse::<u32>().ok())
+                    .expect("a distance below 1, in millionths");
+                assert!(
+                    millionths >= 14_000,
+                    "{hz} Hz: the {stage} stage's frames lie {millionths} millionths of a frame from an integer"
+                );
+            }
+        }
+    }
+
     #[test]
     fn refuses_an_infinite_error_with_an_infinite_excess_too() {
         // Light review of catch-up run 10, finding L1-3: an infinite error passed the domain,
@@ -1820,7 +1897,9 @@ mod tests {
     /// the keeps `exp(-1000/(55·rate))` and `exp(-10/rate)`, the stall `2·(rate/10 + 1)` in
     /// units of 2^-53, and the frames the fast and the slow stage take from an onset of 1e-3
     /// over a steady need of 0, an error of 1e-9, 84 frames settled and a lookahead of 72
-    /// frames, rounded up (each at least 0.014 of a frame from an integer).
+    /// frames, rounded up (each at least 0.014 of a frame from an integer); the recipe,
+    /// `spec/limited-keep-vectors.json`, computes each, held by
+    /// [`holds_the_values_at_every_rate_to_the_recipe_that_computes_them`].
     const AT_EVERY_RATE: [(u32, f64, f64, f64, f64, f64); 8] = [
         (
             8000,

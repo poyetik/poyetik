@@ -1976,7 +1976,7 @@
         },
         {
           "title": "Commit the recipe of the oracle's 60-digit decimal values (the keep tables and riseFrames): a script naming its tool and version, cited by the docs that state the values, as the exp and ln vectors' recipe is, and a test that the docs' values equal the script's",
-          "done": false
+          "done": true
         },
         {
           "title": "Hold the spec's per-rate rest seconds and leads by a test that reads both spec lines and recomputes each figure from its frame literals, refusing a spec that states another; red first against a planted wrong figure",

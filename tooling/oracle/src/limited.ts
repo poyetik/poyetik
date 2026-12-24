@@ -344,7 +344,8 @@ export function riseShare(rate: number): number {
  * The most frames the slow stage may rise for at `rate` and stay within {@link riseShare}:
  * the largest `T` with `1 - k_s^T` at most the share, `k_s` {@link slowKeep}, as a whole
  * count, so that its edge is exact (`limited.test.ts` holds it at every rate of the test
- * matrix, computed apart in decimal arithmetic).
+ * matrix, computed apart in decimal arithmetic by the recipe `spec/limited-keep-vectors.json`
+ * records).
  */
 export function riseFrames(rate: number): number {
   return Math.floor(Math.log(1 - riseShare(rate)) / Math.log(slowKeep(rate)));
