@@ -1603,16 +1603,28 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "the release takes an error above")]
-    fn refuses_an_error_at_the_slow_stage_s_stall_and_what_the_stages_leave_after_them() {
-        // The edge at 48 kHz and 72 frames: ρ' + σ + t, 15,797 units of 2^-53.
+    fn refuses_an_error_at_below_and_not_a_number_of_the_release_s_edge_each_message_whole() {
+        // The edge at 48 kHz and 72 frames: ρ' + σ + t, 15,797 units of 2^-53, asserted apart.
+        let at = (48_000.0_f64, 84.0_f64, 72.0_f64);
         let edge = 15_797.0_f64 * UNIT;
-        let _frames = released(
-            1.0_f64,
-            0.0_f64,
-            edge,
-            (48_000.0_f64, 84.0_f64, 72.0_f64),
-            0.0_f64,
+        assert_eq!(release_edge(at.0, at.2).to_bits(), edge.to_bits());
+        let below = f64::from_bits(edge.to_bits() - 1);
+        // Each error with the largest excess its message names: the error less the edge, 0 at
+        // the edge, one ulp of the edge below it, NaN for NaN.
+        for (error, largest) in [(edge, 0.0_f64), (below, below - edge), (f64::NAN, f64::NAN)] {
+            assert_eq!(
+                panic_message(|| released(1.0_f64, 0.0_f64, error, at, 0.0_f64)),
+                Some(format!(
+                    "the release takes an error above {edge} and a held excess from 0 to {largest}: got {error} and 0"
+                )),
+                "the error {error}"
+            );
+        }
+        // One ulp above the edge, the error is in its domain: a release, not a refusal.
+        let above = f64::from_bits(edge.to_bits() + 1);
+        assert_eq!(
+            panic_message(|| released(1.0_f64, 0.0_f64, above, at, 0.0_f64)),
+            None
         );
     }
 
@@ -1642,14 +1654,26 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "the release takes an error above")]
-    fn refuses_a_held_excess_above_its_largest() {
-        let _return = slow_return(
-            1.0_f64,
-            0.0_f64,
-            1e-3_f64,
-            (48_000.0_f64, 84.0_f64, 72.0_f64),
-            1e-3_f64,
+    fn refuses_a_held_excess_above_its_largest_and_below_0_each_message_whole() {
+        let at = (48_000.0_f64, 84.0_f64, 72.0_f64);
+        let edge = 15_797.0_f64 * UNIT;
+        let largest = 1e-3_f64 - edge;
+        // Above the largest, one ulp above it, and the least below 0, the negative subnormal next
+        // to -0.
+        let below_zero = f64::from_bits((-0.0_f64).to_bits() + 1);
+        assert!(below_zero < 0.0_f64);
+        for excess in [1e-3_f64, f64::from_bits(largest.to_bits() + 1), below_zero] {
+            assert_eq!(
+                panic_message(|| slow_return(1.0_f64, 0.0_f64, 1e-3_f64, at, excess)),
+                Some(format!(
+                    "the release takes an error above {edge} and a held excess from 0 to {largest}: got 0.001 and {excess}"
+                )),
+                "the excess {excess}"
+            );
+        }
+        assert_eq!(
+            panic_message(|| slow_return(1.0_f64, 0.0_f64, 1e-3_f64, at, largest)),
+            None
         );
     }
 
