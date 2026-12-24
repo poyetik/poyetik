@@ -1088,23 +1088,21 @@ fn probe_once(construct: &str, count: usize) -> String {
         .expect("the slot");
     if let Some(text) = taken.take() {
         let status = child.wait().expect("its status");
-        text.lines()
-            .find_map(|line| line.strip_prefix("FXC-RESULT "))
-            .map_or_else(
-                || {
-                    // A child that ended well without a result ran no probe: what it printed,
-                    // so that the run says why, and the parent fails instead of reading a
-                    // refusal into it.
-                    let said: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
-                    let tail = said.get(said.len().saturating_sub(4)..).unwrap_or_default();
-                    if status.success() {
-                        format!("no result: {}", tail.join(" | "))
-                    } else {
-                        format!("ended: {status}")
-                    }
-                },
-                str::to_owned,
-            )
+        probe_result(&text).map_or_else(
+            || {
+                // A child that ended well without a result ran no probe: what it printed,
+                // so that the run says why, and the parent fails instead of reading a
+                // refusal into it.
+                let said: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+                let tail = said.get(said.len().saturating_sub(4)..).unwrap_or_default();
+                if status.success() {
+                    format!("no result: {}", tail.join(" | "))
+                } else {
+                    format!("ended: {status}")
+                }
+            },
+            str::to_owned,
+        )
     } else {
         drop(child.kill());
         drop(child.wait());
@@ -1130,6 +1128,27 @@ fn levels_of(source: &str) -> u32 {
         }
     }
     low
+}
+
+/// What a child of the FXC probe said of its source: the text after the first
+/// `FXC-RESULT ` of its output, which libtest may print on the line it opened with the test's
+/// name (`test … ... FXC-RESULT ok`), so the marker is found anywhere in a line.
+fn probe_result(text: &str) -> Option<&str> {
+    text.lines()
+        .find_map(|line| line.split_once("FXC-RESULT ").map(|(_, said)| said))
+}
+
+#[test]
+fn reads_the_probe_s_result_where_libtest_prints_it() {
+    // The line DirectX 12's run on WARP printed (run 51337465983), and the line alone.
+    let run =
+        "running 1 test\ntest validation::tests::probes_what_fxc_compiles ... FXC-RESULT ok\nok\n";
+    assert_eq!(probe_result(run), Some("ok"));
+    assert_eq!(
+        probe_result("FXC-RESULT refused: X4601\n"),
+        Some("refused: X4601")
+    );
+    assert_eq!(probe_result("running 1 test\nok\n"), None);
 }
 
 #[test]
