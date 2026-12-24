@@ -9,7 +9,8 @@ use crate::host::Raw as _;
 use crate::{Binary64, Declared, PortKind, PortSpec};
 
 /// An event a box received in a block: at a frame of the block, on one of its inlets. Two are
-/// equal when every field is, the value by its bits ([`crate::Change`]'s identity rule).
+/// equal when every field is, the value by its bits, as [`crate::Change`]'s are
+/// (`float_equality_gate` of xtask).
 #[derive(Debug, Clone, Copy)]
 pub struct Arrival {
     /// Its frame, counted from the block's first, within [`crate::MAX_ENGINE_BLOCK`] on every

@@ -585,7 +585,8 @@ fn starts_every_outbox_on_a_fresh_ledger() {
 
 #[test]
 fn tells_events_apart_by_the_bits_of_their_values() {
-    // The project's identity rule: a zero's sign counts, and a NaN equals itself by its bits.
+    // By its bits (`float_equality_gate` of xtask): a zero's sign counts, and a NaN equals
+    // itself.
     let zero = Arrival::at(3, 1, Binary64::new(0.0));
     let negative_zero = Arrival::at(3, 1, Binary64::new(-0.0));
     let nan = Arrival::at(3, 1, Binary64::new(f64::NAN));

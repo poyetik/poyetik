@@ -950,7 +950,8 @@ fn reserves_each_room_it_is_asked_before_the_plan_runs() {
 
 #[test]
 fn tells_host_events_apart_by_the_bits_of_their_values() {
-    // The project's identity rule, as for a change: a zero's sign counts, a NaN equals itself.
+    // By its bits, as a change is (`float_equality_gate` of xtask): a zero's sign counts, a NaN
+    // equals itself.
     let event = |value: f64| crate::HostEvent::at(5, crate::NodeId(1), 0, Binary64::new(value));
     assert_ne!(event(0.0_f64), event(-0.0_f64), "a zero by its sign");
     assert_eq!(event(f64::NAN), event(f64::NAN), "a NaN by its bits");
@@ -958,7 +959,8 @@ fn tells_host_events_apart_by_the_bits_of_their_values() {
 
 #[test]
 fn tells_parameter_events_apart_by_the_bits_of_their_values() {
-    // The project's identity rule, as for a change: a zero's sign counts, a NaN equals itself.
+    // By its bits, as a change is (`float_equality_gate` of xtask): a zero's sign counts, a NaN
+    // equals itself.
     let event = |value: f64| crate::drive::ParamEvent {
         place: 0,
         deferred: false,
