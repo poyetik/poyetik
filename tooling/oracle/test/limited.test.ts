@@ -38,6 +38,7 @@ import {
   releaseRemainder,
   released,
   riseFrames,
+  riseShare,
   slowFallKeep,
   slowKeep,
   slowStall,
@@ -606,6 +607,12 @@ describe("the release at every rate of the test matrix", () => {
     expect(slowStall(rate)).toBe(at.stall * 2 ** -53);
   });
 
+  /** The share the slow stage's rise is derived within, `1 - 1/c`, `c = 2 - 5/τ - 2.01·(1 - k)`, `k = e^(-1/τ)`, for a release of `tau` frames: computed here from that formula, apart from the oracle. */
+  const derivedShare = (tau: number): number => 1 - 1 / (2 - 5 / tau - 2.01 * (1 - Math.exp(-1 / tau)));
+
+  /** The share of the need a stage of keep `kept` reaches from zero in `frames` frames, `1 - kept^frames`. */
+  const reachedBy = (kept: number, frames: number): number => 1 - kept ** frames;
+
   test("rises within the slow stage's derived share at every rate, detector and lookahead the plans take", () => {
     // The slow stage reaches at most 1 - k_s^T1 of the onset's need by T1 = T + L (taps 12,
     // 32 and 128; L the lookahead's frames, halves up, at least one). Its rise is derived
@@ -614,17 +621,132 @@ describe("the release at every rate of the test matrix", () => {
     // The control: the largest share is 8 kHz, mastering, 5 ms, 1 - e^(-168/800) computed apart.
     let largest = 0;
     for (const rate of RATES) {
-      const frames = (100 * rate) / 1000;
-      const share = 1 - 1 / (2 - 5 / frames - 2.01 * (1 - Math.exp(-1 / frames)));
+      const share = derivedShare(rate / 10);
       for (const taps of [12, 32, 128]) {
         for (const lookahead of LOOKAHEADS) {
-          const reached = 1 - slowKeep(rate) ** (taps + Math.max(1, Math.floor((lookahead * rate) / 1000 + 0.5)));
+          const reached = reachedBy(slowKeep(rate), taps + Math.max(1, Math.floor((lookahead * rate) / 1000 + 0.5)));
           expect(reached, `${String(rate)} Hz, ${String(taps)} taps, ${String(lookahead)} ms`).toBeLessThanOrEqual(share);
           largest = Math.max(largest, reached);
         }
       }
     }
     expect(largest).toBeCloseTo(0.189_415_754_029_812_92, 10);
+  });
+
+  /** `x`, a finite binary64 of 0 or more, as an exact integer count of 2^-1074. */
+  const exact = (x: number): bigint => {
+    const bits = new DataView(new ArrayBuffer(8));
+    bits.setFloat64(0, x);
+    const raw = bits.getBigUint64(0);
+    const exponent = Number(raw >> 52n);
+    const mantissa = raw & ((1n << 52n) - 1n);
+    return exponent === 0 ? mantissa : (mantissa | (1n << 52n)) << BigInt(exponent - 1);
+  };
+
+  test("counts binary64 values exactly in units of 2^-1074", () => {
+    expect(exact(0)).toBe(0n);
+    expect(exact(2 ** -1074)).toBe(1n);
+    expect(exact(2 ** -1022)).toBe(1n << 52n);
+    expect(exact(1)).toBe(1n << 1074n);
+    expect(exact(0.75)).toBe(3n << 1072n);
+  });
+
+  /**
+   * The engine's approach in its strict build, planted in binary64: `step = 1 - k` (exact,
+   * Sterbenz), the gap `h - s` and its product by the step each rounded to the nearest, and
+   * the sum with the stage rounded to the nearest (`slowKeep`'s derivation).
+   */
+  const approached = (stage: number, need: number, kept: number): number => stage + (1 - kept) * (need - stage);
+
+  /**
+   * Whether the gap to `need` after one step from `stage` at the engine's keep `kept` is at
+   * least `bound` times the gap before, compared exactly.
+   */
+  const shrinksWithin = (stage: number, need: number, kept: number, bound: number): boolean =>
+    (exact(need) - exact(approached(stage, need, kept))) * (1n << 1074n) >= exact(bound) * (exact(need) - exact(stage));
+
+  /** Whether `stage` is at most `share` of `need`, compared exactly (the product is not rounded). */
+  const withinShare = (stage: number, need: number, share: number): boolean => exact(stage) * (1n << 1074n) <= exact(share) * exact(need);
+
+  /**
+   * `stage`, or the largest binary64 below it that is within `share` of `need`: the grid's
+   * products and quotients round, and a rounding up can leave a stage one unit above the share.
+   */
+  const intoShare = (stage: number, need: number, share: number): number => {
+    const view = new DataView(new ArrayBuffer(8));
+    view.setFloat64(0, stage);
+    while (!withinShare(view.getFloat64(0), need, share)) {
+      view.setBigUint64(0, view.getBigUint64(0) - 1n);
+    }
+    return view.getFloat64(0);
+  };
+
+  test.each(ROWS)("at %i Hz, the engine's approach planted in binary64 shrinks the gap by at least the slow keep while the stage is within its share", (rate) => {
+    // The engine's keep and the oracle's are binary64 values of [1/2, 1), multiples of 2^-53,
+    // within 2u + 5u/τ < 3u of each other (fastKeep's derivation, τ ≥ 800): the engine's is
+    // one of the oracle's keep and its two neighbors on each side. Each is planted, at needs
+    // in three binades, at stages from 0 to the share in 4,096 steps and at the share itself,
+    // each the largest binary64 at or below its point of the grid within the share.
+    const share = riseShare(rate);
+    const oracle = keep(RELEASE_MS, rate);
+    const bound = slowKeep(rate);
+    let checked = 0;
+    for (const shift of [-2, -1, 0, 1, 2]) {
+      const kept = oracle + shift * 2 ** -53;
+      for (const need of [1, 0.75, 1.3 * 2 ** -10]) {
+        const stages = [...Array.from({ length: 4097 }, (_entry, j) => (need * share * j) / 4096), need * share].map((stage) => intoShare(stage, need, share));
+        // The control: the last stage is the share itself, the largest binary64 within it.
+        const top = stages.at(-1) ?? 0;
+        const above = new DataView(new ArrayBuffer(8));
+        above.setFloat64(0, top);
+        above.setBigUint64(0, above.getBigUint64(0) + 1n);
+        expect(withinShare(above.getFloat64(0), need, share), `${String(rate)} Hz, need ${String(need)}: above the share`).toBe(false);
+        for (const stage of stages) {
+          expect(shrinksWithin(stage, need, kept, bound), `${String(rate)} Hz, keep ${String(shift)}u, need ${String(need)}, stage ${String(stage)}`).toBe(true);
+          checked += 1;
+        }
+      }
+    }
+    // The control: every planted case was compared.
+    expect(checked).toBe(5 * 3 * 4098);
+  });
+
+  /**
+   * Whether some stage between `share` of `need` and `need` itself, on a grid closing on it by
+   * halving the gap from 2^-1 to 2^-52 of it, shrinks the gap by less than `bound` at `kept`.
+   */
+  const failsBeyond = (share: number, kept: number, bound: number): boolean =>
+    Array.from({ length: 52 }, (_entry, halvings) => 1 - (1 - share) * 2 ** -(halvings + 1)).some((stage) => stage > share && !shrinksWithin(stage, 1, kept, bound));
+
+  test.each(ROWS)("at %i Hz, the law refuses some stage beyond the share, so that it holds the share itself", (rate) => {
+    // Near the need the sum's absolute rounding, u·s', is no longer small beside the gap: the
+    // derivation's precondition fails, and the planted approach shows it.
+    expect(failsBeyond(riseShare(rate), keep(RELEASE_MS, rate), slowKeep(rate))).toBe(true);
+  });
+
+  test("refuses, in the comparison the law makes, a gap that shrank by more than the slow keep", () => {
+    // From a stage of 0 toward a need of 1, every step is exact: the gap after is the keep
+    // itself. The oracle's keep shrinks it within the bound k - 4u; a keep 8u below it shrinks
+    // it faster than the bound, which the comparison must see.
+    const rate = 48_000;
+    const kept = keep(RELEASE_MS, rate) - 8 * 2 ** -53;
+    expect(shrinksWithin(0, 1, kept, slowKeep(rate))).toBe(false);
+    expect(shrinksWithin(0, 1, keep(RELEASE_MS, rate), slowKeep(rate))).toBe(true);
+  });
+
+  test("refuses the share's precondition for a slow stage at a 10 ms release, the cheat it catches", () => {
+    // At 8 kHz a 10 ms release keeps e^(-1/80) a frame: over the 168 frames of the tightest
+    // case (mastering, 5 ms), 1 - (k - 4u)^168, about 1 - e^(-2.1) = 0.878 (computed apart),
+    // far above the share of the default release, about 0.498: the precondition bites
+    // outside the release it was derived for.
+    // The row goes through the law's own check, reached against the derived share: the
+    // default release passes it at those frames, the 10 ms release fails it.
+    const reached = reachedBy(keep(10, 8000) - 4 * 2 ** -53, 168);
+    expect(reached).toBeCloseTo(0.877_543_571_747_018, 10);
+    expect(reached).toBeGreaterThan(derivedShare(800));
+    expect(reachedBy(slowKeep(8000), 168)).toBeLessThanOrEqual(derivedShare(800));
+    expect(derivedShare(800)).toBeCloseTo(0.498, 3);
+    expect(riseShare(8000)).toBe(derivedShare(800));
   });
 
   test("counts the frames of the slow stage's rise within its share at every rate, as computed apart", () => {
