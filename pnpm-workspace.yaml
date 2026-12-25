@@ -63,14 +63,14 @@ overrides:
 # @types/node is the release line of the oldest Node version the packages support
 # (xtask's NODE_FLOOR, held by its tied versions gate).
 catalog:
-  "@axe-core/playwright": "^4.14.0"
-  "axe-core": "^4.14.0"
-  "@playwright/test": "^1.65.0"
+  "@axe-core/playwright": "^4.14.1"
+  "axe-core": "^4.14.1"
+  "@playwright/test": "^1.66.1"
   "@stryker-mutator/core": "^10.1.1"
   "@stryker-mutator/vitest-runner": "^10.1.1"
-  "@types/node": "~22.18.0"
-  "@vitest/coverage-v8": "^5.1.0"
-  "eslint": "^10.14.0"
-  "jsdom": "^31.0.0"
+  "@types/node": "~22.20.8"
+  "@vitest/coverage-v8": "^5.1.2"
+  "eslint": "^10.17.0"
+  "jsdom": "^31.3.0"
   "typescript": "~6.0.3"
-  "vitest": "^5.1.0"
+  "vitest": "^5.1.2"
