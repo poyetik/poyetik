@@ -118,7 +118,9 @@ pub fn arguments(raw: Vec<OsString>) -> Result<Vec<String>, CliError> {
 ///
 /// On Windows with `FILE_FLAG_BACKUP_SEMANTICS`, without which Windows opens no directory
 /// ("Access is denied"), so that a directory opens there as on Unix and is refused the same
-/// way, by its handle.
+/// way, by its handle. Every check lints the Windows lines, but only the Windows job runs
+/// them, whose failure does not fail the check until roadmap #53 step 5, and neither a
+/// mutation run nor the coverage reads them until roadmap #53 step 9.
 ///
 /// # Errors
 ///
