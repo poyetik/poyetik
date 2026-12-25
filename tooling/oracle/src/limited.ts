@@ -151,6 +151,17 @@ export function latency(output: ProtectedOutput, rate: number): number {
 }
 
 /**
+ * The response of `phase` at `omega` radians per frame, as {@link underRead} reads it: its
+ * gain, `|Σ c_k·e^(-iωk)|` (`Math.hypot` of the sums of the products in tap order), and its
+ * angle (`Math.atan2`), each rounding step counted by {@link responseError}.
+ */
+export function phaseResponse(phase: readonly number[], omega: number): readonly [number, number] {
+  const real = phase.reduce((sum, coefficient, tap) => sum + coefficient * Math.cos(omega * tap), 0);
+  const imaginary = phase.reduce((sum, coefficient, tap) => sum - coefficient * Math.sin(omega * tap), 0);
+  return [Math.hypot(real, imaginary), Math.atan2(imaginary, real)];
+}
+
+/**
  * `{ low, high }`: over a window holding a period of a sine of `omega` radians per frame, the
  * worst-case ratio of the largest estimate of the detector of `interpolator` to the sine's peak (`R`), and
  * the largest gain of its candidates (`G`). Each candidate is a sample of the interval
@@ -164,11 +175,7 @@ export function underRead(omega: number, interpolator: Interpolator): { readonly
     // The interval's ends, `delay` and `delay - 1` frames before the newest sample.
     [1, -delay * omega],
     [1, -(delay - 1) * omega],
-    ...interpolator.phases.map((phase): readonly [number, number] => {
-      const real = phase.reduce((sum, coefficient, tap) => sum + coefficient * Math.cos(omega * tap), 0);
-      const imaginary = phase.reduce((sum, coefficient, tap) => sum - coefficient * Math.sin(omega * tap), 0);
-      return [Math.hypot(real, imaginary), Math.atan2(imaginary, real)];
-    }),
+    ...interpolator.phases.map((phase) => phaseResponse(phase, omega)),
   ];
   // The phase each frame of one period adds, `ω·frame`: the candidates of a frame are the
   // interval's ends and the phases shifted by it, scanned as they are made, never stored

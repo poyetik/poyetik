@@ -45,8 +45,10 @@ import {
   spread,
   towardZero32,
   TREE_LEVELS,
+  phaseResponse,
   underRead,
   type Detector,
+  type Interpolator,
   type LimitedPlan,
 } from "../src/limited.ts";
 import { MAX_FRAMES, measure, sineBounds } from "../src/measure.ts";
@@ -632,6 +634,16 @@ describe("the release at every rate of the test matrix", () => {
   /** The share of the need a stage of keep `kept` reaches from zero in `frames` frames, `1 - kept^frames`. */
   const reachedBy = (kept: number, frames: number): number => 1 - kept ** frames;
 
+  /**
+   * How far {@link reachedBy} may lie from the recipe's decimal value of the same share, in its
+   * steps: the power `k^168`, a value p below 1, which V8 does not document as correctly
+   * rounded, taken as within two units of 2^-53 of the exact power (an estimate this test
+   * holds: a larger error fails it); `1 - p`, rounded once, 2^-54; and the recipe's decimal
+   * read as a binary64 (`Number`), 2^-54 at most for a share below 1. Three units of 2^-53 in
+   * all, compared at four.
+   */
+  const REACH_ERROR = 4 * 2 ** -53;
+
   test("rises within the slow stage's derived share at every rate, detector and lookahead the plans take", () => {
     // The slow stage reaches at most 1 - k_s^T1 of the onset's need by T1 = T + L (taps 12,
     // 32 and 128; L the lookahead's frames, halves up, at least one). Its rise is derived
@@ -650,11 +662,18 @@ describe("the release at every rate of the test matrix", () => {
         }
       }
     }
-    expect(largest).toBeCloseTo(recipeReached(RELEASE_MS), 10);
+    expect(Math.abs(largest - recipeReached(RELEASE_MS))).toBeLessThanOrEqual(REACH_ERROR);
   });
 
-  /** `x`, a finite binary64 of 0 or more, as an exact integer count of 2^-1074. */
+  /**
+   * `x`, a finite binary64 of 0 or more, as an exact integer count of 2^-1074.
+   * @throws {RangeError} When `x` is negative, not finite or not a number, whose sign or
+   * exponent bits the count would read as its own.
+   */
   const exact = (x: number): bigint => {
+    if (!(x >= 0 && Number.isFinite(x))) {
+      throw new RangeError(`not a finite binary64 of 0 or more: ${String(x)}`);
+    }
     const bits = new DataView(new ArrayBuffer(8));
     bits.setFloat64(0, x);
     const raw = bits.getBigUint64(0);
@@ -664,6 +683,9 @@ describe("the release at every rate of the test matrix", () => {
   };
 
   test("counts binary64 values exactly in units of 2^-1074", () => {
+    for (const refused of [-(2 ** -1074), -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => exact(refused)).toThrow(new RangeError(`not a finite binary64 of 0 or more: ${String(refused)}`));
+    }
     expect(exact(0)).toBe(0n);
     expect(exact(2 ** -1074)).toBe(1n);
     expect(exact(2 ** -1022)).toBe(1n << 52n);
@@ -690,15 +712,21 @@ describe("the release at every rate of the test matrix", () => {
 
   /**
    * `stage`, or the largest binary64 below it that is within `share` of `need`: the grid's
-   * products and quotients round, and a rounding up can leave a stage one unit above the share.
+   * products and quotients round, and a rounding up can leave a stage a unit above the share.
+   * @throws {RangeError} When two units down do not bring it within: the cap, so that a stage
+   * the code under test corrupts (not a number, or far above) fails at once rather than walk
+   * the binary64 grid down.
    */
   const intoShare = (stage: number, need: number, share: number): number => {
     const view = new DataView(new ArrayBuffer(8));
     view.setFloat64(0, stage);
-    while (!withinShare(view.getFloat64(0), need, share)) {
+    for (let step = 0; step <= 2; step++) {
+      if (withinShare(view.getFloat64(0), need, share)) {
+        return view.getFloat64(0);
+      }
       view.setBigUint64(0, view.getBigUint64(0) - 1n);
     }
-    return view.getFloat64(0);
+    throw new RangeError(`two units below ${String(stage)} are not within ${String(share)} of ${String(need)}`);
   };
 
   test.each(ROWS)("at %i Hz, the engine's approach planted in binary64 shrinks the gap by at least the slow keep while the stage is within its share", (rate) => {
@@ -759,11 +787,14 @@ describe("the release at every rate of the test matrix", () => {
     // case (mastering, 5 ms), 1 - (k - 4u)^168, about 1 - e^(-2.1) = 0.878 (the recipe's),
     // far above the share of the default release, about 0.498: the precondition bites
     // outside the release it was derived for.
-    // The row goes through the law's own check, reached against the derived share: the
-    // default release passes it at those frames, the 10 ms release fails it.
+    // The row compares each release's reach at those frames with the share derived for the
+    // default release, the precondition the plans hold: the default release's within it, the
+    // 10 ms release's beyond it, and beyond the 10 ms release's own share too. It does not run
+    // the planted law on the 10 ms keep.
     const reached = reachedBy(keep(10, 8000) - 4 * 2 ** -53, 168);
-    expect(reached).toBeCloseTo(recipeReached(10), 10);
+    expect(Math.abs(reached - recipeReached(10))).toBeLessThanOrEqual(REACH_ERROR);
     expect(reached).toBeGreaterThan(derivedShare(800));
+    expect(reached).toBeGreaterThan(derivedShare(80));
     expect(reachedBy(slowKeep(8000), 168)).toBeLessThanOrEqual(derivedShare(800));
     expect(derivedShare(800)).toBeCloseTo(0.498, 3);
     expect(riseShare(8000)).toBe(derivedShare(800));
@@ -1350,12 +1381,13 @@ describe("the response's error", () => {
 });
 
 describe("the response error's soundness, against a response computed in double-double", () => {
-  // Light review of catch-up run 10, finding L3-4: responseError is pinned by literals
-  // recomputed from its own list of steps, which cannot see a step missing from the list. This
-  // law computes each phase's response at the exact angular frequency in double-double
-  // arithmetic (about 106 bits, an error near 2^-100 relative, far below the bound's 2^-53
-  // scale), from the same coefficients, apart from the oracle's code, and holds the oracle's
-  // largest gain G within responseError of it.
+  // Finding 4 of reviewer L3 in the light review of the fixes of the catch-up review of the
+  // audio hardening: responseError is pinned by literals recomputed from its own list of
+  // steps, which cannot see a step missing from the list. This law computes each phase's
+  // response at the exact angular frequency in double-double arithmetic (about 106 bits, an
+  // error near 2^-100 relative, far below the bound's 2^-53 scale), from the same
+  // coefficients, apart from the oracle's code, and holds the oracle's largest gain G within
+  // responseError of it.
 
   /** A double-double: `hi + lo`, `|lo|` at most half an ulp of `hi`. */
   type Double2 = readonly [number, number];
@@ -1439,26 +1471,13 @@ describe("the response error's soundness, against a response computed in double-
     return twoSum(first, rest[0] / (2 * first));
   };
 
-  /** The gain of `phase`'s response at `omega` radians per frame, computed in double-double. */
-  const gainAt = (phase: readonly number[], omega: Double2): Double2 => {
-    let [real, imaginary]: [Double2, Double2] = [[0, 0], [0, 0]];
-    phase.forEach((coefficient, tap) => {
-      const { sin, cos } = sineCosine(multiply(omega, [tap, 0]));
-      real = add(real, multiply([coefficient, 0], cos));
-      imaginary = add(imaginary, negate(multiply([coefficient, 0], sin)));
-    });
-    return root(add(multiply(real, real), multiply(imaginary, imaginary)));
-  };
-
-  /** Whether `oracle` lies within `bound` of the double-double `exact`. */
-  const within = (oracle: number, exact: Double2, bound: number): boolean => Math.abs(oracle - exact[0] - exact[1]) <= bound;
-
-  test("computes sines, cosines and roots in double-double to within 2^-100 of known values", () => {
+  test("computes sines, cosines and roots in double-double to within 2^-100 of known values near zero and 2^-90 at 127 turns", () => {
     // sin(π/6) = 1/2, cos(π/3) = 1/2 and sin(π/2) = 1, at angles given in double-double.
     const sixth = divide(TWO_PI, 12);
     expect(Math.abs(sineCosine(sixth).sin[0] - 0.5 + sineCosine(sixth).sin[1])).toBeLessThan(2 ** -100);
     expect(Math.abs(sineCosine(divide(TWO_PI, 6)).cos[0] - 0.5 + sineCosine(divide(TWO_PI, 6)).cos[1])).toBeLessThan(2 ** -100);
-    // Far from zero: 127 turns and a quarter reduce to π/2.
+    // Far from zero: 127 turns and a quarter reduce to π/2, the reduction's 2π known to about
+    // 2^-106 relative, so 2^-90 at 127 turns.
     const quarter = add(multiply(TWO_PI, [127, 0]), divide(TWO_PI, 4));
     expect(Math.abs(sineCosine(quarter).sin[0] - 1 + sineCosine(quarter).sin[1])).toBeLessThan(2 ** -90);
     // √2 squared is 2.
@@ -1466,48 +1485,162 @@ describe("the response error's soundness, against a response computed in double-
     expect(Math.abs(two[0] - 2 + two[1])).toBeLessThan(2 ** -100);
   });
 
-  /**
-   * Whether the oracle's largest gain at `frequency` and `rate`, at ω as the oracle computes
-   * it (`2π·f / rate` in binary64), lies within responseError of the largest gain of
-   * `phases` computed in double-double at the exact ω, the interval's ends of gain 1 among
-   * them; with the exact gains, so that a control can read them.
-   */
-  const holds = (detector: Detector, frequency: number, rate: number, phases: readonly (readonly number[])[]): { readonly held: boolean; readonly largest: Double2; readonly gains: readonly Double2[] } => {
-    const interpolator = interpolatorOf(detector);
-    const omega = divide(multiply(TWO_PI, [frequency, 0]), rate);
-    const bound = responseError(interpolator.taps, spread(interpolator));
-    const gains = phases.map((phase) => gainAt(phase, omega));
-    const one: Double2 = [1, 0];
-    const largest = gains.reduce((best, gain) => (gain[0] + gain[1] > best[0] + best[1] ? gain : best), one);
-    const oracle = underRead((2 * Math.PI * frequency) / rate, interpolator).high;
-    return { held: within(oracle, largest, bound), largest, gains };
+  /** The response of `phase` at `omega` radians per frame, its real and imaginary parts, in double-double. */
+  const responseAt = (phase: readonly number[], omega: Double2): readonly [Double2, Double2] => {
+    let [real, imaginary]: [Double2, Double2] = [[0, 0], [0, 0]];
+    phase.forEach((coefficient, tap) => {
+      const { sin, cos } = sineCosine(multiply(omega, [tap, 0]));
+      real = add(real, multiply([coefficient, 0], cos));
+      imaginary = add(imaginary, negate(multiply([coefficient, 0], sin)));
+    });
+    return [real, imaginary];
   };
 
-  test.each<[Detector, number, number]>([
-    ["standard", 1000, 48_000],
-    ["standard", 23_999, 48_000],
-    ["precise", 1000, 48_000],
-    ["precise", 3999, 8000],
-    ["mastering", 1000, 48_000],
-    ["mastering", 23_999, 48_000],
-  ])("holds the %s detector's largest gain at %i Hz and %i Hz within responseError of the double-double response", (detector, frequency, rate) => {
-    const { held, largest, gains } = holds(detector, frequency, rate, interpolatorOf(detector).phases);
-    expect(held, `${detector}, ${String(frequency)} Hz: against ${String(largest[0])}`).toBe(true);
-    // The control: a phase's gain differs from 1, so that the comparison reads a response.
-    expect(gains.some((gain) => Math.abs(gain[0] - 1) > 1e-9)).toBe(true);
+  /** `x` as one binary64, the nearest to `hi + lo`. */
+  const toNumber = (x: Double2): number => x[0] + x[1];
+
+  /**
+   * The double-double reading of `phases` at `frequency` and `rate`, at the exact ω: each
+   * phase's gain; `G`, the largest of them and of the interval's ends, of gain 1; and `R` on
+   * the oracle's grid of {@link SCAN} points over half a period (`t = π·point / SCAN`), the
+   * least over the points of the largest candidate `g·|sin(t + ψ - s)|` over one period's
+   * shifts `s = ω·frame` (frames 0 to `⌊rate / frequency⌋`), written
+   * `|sin(t - s)·Re z + cos(t - s)·Im z|` for each candidate `z = g·e^(iψ)` (the phases and the
+   * ends at `-ω·delay` and `-ω·(delay - 1)`), so that no angle is read back, lowered by the
+   * scan's correction `G·π / (2·SCAN)` as the oracle lowers it.
+   */
+  const exactReading = (interpolator: Interpolator, frequency: number, rate: number, phases: readonly (readonly number[])[]): { readonly gains: readonly number[]; readonly high: number; readonly low: number } => {
+    const omega = divide(multiply(TWO_PI, [frequency, 0]), rate);
+    const delay = delayOf(interpolator);
+    const responses = phases.map((phase) => responseAt(phase, omega));
+    const gains = responses.map(([real, imaginary]) => toNumber(root(add(multiply(real, real), multiply(imaginary, imaginary)))));
+    const ends = [delay, delay - 1].map((frames): readonly [Double2, Double2] => {
+      const { sin, cos } = sineCosine(negate(multiply(omega, [frames, 0])));
+      return [cos, sin];
+    });
+    const candidates = [...ends, ...responses];
+    const half = divide(TWO_PI, 2 * SCAN);
+    const points = Array.from({ length: SCAN }, (_point, point) => sineCosine(multiply(half, [point, 0])));
+    const shifts = Array.from({ length: Math.floor(rate / frequency) + 1 }, (_frame, frame) => sineCosine(multiply(omega, [frame, 0])));
+    const least = points.reduce((lowest, at) => {
+      const largest = shifts.reduce((frameMost, shift) => {
+        // sin(t - s) and cos(t - s), from t's and s's.
+        const sine = add(multiply(at.sin, shift.cos), negate(multiply(at.cos, shift.sin)));
+        const cosine = add(multiply(at.cos, shift.cos), multiply(at.sin, shift.sin));
+        return candidates.reduce((most, [real, imaginary]) => Math.max(most, Math.abs(toNumber(add(multiply(sine, real), multiply(cosine, imaginary))))), frameMost);
+      }, 0);
+      return Math.min(lowest, largest);
+    }, Number.POSITIVE_INFINITY);
+    const high = Math.max(1, ...gains);
+    return { gains, high, low: least - (high * Math.PI) / (2 * SCAN) };
+  };
+
+  /**
+   * Whether the oracle's reading of `detector`'s interpolator at `frequency` and `rate`, at ω
+   * as the oracle computes it (`2π·f / rate` in binary64), lies within `bound` of the
+   * double-double reading of `phases` (its own phases, or planted ones):
+   * each phase's own gain ({@link phaseResponse}), so that no row compares the interval's ends
+   * with themselves; `G` ({@link underRead}'s `high`), which is also held to the largest of 1
+   * and the oracle's phase gains, the ends apart; and `R` (its `low`). With each distance, so
+   * that a control can read them.
+   */
+  const holds = (detector: Detector, frequency: number, rate: number, phases: readonly (readonly number[])[], bound: number): { readonly held: boolean; readonly distances: readonly number[]; readonly exact: ReturnType<typeof exactReading> } => {
+    const interpolator = interpolatorOf(detector);
+    const omega = (2 * Math.PI * frequency) / rate;
+    const exact = exactReading(interpolator, frequency, rate, phases);
+    const gains = interpolator.phases.map((phase) => phaseResponse(phase, omega)[0]);
+    const read = underRead(omega, interpolator);
+    const distances = [...gains.map((gain, index) => Math.abs(gain - (exact.gains[index] ?? Number.NaN))), Math.abs(read.high - exact.high), Math.abs(read.low - exact.low)];
+    const ends = read.high === Math.max(1, ...gains);
+    return { held: ends && distances.every((distance) => distance <= bound), distances, exact };
+  };
+
+  /**
+   * The rows: each detector at 1 kHz at 48 kHz, in its passband, where its phases' gains lie
+   * near 1 and some above it; at 23,999 Hz at 48 kHz, a hertz below the Nyquist frequency of
+   * the rate it is read at most often, where each phase's gain lies well below 1; and at
+   * 3,999 Hz at 8 kHz, the same edge at the matrix's lowest rate, whose period, just over two
+   * frames, the scan reads in its fewest shifts, three (`⌊8000 / 3999⌋ + 1`).
+   */
+  const ROWS: readonly (readonly [Detector, number, number])[] = (["standard", "precise", "mastering"] as const).flatMap((detector) => [
+    [detector, 1000, 48_000] as const,
+    [detector, 23_999, 48_000] as const,
+    [detector, 3999, 8000] as const,
+  ]);
+
+  /**
+   * The law's slack, stated: at every row, every distance lies within a sixteenth of the bound.
+   * The largest measured is 0.044 of it (R, the standard detector at 23,999 Hz at 48 kHz), the
+   * phases' at most 0.0041 and G's 0.00034 (the probe of 2026-12-25, its script's sha256
+   * e5823a7656efcd5b20c2ee526b66c05f9129b87f2339f8b2c0e3dd26acffd52b, which printed each
+   * distance over the bound at the nine rows). So the law refuses a step missing from
+   * responseError's list once it costs a sixteenth of the bound, not only the whole bound
+   * (shown by the planted phase below). SLACK is calibrated on these nine rows alone: a row
+   * added is measured again and SLACK derived again from it.
+   */
+  const SLACK = 16;
+
+  test.each(ROWS)("holds the %s detector's every phase gain, G and R at %i Hz and %i Hz within a sixteenth of responseError of the double-double reading", (detector, frequency, rate) => {
+    const interpolator = interpolatorOf(detector);
+    const bound = responseError(interpolator.taps, spread(interpolator));
+    const { held, distances } = holds(detector, frequency, rate, interpolator.phases, bound / SLACK);
+    expect(held, `${detector}, ${String(frequency)} Hz: ${distances.map(String).join(", ")} against ${String(bound / SLACK)}`).toBe(true);
   });
 
-  test("refuses a response planted with each coefficient off by 2^-10 of itself, beyond the bound", () => {
-    // Every coefficient of every phase scaled by 1 + 2^-10: each phase's gain, near 1 at
-    // 1 kHz, moves by about a thousandth, above the interval's ends, far beyond the standard
-    // detector's bound, about 1e-13 (computed below).
+  test.each(ROWS)("refuses a bound of 0 for the %s detector at %i Hz and %i Hz, a phase's gain read off the exact one", (detector, frequency, rate) => {
+    // The control: some phase's own distance this row reads is not 0, G's and R's apart, so
+    // that the row compares a phase's gain and a bound too small fails it.
+    const interpolator = interpolatorOf(detector);
+    const { held, distances } = holds(detector, frequency, rate, interpolator.phases, 0);
+    expect(Math.max(...distances.slice(0, interpolator.phases.length))).toBeGreaterThan(0);
+    expect(held).toBe(false);
+  });
+
+  test("refuses at its slack a phase planted off by two sixteenths of the bound, which the whole bound held, and holds one off by half a sixteenth", () => {
+    // The step missing from responseError's list that the slack lets the law see: the standard
+    // detector's first phase scaled so that its gain at 1 kHz moves by two sixteenths of the
+    // bound, refused at the law's slack and held at the whole bound, the law before its slack,
+    // and by half a sixteenth, held, the honest distances lying below 0.0042 of the bound there
+    // (the probe of SLACK's doc). The plants are fractions of the bound, never of SLACK, so that
+    // the law without its slack (SLACK of 1) fails this test. Twice a sixteenth, not one: at one
+    // exactly, the honest distance decides on which side the row falls.
     const interpolator = interpolatorOf("standard");
-    const scaled = interpolator.phases.map((phase) => phase.map((coefficient) => coefficient * (1 + 2 ** -10)));
-    const honest = holds("standard", 1000, 48_000, interpolator.phases);
-    const cheat = holds("standard", 1000, 48_000, scaled);
     const bound = responseError(interpolator.taps, spread(interpolator));
-    // The plant took: the largest gain is a phase's and moved by more than twice the bound.
-    expect(Math.abs(cheat.largest[0] - honest.largest[0])).toBeGreaterThan(2 * bound);
+    const sixteenth = bound / 16;
+    const omega = (2 * Math.PI * 1000) / 48_000;
+    const [first, ...rest] = interpolator.phases;
+    const gain = phaseResponse(first ?? [], omega)[0];
+    const plant = (shift: number): readonly (readonly number[])[] => [(first ?? []).map((coefficient) => coefficient * (1 + shift / gain)), ...rest];
+    const honest = holds("standard", 1000, 48_000, interpolator.phases, bound / SLACK);
+    const twice = holds("standard", 1000, 48_000, plant(2 * sixteenth), bound / SLACK);
+    const half = holds("standard", 1000, 48_000, plant(sixteenth / 2), bound / SLACK);
+    const whole = holds("standard", 1000, 48_000, plant(2 * sixteenth), bound);
+    // The plants took: each phase's exact gain moved by its shift, within a tenth of a sixteenth.
+    const moved = (reading: typeof honest): number => Math.abs((reading.exact.gains[0] ?? 0) - (honest.exact.gains[0] ?? 0));
+    expect(Math.abs(moved(twice) - 2 * sixteenth)).toBeLessThan(sixteenth / 10);
+    expect(Math.abs(moved(half) - sixteenth / 2)).toBeLessThan(sixteenth / 10);
+    expect(honest.held).toBe(true);
+    expect(twice.held).toBe(false);
+    expect(half.held).toBe(true);
+    expect(whole.held).toBe(true);
+  });
+
+  test("refuses a phase planted off by four times the bound, and holds it honest", () => {
+    // The standard detector's first phase, each coefficient scaled by 1 + 4·bound / g, g the
+    // phase's gain at 1 kHz: its gain moves by about four bounds, the size of a step missing
+    // from responseError's list, not orders beyond it.
+    const interpolator = interpolatorOf("standard");
+    const bound = responseError(interpolator.taps, spread(interpolator));
+    const omega = (2 * Math.PI * 1000) / 48_000;
+    const [first, ...rest] = interpolator.phases;
+    const gain = phaseResponse(first ?? [], omega)[0];
+    const cheated = [(first ?? []).map((coefficient) => coefficient * (1 + (4 * bound) / gain)), ...rest];
+    const honest = holds("standard", 1000, 48_000, interpolator.phases, bound);
+    const cheat = holds("standard", 1000, 48_000, cheated, bound);
+    // The plant took: the planted phase's exact gain moved by between three and five bounds.
+    const moved = Math.abs((cheat.exact.gains[0] ?? 0) - (honest.exact.gains[0] ?? 0));
+    expect(moved).toBeGreaterThan(3 * bound);
+    expect(moved).toBeLessThan(5 * bound);
     expect(honest.held).toBe(true);
     expect(cheat.held).toBe(false);
   });
