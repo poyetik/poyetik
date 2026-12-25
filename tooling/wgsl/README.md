@@ -63,18 +63,19 @@ cargo test --manifest-path tooling/wgsl/Cargo.toml --workspace --locked -- --inc
 
 ## Depth on each backend
 
-A source's depth (`Depth`, 1 to 16,384 levels, 4,096 by default) bounds naga's stack, not what
+A source's depth (`Depth`, at most `Depth::MOST` levels, `Depth::DEFAULT` by default) bounds naga's stack, not what
 a backend's compiler takes, which may be less: the compiler then refuses the kernel in its own
 words. Measured, each on one machine, the dates and runs in "Measurements" below:
 
 | Compiler | Machine | Deepest compiled |
 |---|---|---|
 | Metal's | an Apple M2 Pro | named constants 127, expressions and `else if` chains about 254, structures 527 (brackets past 256 refused) |
-| FXC, DirectX 12's | WARP, on GitHub's Windows runner | a chain of `* x`: 9,986 (9,987 refused); every construct at the default depth |
+| FXC, DirectX 12's | WARP, on GitHub's Windows runner | a chain of `* x`: 9,986 (9,987 refused); every other construct whose HLSL text stays within the budget, at the corpus's limit (the constants' text passes it, and never reached FXC) |
 | lavapipe, Vulkan's | CI's Linux runner | every construct at 1,024 and 4,096, none refused |
 
-So a kernel meant to compile on every compiler measured stays under about 127 levels. Not
-measured: the drivers of real GPUs (NVIDIA, AMD, Intel), DXC and every FXC but the runner's,
+So a kernel meant to compile on every compiler measured stays under about 127 levels: an
+inference from these points, not a measurement at 127, since FXC was never given the constants
+and lavapipe was measured at 1,024 and 4,096 only. Not measured: the drivers of real GPUs (NVIDIA, AMD, Intel), DXC and every FXC but the runner's,
 browsers' compilers, OpenGL and GLES, other versions of macOS and other Apple GPUs. A limit to
 read per compiler is #46 step 53.
 

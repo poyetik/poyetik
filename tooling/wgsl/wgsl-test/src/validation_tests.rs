@@ -427,6 +427,34 @@ const METAL_REFUSES: &str = "fatal error: bracket nesting level exceeded maximum
 /// message reads.
 const FXC_REFUSES_DEPTH: &str = "memory exhausted";
 
+/// The words wgpu-hal opens FXC's refusal of a kernel with, as run 51702603251 printed them.
+const FXC_REFUSED: &str = "FXC D3DCompile error";
+
+/// Whether a device's refusal `why` is FXC's refusal of a kernel past its parser's stack: FXC's
+/// own refusal ([`FXC_REFUSED`]), its words ([`FXC_REFUSES_DEPTH`]) after it, never another
+/// refusal holding the same words.
+fn fxc_refused_depth(why: &str) -> bool {
+    why.split_once(FXC_REFUSED)
+        .is_some_and(|(_, after)| after.contains(FXC_REFUSES_DEPTH))
+}
+
+#[test]
+fn takes_fxc_s_parser_refusal_alone_for_its_depth_limit() {
+    // As run 51702603251 printed it, for 12,000 levels.
+    let refused = "Validation Error\n\nCaused by:\n  In Device::create_compute_pipeline, label = \
+                   'main'\n    Internal error: FXC D3DCompile error (Unspecified error \
+                   (0x80004005)): D:\\a\\main(12017,9998): memory exhausted\n\0\n";
+    assert!(fxc_refused_depth(refused), "{refused:?}");
+    for other in [
+        "the device ran out of memory: memory exhausted",
+        "memory exhausted, then FXC D3DCompile error (0x80004005): main(1,1): X3000: syntax error",
+        "Internal error: FXC D3DCompile error (0x80004005): main(1,1): X3093: out of memory while \
+         parsing",
+    ] {
+        assert!(!fxc_refused_depth(other), "{other:?}");
+    }
+}
+
 /// The tests that compile a kernel at the depth limit, each holding 6.8 to 8.0 GiB through lavapipe
 /// on CI's runner (crates/xtask/README.md, "What the WGSL tests at the depth limit take in memory
 /// on CI's Linux runner, dated"): one at a time in a process, whatever its test threads, so that
@@ -628,7 +656,7 @@ fn compiles_a_kernel_past_the_default_depth_on_its_levels_as_its_backend_does() 
             matches!(
                 &compiled,
                 Err(crate::RunError::Device { why, .. })
-                    if why.contains(FXC_REFUSES_DEPTH)
+                    if fxc_refused_depth(why)
             ),
             "12,000 deep on {}: refused by FXC's parser alone: {compiled:?}",
             deeper.adapter()

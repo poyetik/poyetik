@@ -28,7 +28,10 @@ mod tests;
 /// measured to compile there is the corpus's inferred types at its limit, 369,116,934 bytes:
 /// FXC compiled it on GitHub's Windows runner and it ran, in 13 min 58 s (CI run 51688106048,
 /// the WGSL tools workspace's README, "Measurements"); the budget is that text rounded up to a
-/// power of two, a margin of 1.45. FXC's time is not what it bounds: in the FXC probe's run
+/// power of two, a margin of 1.45, and the capacity wgpu-hal's `String`, which doubles as it
+/// grows, already reached for it: a text within the budget asks for no larger allocation than
+/// the one measured. FXC's own memory is not what it bounds either: FXC may refuse a text within
+/// it for want of memory (`X3093`). FXC's time is not what it bounds: in the FXC probe's run
 /// (CI run 51702603251) it did not follow the bytes. The corpus's constants, whose text passes
 /// 2 GiB (measured by that run, which counted up to 2 GiB) and is about 11.6 GiB
 /// (extrapolated from 16 to 256 constants), stay refused

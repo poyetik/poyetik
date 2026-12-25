@@ -51,9 +51,10 @@ mod tests;
 /// workspace's README, "Depth on each backend"): Metal's compiler, on an Apple M2 Pro, compiled
 /// expressions and `else if` chains to about 254 levels, structures to 527 and named constants
 /// to 127, refusing a nesting of brackets past 256; FXC, DirectX 12's, on WARP, compiled a chain
-/// of `* x` at 9,986 levels and refused 9,987; lavapipe, Vulkan's on Linux, refused nothing up to
-/// 4,096. A kernel meant to compile on every compiler measured stays under about 127 levels. Not
-/// measured: the drivers of real GPUs, DXC, browsers' compilers and OpenGL.
+/// of `* x` at 9,986 levels and refused 9,987; lavapipe, Vulkan's on Linux, refused nothing at
+/// 1,024 and 4,096. So a kernel meant to compile on every compiler measured stays under about 127
+/// levels: an inference from these points, not a measurement at 127. Not measured: the drivers of
+/// real GPUs, DXC, browsers' compilers and OpenGL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Depth(u32);
 
