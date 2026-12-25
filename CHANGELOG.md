@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `wgsl-test validate`, given a directory on Windows, says "not a regular file", as on Unix, where it said "Access is denied": `cli::opened` opens it with `FILE_FLAG_BACKUP_SEMANTICS`, and the check of what it opened refuses it by its handle. Only the Windows job runs these lines, held there by `refuses_what_is_no_regular_file`: its failure does not fail the check until #53 step 5, and neither a mutation run nor the coverage reads them until #53 step 9.
+- `wgsl-test validate`, given a directory on Windows, where it said "Access is denied", says "not a regular file", as on Unix: `cli::opened` opens it with `FILE_FLAG_BACKUP_SEMANTICS`, and the check of what it opened refuses it by its handle. Only the Windows job runs these lines, held there by `refuses_what_is_no_regular_file`: its failure does not fail the check until #53 step 5, and no mutant of them is built and run, nor is their coverage measured, which #53 step 9 is to do, or to review each.
 
 ## [0.48.0] - 2026-12-24
 

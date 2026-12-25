@@ -1524,8 +1524,8 @@ pub const WASM_TARGET: &str = "wasm32-unknown-unknown";
 /// The Windows target, for which every workspace apart is linted.
 ///
 /// Clippy type-checks and links nothing, so that their DirectX 12 code and every
-/// `cfg(windows)` path compile with no Windows tool: run on Windows by no check (roadmap #53
-/// step 2).
+/// `cfg(windows)` path compile with no Windows tool. Their tests run on Windows in the Windows
+/// job alone, whose failure does not fail the check until roadmap #53 step 5.
 pub const WINDOWS_TARGET: &str = "x86_64-pc-windows-msvc";
 
 /// A library of the project, standing alone (`spec/engine-design.md`, decision 32).
