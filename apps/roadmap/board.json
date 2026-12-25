@@ -1968,7 +1968,7 @@
         },
         {
           "title": "Derive the limited plans' example starts independently: a limited_plans test plans each of the four example inputs and asserts the start it gives (74,202, 106,898, 90,548 and 89,875 frames), a refused plan carrying its start where it is known; red first against a planted wrong start",
-          "done": false
+          "done": true
         },
         {
           "title": "Test the twin's release-domain refusal below its edge and at NaN as well as at it, asserting each panic message whole (catch_unwind), so that the comparison's mutant to >= fails a test, and hold the edge a number before the comparison, so that its negation (a negated <=) is equivalent by reading behind the finiteness guard, not killed; red first",
