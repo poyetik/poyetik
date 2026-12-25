@@ -45,6 +45,7 @@ mod parts;
 mod preflight;
 mod proof_record;
 mod release;
+mod rest_figures;
 mod retired;
 mod reviews;
 mod runner;

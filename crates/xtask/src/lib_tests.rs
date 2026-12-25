@@ -724,10 +724,10 @@ pub(crate) const UNTRACKED_CODE: (&str, &str) = (
 pub(crate) const UNTRACKED_DATA: [(&str, &str); 3] = [
     (
         "git ls-files -z --others --exclude-per-directory=.gitignore -- conformance/test-matrix.json \
-         spec/box-contract.md spec/measurement-vectors.json spec/benchmark-baseline.json \
-         spec/safe-message-vectors.json spec/render-hash-vectors.json conformance/cases/ \
-         conformance/patches/ conformance/live.json conformance/live-references.json \
-         conformance/invalid/live/ spec/image-hash-vectors.json \
+         spec/box-contract.md spec/limiter-rest-vectors.json spec/measurement-vectors.json \
+         spec/benchmark-baseline.json spec/safe-message-vectors.json spec/render-hash-vectors.json \
+         conformance/cases/ conformance/patches/ conformance/live.json \
+         conformance/live-references.json conformance/invalid/live/ spec/image-hash-vectors.json \
          conformance/visual/test-matrix.json spec/visual-design.md conformance/visual/",
         "",
     ),
@@ -735,17 +735,16 @@ pub(crate) const UNTRACKED_DATA: [(&str, &str); 3] = [
         "git ls-files -z --others --exclude-per-directory=.gitignore -- \
          bindings/visual-wasm/benchmarks/suite.ts conformance/visual/display.json \
          spec/benchmarks.md spec/gpu-time-baseline.txt spec/gpu-time-runs.txt \
-         spec/exp-ln-vectors.json spec/limitations.md spec/limited-keep-vectors.json \
-         spec/limited-settling-vectors.json spec/measurements.md conformance/ \
-         bindings/audio-wasm/ts/blocks.ts \
+         spec/exp-ln-vectors.json spec/limited-keep-vectors.json \
+         spec/limited-settling-vectors.json conformance/ bindings/audio-wasm/ts/blocks.ts \
          tooling/wgsl/wgsl-test/tests/data/safe-message-vectors.json \
-         tooling/wgsl/wgsl-test/tests/data/test-matrix.json",
+         tooling/wgsl/wgsl-test/tests/data/test-matrix.json \
+         tooling/wgsl/wgsl-test/tests/fixtures/",
         "",
     ),
     (
-        "git ls-files -z --others --exclude-per-directory=.gitignore -- \
-         tooling/wgsl/wgsl-test/tests/fixtures/ .githooks/ .github/workflows/quality.yml \
-         .github/workflows/windows-isolated.yml \
+        "git ls-files -z --others --exclude-per-directory=.gitignore -- .githooks/ \
+         .github/workflows/quality.yml .github/workflows/windows-isolated.yml \
          crates/xtask/tests/fixtures/apt/ spec/README.md *.npmrc *.pnpmfile.cjs *.pnpmfile.mjs",
         "",
     ),
@@ -1897,6 +1896,25 @@ pub(crate) fn decimals_gate_operations() -> usize {
     read.checked_add(1).expect("a small count")
 }
 
+/// The two texts stating the rest's figures and the rest's record, as the fake repository
+/// holds them for `rest_figures_gate`.
+fn rest_figure_files() -> [(String, &'static str); 3] {
+    [
+        (
+            super::rest_figures::MEASUREMENTS.to_owned(),
+            FAKE_MEASUREMENTS,
+        ),
+        (
+            super::rest_figures::LIMITATIONS.to_owned(),
+            FAKE_LIMITATIONS,
+        ),
+        (
+            super::rest_figures::REST_VECTORS.to_owned(),
+            FAKE_REST_RECORD,
+        ),
+    ]
+}
+
 pub(crate) fn passing() -> Fake {
     let mut fake = on_linux();
     vendored_answers(&mut fake);
@@ -1983,6 +2001,7 @@ pub(crate) fn passing() -> Fake {
     ]
     .into_iter()
     .chain(supply_chain_files())
+    .chain(rest_figure_files())
     .chain(build_answers())
     .chain(apart_workspaces_files())
     .chain(LICENSE_TEXTS.map(|(path, text)| (path.to_owned(), text)))
@@ -2660,7 +2679,7 @@ pub(crate) fn wgsl_files() -> [(String, &'static str); 14] {
         // The index of the specifications, linking the original of the copy.
         (
             "spec/README.md".to_owned(),
-            "- [The vectors](safe-message-vectors.json)\n",
+            "- [The vectors](safe-message-vectors.json)\n- [The measurements](measurements.md)\n- [The limitations](limitations.md)\n- [The rest](limiter-rest-vectors.json)\n",
         ),
         (
             "crates/visual-core/src/display.wgsl".to_owned(),
@@ -3205,6 +3224,27 @@ pub(crate) const PNPM_TYPED: &str = "packages:\n  - \"apps/*\"\nnodeLinker: isol
 
 /// The vocabulary of the fake repository, whose prose it all accepts.
 pub(crate) const FAKE_WORDS: &str = "forbid node -> box -- the glossary\n";
+
+/// The fake repository's record of the true-peak limiter's rest, the frames of the real one
+/// (`spec/limiter-rest-vectors.json`).
+pub(crate) const FAKE_REST_RECORD: &str = r#"{
+ "measured": "2026-11-19",
+ "bursts": [
+  { "rate": 48000, "frames": 1, "over_db": 0.1, "reduced": 138420, "zero": 297275, "switch": 340839 },
+  { "rate": 48000, "frames": 1, "over_db": 1.0, "reduced": 149226, "zero": 308081, "switch": 340839 },
+  { "rate": 48000, "frames": 48000, "over_db": 20.0, "reduced": 179434, "zero": 332685, "switch": 340839 },
+  { "rate": 8000, "frames": 1, "over_db": 0.1, "reduced": 23170, "zero": 49578, "switch": 56839 },
+  { "rate": 8000, "frames": 8000, "over_db": 20.0, "reduced": 29906, "zero": 55448, "switch": 56839 }
+ ]
+}
+"#;
+
+/// The fake repository's `spec/measurements.md`: the fragments that state the rest's
+/// figures as [`FAKE_REST_RECORD`] gives them.
+pub(crate) const FAKE_MEASUREMENTS: &str = "It holds only zeros from 6.19 s on at 48 kHz (6.20 s at 8 kHz) and the switch comes at 7.10 s, 14.7% later (14.6% at 8 kHz);\nafter one frame 1 dB over, at 48 kHz, from 6.42 s, 10.6% later;\nafter a second 20 dB over, from 6.93 s, 2.5% later.\nThe gain is back to 1 2.88 s after the one frame 0.1 dB over at 48 kHz (2.90 s at 8 kHz), 4.2 s before the switch, and 3.74 s after the second 20 dB over.\n";
+
+/// The fake repository's `spec/limitations.md`, as [`FAKE_MEASUREMENTS`].
+pub(crate) const FAKE_LIMITATIONS: &str = "A rest comes late, the switch coming 14.7% later after one frame 0.1 dB over the ceiling at 48 kHz (6.19 s against 7.10 s at the default settings; 14.6%, 6.20 s, at 8 kHz), 2.5% later after a second 20 dB over, the gain back sooner (2.88 s after that 0.1 dB over at 48 kHz, 2.90 s at 8 kHz).\n";
 
 /// The parts of the full check, by name, in order: the matrix of the CI workflow, then the
 /// final part.

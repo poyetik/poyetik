@@ -1222,6 +1222,10 @@ fn runs_every_step_and_reports_success() {
         // tracked text file that the count of the fake's files above does not follow
         // (counted on a run, 2026-12-23: six reads, as of the check's workflow).
         + 2
+        // The rest's figures gate's reads of the two texts and of the rest's record, and those
+        // three files of the fake, read by gates of every tracked text file that the count of
+        // the fake's files above does not follow (counted on a run, 2026-12-25).
+        + 11
         + page_operations()
         // The crate of each TypeScript package that has one, read by the linked conformance
         // gate (the fake holds no test of theirs).

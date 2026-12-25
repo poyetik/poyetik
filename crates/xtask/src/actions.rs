@@ -57,6 +57,7 @@ use crate::{
         CARGO_TOML, CHANGELOG, breaking_names, breaking_spellings_gate, duplicate_entries_gate,
         release_gate, released_sections, unreleased_shape_gate,
     },
+    rest_figures::{LIMITATIONS, MEASUREMENTS, REST_VECTORS, rest_figures_gate},
     retired::{RETIRED_PATTERNS, retired_patterns_gate},
     reviews::{
         BYPASSES_REVIEWED, Disable, LinkedModule, STRYKER_CONFIG, Scope, bypass_gate,
@@ -451,7 +452,8 @@ pub(crate) fn membership(runner: &mut dyn Runner) -> Result<(), Failure> {
 
 /// Lists the parts (the packages and the crates) and the READMEs tracked by git, then checks
 /// that every part is described, and by its manifests as by its folder's table
-/// ([`descriptions_gate`]).
+/// ([`descriptions_gate`]); and reads the specification's two texts that state the true-peak
+/// limiter's rest figures and the record they derive from ([`rest_figures_gate`]).
 pub(crate) fn readmes(runner: &mut dyn Runner) -> Result<(), Failure> {
     let readmes = list_tracked(runner, &["*README.md"], "the *README.md files")?;
     let readmes = read_all(runner, readmes)?;
@@ -479,11 +481,15 @@ pub(crate) fn readmes(runner: &mut dyn Runner) -> Result<(), Failure> {
             )
             .collect(),
     )?;
+    let measurements = read_file(runner, MEASUREMENTS)?;
+    let limitations = read_file(runner, LIMITATIONS)?;
+    let record = read_file(runner, REST_VECTORS)?;
     all_of([
         readme_gate(&parts, &readmes),
         descriptions_gate(&manifests, &readmes),
         spec_index_gate(&specs, index),
         module_table_gate(&sources, &readmes, &packages),
+        rest_figures_gate(&measurements, &limitations, &record),
     ])
 }
 

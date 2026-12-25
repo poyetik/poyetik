@@ -1,0 +1,10 @@
+{
+ "measured": "2026-11-19",
+ "bursts": [
+  { "rate": 48000, "frames": 1, "over_db": 0.1, "reduced": 138420, "zero": 297275, "switch": 340839 },
+  { "rate": 48000, "frames": 1, "over_db": 1.0, "reduced": 149226, "zero": 308081, "switch": 340839 },
+  { "rate": 48000, "frames": 48000, "over_db": 20.0, "reduced": 179434, "zero": 332685, "switch": 340839 },
+  { "rate": 8000, "frames": 1, "over_db": 0.1, "reduced": 23170, "zero": 49578, "switch": 56839 },
+  { "rate": 8000, "frames": 8000, "over_db": 20.0, "reduced": 29906, "zero": 55448, "switch": 56839 }
+ ]
+}

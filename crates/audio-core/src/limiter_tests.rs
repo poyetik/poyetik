@@ -2,6 +2,7 @@
 
 use alloc::collections::BTreeSet;
 use alloc::format;
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -5110,16 +5111,15 @@ fn rests_some_time_after_every_window_and_its_input_given_back() {
     // of 5 ms, at 48 and 8 kHz in binary64, after a burst of one frame 0.1 dB over the
     // ceiling, one frame 1 dB over, and a second 20 dB over, the frames after the burst of
     // the last gain below 1, of the first frame from which every path holds only zeros, and
-    // of the switch, exactly. The switch comes `K + 1` frames after the last need whatever
-    // the burst, `K = round(71/c) + 2`, `c = 1 - e^(-1/f)` for the default release of `f`
-    // frames, computed apart; the switch comes later than the frame from which every path is
-    // at rest, by a lead the least after the sustained over, its slow stage near its largest
-    // value, and the most after the one-frame graze, whose slow stage barely rose (the count
-    // assumes a stage of 2, step 6); the gain is back to 1, the input given bit for bit,
-    // seconds before. The record's figures, derived below from the frames: each lead in
-    // percent to one decimal, each time in seconds to two, as Rust's formatting rounds the
-    // exact binary value (to nearest; no figure here lies near a tie). The specification's
-    // copies of them are read by #24 step 303.
+    // of the switch, exactly, as `spec/limiter-rest-vectors.json` holds them (its layout in
+    // `spec/measurements.md`, step 6, *When*), the one source of the frames the specification's
+    // figures derive from: xtask's `rest_figures_gate` holds those figures to the file. The
+    // switch comes `K + 1` frames after the last need whatever the burst,
+    // `K = round(71/c) + 2`, `c = 1 - e^(-1/f)` for the default release of `f` frames,
+    // computed apart; the switch comes later than the frame from which every path is at rest,
+    // by a lead the least after the sustained over, its slow stage near its largest value, and
+    // the most after the one-frame graze, whose slow stage barely rose (the count assumes a
+    // stage of 2, step 6); the gain is back to 1, the input given bit for bit, seconds before.
     let over = |decibels: f64| CEILING * libm::pow(10.0_f64, decibels / 20.0_f64);
     let count = |hz: u32| {
         let share = 1.0_f64 - libm::exp(-1.0_f64 / (f64::from(hz) / 10.0_f64));
@@ -5129,78 +5129,70 @@ fn rests_some_time_after_every_window_and_its_input_given_back() {
             .and_then(|each| usize::try_from(each).ok())
             .expect("a count")
     };
-    let low = SampleRate::new(8_000).expect("a rate");
-    let seconds = |frames: usize, hz: u32| {
-        format!(
-            "{:.2} s",
-            f64::from(u32::try_from(frames).expect("small")) / f64::from(hz)
-        )
+    // Read in the layout `spec/measurements.md` gives it, as xtask's reader reads it: two keys,
+    // the date a string, and in each burst six keys, each count a whole number above 0 below
+    // 2^32; anything else refused.
+    let record: serde_json::Value = serde_json::from_str(REST_VECTORS).expect("the rest's vectors");
+    let top = record.as_object().expect("the record, keyed");
+    let mut keys = top.keys().map(String::as_str).collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(keys, ["bursts", "measured"], "the record's keys");
+    assert!(top["measured"].is_string(), "the date, a string");
+    let bursts = top["bursts"].as_array().expect("the bursts");
+    let whole = |burst: &serde_json::Value, key: &str| {
+        let value = u32::try_from(burst[key].as_u64().expect("a count")).expect("below 2^32");
+        assert!(value > 0, "{key}: a count above 0");
+        usize::try_from(value).expect("a count")
     };
-    for (rate, frames, decibels, (reduced, zero), figures) in [
-        (
-            SampleRate::HZ_48000,
-            1,
-            0.1_f64,
-            (138_420, 297_275),
-            ("14.7%", "6.19 s", "2.88 s"),
-        ),
-        (
-            SampleRate::HZ_48000,
-            1,
-            1.0_f64,
-            (149_226, 308_081),
-            ("10.6%", "6.42 s", "3.11 s"),
-        ),
-        (
-            SampleRate::HZ_48000,
-            48_000,
-            20.0_f64,
-            (179_434, 332_685),
-            ("2.5%", "6.93 s", "3.74 s"),
-        ),
-        (
-            low,
-            1,
-            0.1_f64,
-            (23_170, 49_578),
-            ("14.6%", "6.20 s", "2.90 s"),
-        ),
-        (
-            low,
-            8_000,
-            20.0_f64,
-            (29_906, 55_448),
-            ("2.5%", "6.93 s", "3.74 s"),
-        ),
-    ] {
-        let hz = rate.hz();
-        let switch = count(hz);
+    let read = bursts
+        .iter()
+        .map(|burst| {
+            assert_eq!(
+                burst.as_object().expect("a burst, keyed").len(),
+                6,
+                "a burst's six keys, each read here"
+            );
+            (
+                u32::try_from(whole(burst, "rate")).expect("a rate"),
+                whole(burst, "frames"),
+                burst["over_db"].as_f64().expect("decibels"),
+                (
+                    whole(burst, "reduced"),
+                    whole(burst, "zero"),
+                    whole(burst, "switch"),
+                ),
+            )
+        })
+        .collect::<Vec<_>>();
+    // The bursts the record measures, in its order.
+    assert_eq!(
+        read.iter()
+            .map(|(hz, frames, decibels, _)| (*hz, *frames, decibels.to_bits()))
+            .collect::<Vec<_>>(),
+        [
+            (48_000, 1, 0.1_f64.to_bits()),
+            (48_000, 1, 1.0_f64.to_bits()),
+            (48_000, 48_000, 20.0_f64.to_bits()),
+            (8_000, 1, 0.1_f64.to_bits()),
+            (8_000, 8_000, 20.0_f64.to_bits()),
+        ],
+        "the record's bursts"
+    );
+    for (hz, frames, decibels, (reduced, zero, switch)) in read {
+        let rate = SampleRate::new(hz).expect("a rate");
+        assert_eq!(switch, count(hz), "{hz} Hz: the switch computed apart");
         assert_eq!(
             rest_after_a_burst::<Binary64>(rate, frames, over(decibels)),
             (reduced, zero, switch),
             "{hz} Hz, {frames} frames {decibels} dB over"
         );
-        let lead = f64::from(u32::try_from(switch).expect("small"))
-            / f64::from(u32::try_from(zero).expect("small"))
-            - 1.0_f64;
-        assert_eq!(
-            (
-                format!("{:.1}%", lead * 100.0_f64),
-                seconds(zero, hz),
-                seconds(reduced, hz),
-                seconds(switch, hz)
-            ),
-            (
-                alloc::string::String::from(figures.0),
-                alloc::string::String::from(figures.1),
-                alloc::string::String::from(figures.2),
-                alloc::string::String::from("7.10 s")
-            ),
-            "{hz} Hz, {frames} frames {decibels} dB over: the switch's lead over every path's \
-             rest, the rest, the gain back to 1 and the switch"
-        );
     }
 }
+
+/// The record of how late the true-peak limiter's rest comes (`spec/measurements.md`, "The
+/// true-peak limiter", step 6, *When*), read by
+/// [`rests_some_time_after_every_window_and_its_input_given_back`].
+const REST_VECTORS: &str = include_str!("../../../spec/limiter-rest-vectors.json");
 
 /// [`takes_the_last_lookahead_set_between_two_frames_alone`] at `rate`.
 #[expect(

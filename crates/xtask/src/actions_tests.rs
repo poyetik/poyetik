@@ -1333,7 +1333,9 @@ fn holds_the_tracked_specifications_to_their_index() {
     assert_eq!(
         run_steps(
             &step,
-            &mut with_index("[`render-hash.md`](render-hash.md)\n[v](safe-message-vectors.json)\n"),
+            &mut with_index(
+                "[`render-hash.md`](render-hash.md)\n[v](safe-message-vectors.json)\n[l](limitations.md)\n[m](measurements.md)\n[r](limiter-rest-vectors.json)\n"
+            ),
             &mut Vec::new()
         ),
         Ok(()),
@@ -1342,7 +1344,9 @@ fn holds_the_tracked_specifications_to_their_index() {
     assert_eq!(
         run_steps(
             &step,
-            &mut with_index("# spec\n[v](safe-message-vectors.json)\n"),
+            &mut with_index(
+                "# spec\n[v](safe-message-vectors.json)\n[l](limitations.md)\n[m](measurements.md)\n[r](limiter-rest-vectors.json)\n"
+            ),
             &mut Vec::new()
         ),
         failed(
@@ -2489,6 +2493,22 @@ fn light_rules() -> Vec<Rule> {
     ]
 }
 
+/// The rule of the gate holding the rest's figures to the rest's record.
+fn rest_figures_rules() -> Vec<Rule> {
+    vec![(
+        "rest_figures_gate",
+        Action::ReadmeGate,
+        "step: the rest's figures: spec/limitations.md does not state \"(2.88 s after that 0.1 dB over at 48 kHz, 2.90 s at 8 kHz)\", as the record's frames give it",
+        |fake| {
+            put(
+                fake,
+                "spec/limitations.md",
+                &crate::tests::FAKE_LIMITATIONS.replacen("2.90 s at 8 kHz)", "2.89 s at 8 kHz)", 1),
+            );
+        },
+    )]
+}
+
 /// Every rule of the gates of the check.
 fn rules() -> Vec<Rule> {
     [
@@ -2504,6 +2524,7 @@ fn rules() -> Vec<Rule> {
         math_layer_rules(),
         equality_rules(),
         register_and_list_rules(),
+        rest_figures_rules(),
         zero_tests_footing_rules(),
         constructor_rules(),
         hint_rules(),
@@ -2812,6 +2833,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
             "descriptions_gate",
             "spec_index_gate",
             "module_table_gate",
+            "rest_figures_gate",
         ],
         Action::StrykerConfigGate => &["stryker_config_gate", "stryker_scripts_gate"],
         Action::PackageCheckGate => &PACKAGE_GATES,
@@ -3164,13 +3186,16 @@ fn stops_each_gate_at_whichever_read_fails() {
     // The preflight's grep, the tool of the search for a mutant left in place, added two.
     // The Windows workflow, a text file of the fake, is read by five gates of every tracked
     // text file: history, conflict markers, list counts, retired patterns and citations
-    // (counted on a run, 2026-12-23).
+    // (counted on a run, 2026-12-23). The rest's figures gate, its reads of the two texts and
+    // of the rest's record, and the three files the fake holds for it, read by the gates of
+    // every tracked text file, add 23 (counted on a run, 2026-12-25).
     assert_eq!(
         calls,
         1615 + 187
             + 3
             + 2
             + 5
+            + 23
             + 12 * crate::tests::extra_fake_sources()
             + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"
