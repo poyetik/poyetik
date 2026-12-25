@@ -28,10 +28,11 @@ mod tests;
 /// measured to compile there is the corpus's inferred types at its limit, 369,116,934 bytes:
 /// FXC compiled it on GitHub's Windows runner and it ran, in 13 min 58 s (CI run 51688106048,
 /// the WGSL tools workspace's README, "Measurements"); the budget is that text rounded up to a
-/// power of two, a margin of 1.45, and the capacity wgpu-hal's `String`, which doubles as it
-/// grows, already reached for it: a text within the budget asks for no larger allocation than
-/// the one measured. FXC's own memory is not what it bounds either: FXC may refuse a text within
-/// it for want of memory (`X3093`). FXC's time is not what it bounds: in the FXC probe's run
+/// power of two, a margin of 1.45. A text within the budget likely asks for no larger
+/// allocation than the one measured, inferred, not measured: Rust's `String` grows to the
+/// larger of twice its capacity and what a write asks, so a text built in small writes reaches
+/// a power of two, 512 MiB for the measured one. FXC's own memory is not what it bounds either:
+/// FXC may refuse a text within it for want of memory (`X3093`). FXC's time is not what it bounds: in the FXC probe's run
 /// (CI run 51702603251) it did not follow the bytes. The corpus's constants, whose text passes
 /// 2 GiB (measured by that run, which counted up to 2 GiB) and is about 11.6 GiB
 /// (extrapolated from 16 to 256 constants), stay refused
@@ -58,8 +59,7 @@ pub(crate) fn passes(
 ) -> bool {
     let mut sink = counting(budget);
     drop(written(module, info, entry, bindings, limits, &mut sink));
-    let (_, passed) = sink.state();
-    passed
+    sink.passed()
 }
 
 /// Writes into `out` the HLSL text wgpu-hal 30.0.2's DirectX 12 backend writes for the compute
@@ -189,10 +189,10 @@ pub(crate) const fn counting(budget: u64) -> Counting {
 }
 
 impl Counting {
-    /// The bytes written, and whether a write was refused for passing the budget, so that
-    /// what was written is a cut text: what [`passes`] reads, and the FXC probe's tests.
-    pub(crate) const fn state(&self) -> (u64, bool) {
-        (self.bytes, self.passed)
+    /// Whether a write was refused for passing the budget, so that what was written is a cut
+    /// text: what [`passes`] reads.
+    pub(crate) const fn passed(&self) -> bool {
+        self.passed
     }
 }
 
