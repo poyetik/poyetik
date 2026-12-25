@@ -3281,11 +3281,11 @@
         },
         {
           "title": "The Windows failures counted again once wgsl-test refuses a uniform past the device's limit: the constants case aborts the test process on an allocation of 20 GiB (run 51325403240), so two of wgsl-test's 304 unit tests had no result, and its binary's tests, its integration tests and its doc tests never ran",
-          "done": false
+          "done": true
         },
         {
           "title": "The 20 GiB allocation in naga's HLSL writer that aborts the WGSL tests on Windows after the FXC tests, as on main: find the input that triggers it, then avoid it or report it upstream; until then it is a memory hazard for any run of those tests on a 16 GB machine",
-          "done": false
+          "done": true
         },
         {
           "title": "The lines only Windows compiles (cfg(windows)) are mutated and their coverage measured on the Windows job, or each is reviewed with the test that fails without it",
