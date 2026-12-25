@@ -1034,7 +1034,12 @@ fn says_each_construct_past_its_limit_whole() {
 }
 
 /// The constructs the FXC probe measures, each with the count the corpus holds at the limit.
-const PROBED: [(&str, usize); 9] = [
+/// Inferred types are not among them: `compiles_each_construct_at_its_limit_as_its_backend_does`
+/// compiles them at the corpus's count on WARP (CI run 51734453248, 16 min 50 s), and a child
+/// of the probe compiling them beside that test was refused by FXC for want of memory while
+/// the test's own compile succeeded (the same run): two such compiles at once on the runner
+/// measure its memory, not FXC's limit, and could make the test refuse instead.
+const PROBED: [(&str, usize); 8] = [
     ("functions", 4_092),
     ("structures", 4_091),
     ("swizzle", 4_096),
@@ -1043,7 +1048,6 @@ const PROBED: [(&str, usize); 9] = [
     ("else if", 1_024),
     ("deep binary", 12_000),
     ("constants", 2_045),
-    ("inferred types", 4_092),
 ];
 
 /// The most the probe waits for one child: past it, the child is stopped and its outcome is
@@ -1083,6 +1087,27 @@ const TRACE_MOST: usize = 400;
 /// a trace of the probe quotes of a refusal, naga's or the device's.
 fn traced(text: &str) -> String {
     text.replace('\n', " | ").chars().take(TRACE_MOST).collect()
+}
+
+/// FXC's words when it runs out of memory while it parses, which the probe's run on WARP gave
+/// a source the same run's test compiled (CI run 51734453248): the runner's memory, not a
+/// limit of the source.
+const FXC_OUT_OF_MEMORY: &str = "X3093";
+
+/// What a child of the probe says of `error`, the kernel's refusal: "not compiled" for the
+/// harness's own budget, before FXC; "not measured" for FXC out of memory
+/// ([`FXC_OUT_OF_MEMORY`]); "refused" for every other refusal, the one outcome the probe
+/// bisects on.
+fn classed(error: &crate::RunError) -> String {
+    let said = traced(&error.to_string());
+    if matches!(error, crate::RunError::TranslationTooLarge { .. }) {
+        format!("not compiled: {said}")
+    } else if matches!(error, crate::RunError::Device { why, .. } if why.contains(FXC_OUT_OF_MEMORY))
+    {
+        format!("not measured: FXC out of memory: {said}")
+    } else {
+        format!("refused: {said}")
+    }
 }
 
 /// How long the probe may wait for its next child, having waited `spent` of `budget`:
@@ -1206,13 +1231,6 @@ fn probe_source(construct: &str, count: usize) -> String {
             )),
             previous(count)
         ),
-        "inferred types" => format!(
-            "{main}let a0 = array(x); {} }}",
-            joined(count, &|index| format!(
-                "let a{index} = array(a{});",
-                previous(index)
-            ))
-        ),
         _ => format!(
             "const Z = 0u;\nconst A0 = array(1u);\n{}{main}x = 1u; }}",
             joined(count, &|index| format!(
@@ -1323,6 +1341,35 @@ fn levels_of(source: &str) -> u32 {
 fn probe_result(text: &str) -> Option<&str> {
     text.lines()
         .find_map(|line| line.split_once("FXC-RESULT ").map(|(_, said)| said))
+}
+
+#[test]
+fn bisects_on_fxc_s_refusal_alone_never_on_its_lack_of_memory() {
+    // FXC's words from the probe's runs on WARP: its constant buffer's refusal (run
+    // 51337465983), its parser's at 12,000 levels and its lack of memory (run 51734453248).
+    let device = |why: &str| crate::RunError::Device {
+        adapter: "Microsoft Basic Render Driver (dx12)".to_owned(),
+        why: why.to_owned(),
+    };
+    let budget = crate::RunError::TranslationTooLarge { budget: 5 };
+    assert_eq!(
+        [
+            device("main(28403,714): error X3093: out of memory while parsing"),
+            device("main(12017,9998): memory exhausted"),
+            device("error X4601: the size of constant buffer table is 4097 16-byte entries"),
+            budget.clone(),
+        ]
+        .iter()
+        .map(|error| classed(error).split(':').next().map(str::to_owned))
+        .collect::<Vec<_>>(),
+        ["not measured", "refused", "refused", "not compiled"].map(|class| Some(class.to_owned())),
+        "each refusal in its class"
+    );
+    assert_eq!(
+        classed(&budget),
+        format!("not compiled: {}", traced(&budget.to_string())),
+        "the refusal's own words after its class"
+    );
 }
 
 #[test]
@@ -1471,10 +1518,7 @@ fn probes_what_fxc_compiles() {
             match made.and_then(|kernel| kernel.run(&[], crate::Workgroups(1, 1, 1)).map(drop)) {
                 Ok(()) => "ok".to_owned(),
                 // The harness's own budget, before FXC: no refusal of the device to bisect.
-                Err(error @ crate::RunError::TranslationTooLarge { .. }) => {
-                    format!("not compiled: {}", traced(&error.to_string()))
-                }
-                Err(error) => format!("refused: {}", traced(&error.to_string())),
+                Err(error) => classed(&error),
             }
         };
         let mut stdout = std::io::stdout();
