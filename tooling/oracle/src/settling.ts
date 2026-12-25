@@ -129,18 +129,22 @@ export function asRecord(value: unknown): object | undefined {
 }
 
 /**
- * The rate and phase of each detector's window-edge case: its lowest case's sine, whose period
- * exceeds the window minus one, at the phase of a grid of 4,096 that leaves the least margin a
- * frame before the start among those whose onset needs no more than the steady sine (`j = 0`),
- * where the start is `T1 + L - 1` and the former start, `T1 + L - 2`, read a window short of a
- * whole steady sine. Found by the probe of 2026-12-25 (the third finding of reviewer L3 in the
- * light review of catch-up run 10's fixes), at the rate whose lowest case leaves the least.
+ * The rate and the phase's index `k` on the grid {@link EDGE_GRID} of each detector's
+ * window-edge case: its lowest case's sine, whose period exceeds the window minus one, at the
+ * phase a probe of 2026-12-25 over that grid found to leave the least margin a frame before the
+ * start among those whose onset needs no more than the steady sine (`j = 0`), where the start is
+ * `T1 + L - 1` and the former start, `T1 + L - 2`, read a window short of a whole steady sine,
+ * at the rate whose lowest case leaves the least. Literals of that probe, which no test reruns
+ * yet (#24 step 333).
  */
 export const WINDOW_EDGES = {
-  standard: { rate: 16_000, phase: (2 * Math.PI * 3977) / 4096 },
-  precise: { rate: 384_000, phase: (2 * Math.PI * 1793) / 4096 },
-  mastering: { rate: 44_100, phase: (2 * Math.PI * 4085) / 4096 },
-} as const satisfies Record<Detector, { readonly rate: number; readonly phase: number }>;
+  standard: { rate: 16_000, k: 3977 },
+  precise: { rate: 384_000, k: 1793 },
+  mastering: { rate: 44_100, k: 4085 },
+} as const satisfies Record<Detector, { readonly rate: number; readonly k: number }>;
+
+/** The grid of phases {@link WINDOW_EDGES} indexes: phase `2πk / EDGE_GRID`. */
+export const EDGE_GRID = 4096;
 
 /**
  * The cases of the file for `rates`, in its order: at each rate, for each detector, the lowest
@@ -172,7 +176,7 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
       cases.push({ name: `${String(rate)}-${detector}-lowest-${String(low)}ms`, input: lowest, frames: undefined });
       const edge = WINDOW_EDGES[detector];
       if (edge.rate === rate) {
-        cases.push({ name: `${String(rate)}-${detector}-window-edge-${String(low)}ms`, input: { ...lowest, phase: edge.phase }, frames: undefined });
+        cases.push({ name: `${String(rate)}-${detector}-window-edge-${String(low)}ms`, input: { ...lowest, phase: (2 * Math.PI * edge.k) / EDGE_GRID }, frames: undefined });
       }
       const high = pick(1);
       cases.push({
