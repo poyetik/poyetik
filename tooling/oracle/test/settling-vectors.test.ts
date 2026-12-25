@@ -318,6 +318,38 @@ describe("the shared limited-settling vectors", { timeout: 60_000 }, () => {
     expect(edges).toBeGreaterThan(0);
   });
 
+  test("hold for each detector one plan at the window's edge, whose period exceeds the window minus one and whose start is a frame past the former one", () => {
+    // From each vector's input and plan alone, apart from limitedPlan: T the detector's taps,
+    // L the lookahead's frames, rounded halves up, at least one, W = L + 2, P = rate / frequency.
+    // At the window's edge the period exceeds W - 1, the steady sine needs a reduction and the
+    // onset no more than it (j = 0), so that the start is T1 + L - 1 = T + 2L - 1, T1 = T - 2 + W:
+    // the former start, T1 + L - 2, was a frame short of a whole steady window.
+    const taps: Record<string, number> = { standard: 12, precise: 32, mastering: 128 };
+    const edges = vectors.filter((vector) => text(vector, "name").includes("-window-edge-"));
+    expect(edges.map((vector) => text(vector, "name"))).toStrictEqual([
+      "16000-standard-window-edge-5ms",
+      "44100-mastering-window-edge-0.5ms",
+      "384000-precise-window-edge-0.5ms",
+    ]);
+    const off: string[] = [];
+    for (const vector of edges) {
+      const [input, plan] = [field(vector, "input"), field(vector, "plan")];
+      const count = taps[detector(input)] ?? Number.NaN;
+      const lookahead = Math.max(1, Math.floor((num(input, "lookahead_ms") * num(input, "rate")) / 1000 + 0.5));
+      const name = text(vector, "name");
+      if (!(num(input, "rate") / num(plan, "frequency") > lookahead + 1)) {
+        off.push(`${name}: a period within the window minus one`);
+      }
+      if (!(num(plan, "steady") > 0 && num(plan, "onset") <= num(plan, "steady"))) {
+        off.push(`${name}: not a steady need the onset does not exceed`);
+      }
+      if (num(plan, "start") !== count + 2 * lookahead - 1) {
+        off.push(`${name}: starts at ${String(num(plan, "start"))}, not ${String(count + 2 * lookahead - 1)}`);
+      }
+    }
+    expect(off).toStrictEqual([]);
+  });
+
   test("sweep every rate of the matrix with every detector, both ends of the lookahead, a sine from its peak, and every refusal", () => {
     const accepted = vectors.filter((vector) => field(field(vector, "plan"), "refused") === undefined).map((vector) => field(vector, "input"));
     const swept = new Set(accepted.map((input) => `${String(num(input, "rate"))} ${detector(input)}`));

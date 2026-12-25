@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A limited-settling vector per detector at the window's edge (`WINDOW_EDGES` in the oracle's `settling.ts`): the lowest sine of its rate at the phase that leaves the least margin a frame before its start, its onset needing no more than the steady sine, held by the oracle's tests to start a frame past the start a frame short of a whole steady window.
 - `spec/limited-keep-vectors.json`, the recipe of the oracle's keep tables and of the rise's frames at every rate of the test matrix, and of the shares the slow stage reaches at 8 kHz in the oracle's tightest case under the default and a 10 ms release, computed in decimal at 60 significant digits by the generator it embeds; the oracle's `limited.test.ts` and `audio-testkit`'s twin of the plans hold their tables to it bit for bit, and their margins to the nearest integer frame as the recipe computes them.
 
 ### Fixed

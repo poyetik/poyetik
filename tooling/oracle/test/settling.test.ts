@@ -25,6 +25,14 @@ function input48k(frequency: number, amplitude: number, phase: number, frames: n
 }
 
 describe("the limited-settling vectors' generator", () => {
+  test("chooses for each detector its lowest case at the phase of a grid of 4,096 that leaves the least margin a frame before the start", () => {
+    // The phases the probe of 2026-12-25 found (light review of catch-up run 10's fixes,
+    // the third finding of reviewer L3), each at the rate whose lowest case leaves the least.
+    expect(named("16000-standard-window-edge-5ms").input).toStrictEqual({ rate: 16_000, detector: "standard", lookahead_ms: 5, frequency: 196, amplitude: 2, phase: (2 * Math.PI * 3977) / 4096 });
+    expect(named("384000-precise-window-edge-0.5ms").input).toStrictEqual({ rate: 384_000, detector: "precise", lookahead_ms: 0.5, frequency: 1980, amplitude: 1, phase: (2 * Math.PI * 1793) / 4096 });
+    expect(named("44100-mastering-window-edge-0.5ms").input).toStrictEqual({ rate: 44_100, detector: "mastering", lookahead_ms: 0.5, frequency: 1838, amplitude: 1, phase: (2 * Math.PI * 4085) / 4096 });
+  });
+
   test("chooses the conformance case's sum of four cables, its amplitude their count", () => {
     expect(named("48000-precise-from-4-cables-1.5ms").input).toStrictEqual({ rate: 48_000, detector: "precise", lookahead_ms: 1.5, frequency: 1000, amplitude: 4, phase: 0, cables: 4 });
   });
@@ -60,7 +68,7 @@ describe("the limited-settling vectors' generator", () => {
 
   test("chooses three sines per rate and detector, the five slow releases, a sum of cables, then one refusal of each kind and one ending before it settles, each named once", () => {
     const all = chosen(RATES);
-    expect(all).toHaveLength(RATES.length * 3 * 3 + 5 + 1 + 6);
+    expect(all).toHaveLength(RATES.length * 3 * 3 + 3 + 5 + 1 + 6);
     expect(BY_NAME.size).toBe(all.length);
     expect(all.slice(-12).map((choice) => [choice.name, choice.frames])).toStrictEqual([
       ["48000-standard-slow-release-from-its-peak-1.5ms", undefined],

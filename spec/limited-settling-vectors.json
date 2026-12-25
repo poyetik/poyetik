@@ -706,6 +706,43 @@
       }
     },
     {
+      "name": "16000-standard-window-edge-5ms",
+      "input": {
+        "rate": 16000,
+        "detector": "standard",
+        "lookahead_ms": 5,
+        "frequency": 196,
+        "amplitude": 2,
+        "phase": 6.100641593421195,
+        "frames": 4267
+      },
+      "plan": {
+        "start": 171,
+        "latency": 86,
+        "frequency": 196,
+        "within": {
+          "lowest": 0.8900190642356887,
+          "highest": 0.8905162626942548
+        },
+        "onset": 0,
+        "steady": 0.5549904678821556,
+        "allowances": {
+          "binary64": {
+            "below": 6.96179877182962e-11,
+            "above": 6.84807242588174e-11
+          },
+          "binary64-as-binary32": {
+            "below": 1.5924706362888145e-7,
+            "above": 5.3147386228858313e-8
+          },
+          "binary32": {
+            "below": 0.000006815133443856161,
+            "above": 0.0000066028759556446734
+          }
+        }
+      }
+    },
+    {
       "name": "16000-standard-near-nyquist-0.5ms",
       "input": {
         "rate": 16000,
@@ -1594,6 +1631,43 @@
       }
     },
     {
+      "name": "44100-mastering-window-edge-0.5ms",
+      "input": {
+        "rate": 44100,
+        "detector": "mastering",
+        "lookahead_ms": 0.5,
+        "frequency": 1838,
+        "amplitude": 1,
+        "phase": 6.266311518512844,
+        "frames": 4267
+      },
+      "plan": {
+        "start": 171,
+        "latency": 86,
+        "frequency": 1838,
+        "within": {
+          "lowest": 0.8910170036771877,
+          "highest": 0.891628477803516
+        },
+        "onset": 0.10897499898256759,
+        "steady": 0.10898299632281225,
+        "allowances": {
+          "binary64": {
+            "below": 3.5153049621435796e-11,
+            "above": 3.4996334732193245e-11
+          },
+          "binary64-as-binary32": {
+            "below": 1.5939785552890014e-7,
+            "above": 5.3180195025833026e-8
+          },
+          "binary32": {
+            "below": 0.0000048556742576485935,
+            "above": 0.000004643166199961306
+          }
+        }
+      }
+    },
+    {
       "name": "44100-mastering-near-nyquist-1.5ms",
       "input": {
         "rate": 44100,
@@ -2477,6 +2551,43 @@
           "binary32": {
             "below": 0.00000285750872456885,
             "above": 0.000002645120835986179
+          }
+        }
+      }
+    },
+    {
+      "name": "384000-precise-window-edge-0.5ms",
+      "input": {
+        "rate": 384000,
+        "detector": "precise",
+        "lookahead_ms": 0.5,
+        "frequency": 1980,
+        "amplitude": 1,
+        "phase": 2.750427552678955,
+        "frames": 4511
+      },
+      "plan": {
+        "start": 415,
+        "latency": 208,
+        "frequency": 1980,
+        "within": {
+          "lowest": 0.8906085674522342,
+          "highest": 0.89101872972558
+        },
+        "onset": 0,
+        "steady": 0.1093914325477659,
+        "allowances": {
+          "binary64": {
+            "below": 3.7197291552129157e-11,
+            "above": 3.5832654126426234e-11
+          },
+          "binary64-as-binary32": {
+            "below": 1.5931486656113017e-7,
+            "above": 5.3144687527639415e-8
+          },
+          "binary32": {
+            "below": 0.0000028575084814858966,
+            "above": 0.0000026451205929032256
           }
         }
       }

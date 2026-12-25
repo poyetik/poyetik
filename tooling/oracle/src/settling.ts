@@ -129,9 +129,24 @@ export function asRecord(value: unknown): object | undefined {
 }
 
 /**
+ * The rate and phase of each detector's window-edge case: its lowest case's sine, whose period
+ * exceeds the window minus one, at the phase of a grid of 4,096 that leaves the least margin a
+ * frame before the start among those whose onset needs no more than the steady sine (`j = 0`),
+ * where the start is `T1 + L - 1` and the former start, `T1 + L - 2`, read a window short of a
+ * whole steady sine. Found by the probe of 2026-12-25 (the third finding of reviewer L3 in the
+ * light review of catch-up run 10's fixes), at the rate whose lowest case leaves the least.
+ */
+export const WINDOW_EDGES = {
+  standard: { rate: 16_000, phase: (2 * Math.PI * 3977) / 4096 },
+  precise: { rate: 384_000, phase: (2 * Math.PI * 1793) / 4096 },
+  mastering: { rate: 44_100, phase: (2 * Math.PI * 4085) / 4096 },
+} as const satisfies Record<Detector, { readonly rate: number; readonly phase: number }>;
+
+/**
  * The cases of the file for `rates`, in its order: at each rate, for each detector, the lowest
  * whole frequency whose period fits the window (its lookahead held so that the window is at
- * most {@link LOWEST_WINDOW} frames), one at 0.43 of the rate and an amplitude of 4, and one
+ * most {@link LOWEST_WINDOW} frames), then, at the rate {@link WINDOW_EDGES} names for that
+ * detector, the same sine at its window-edge phase, one at 0.43 of the rate and an amplitude of 4, and one
  * at 0.13 of the rate from its peak, at least the lowest that fits its window, the lookaheads
  * taken in turn ({@link LOOKAHEADS}); then five sines whose slow stage decides their start, 1 kHz
  * from its peak, in each of its return's regimes and through each detector: at 48 kHz and 1.5 ms,
@@ -153,11 +168,12 @@ export function chosen(rates: readonly number[]): readonly Chosen[] {
       const pick = (offset: number): number => inTurn(LOOKAHEADS, rateAt + detectorAt + offset);
       const narrower = spanOf(1.5, rate) > LOWEST_WINDOW ? LOOKAHEAD_MS.lowest : 1.5;
       const low = spanOf(pick(0), rate) > LOWEST_WINDOW ? narrower : pick(0);
-      cases.push({
-        name: `${String(rate)}-${detector}-lowest-${String(low)}ms`,
-        input: { rate, detector, lookahead_ms: low, frequency: Math.ceil(rate / spanOf(low, rate)), amplitude: inTurn(LOWEST_AMPLITUDES, rateAt), phase: 1 },
-        frames: undefined,
-      });
+      const lowest = { rate, detector, lookahead_ms: low, frequency: Math.ceil(rate / spanOf(low, rate)), amplitude: inTurn(LOWEST_AMPLITUDES, rateAt), phase: 1 };
+      cases.push({ name: `${String(rate)}-${detector}-lowest-${String(low)}ms`, input: lowest, frames: undefined });
+      const edge = WINDOW_EDGES[detector];
+      if (edge.rate === rate) {
+        cases.push({ name: `${String(rate)}-${detector}-window-edge-${String(low)}ms`, input: { ...lowest, phase: edge.phase }, frames: undefined });
+      }
       const high = pick(1);
       cases.push({
         name: `${String(rate)}-${detector}-near-nyquist-${String(high)}ms`,

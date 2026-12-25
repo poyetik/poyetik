@@ -1984,7 +1984,7 @@
         },
         {
           "title": "Add the start formula's worst-phase vector for each detector, a plan whose start exceeds the window minus one at the worst phase, red first against the former start",
-          "done": false
+          "done": true
         },
         {
           "title": "Add the response error's soundness law: a response computed in high precision at the exact angular frequency stays within responseError's bound, with a planted response outside it that the law refuses",
