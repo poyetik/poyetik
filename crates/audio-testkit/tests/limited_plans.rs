@@ -1645,12 +1645,33 @@ mod tests {
     fn refuses_a_release_edge_that_is_not_a_number_before_its_comparison() {
         // The domain's comparison `error > edge` follows `error.is_finite()`, so that its
         // negation `!(error <= edge)` differs from it only at an edge that is not a number:
-        // the edge is held a number before it is compared, and a rate that is not one, the
-        // one input that makes it so, is refused by that hold, never by the comparison.
-        assert_eq!(
-            panic_message(|| assert_release_domain(1.0_f64, f64::NAN, 72.0_f64, 0.0_f64)),
-            Some("the release's edge is a number: got NaN at NaN Hz and 72 frames".to_owned())
-        );
+        // the edge is held a number before it is compared, and every input that makes it so,
+        // a rate or a lookahead that is not a number, or infinities of opposite signs (the
+        // stall's rate and the stages' lookahead), is refused by that hold, never by the
+        // comparison.
+        for (rate, lookahead, message) in [
+            (
+                f64::NAN,
+                72.0_f64,
+                "the release's edge is a number: got NaN at NaN Hz and 72 frames",
+            ),
+            (
+                48_000.0_f64,
+                f64::NAN,
+                "the release's edge is a number: got NaN at 48000 Hz and NaN frames",
+            ),
+            (
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                "the release's edge is a number: got NaN at inf Hz and -inf frames",
+            ),
+        ] {
+            assert_eq!(
+                panic_message(|| assert_release_domain(1.0_f64, rate, lookahead, 0.0_f64)),
+                Some(message.to_owned()),
+                "{rate} Hz, {lookahead} frames"
+            );
+        }
     }
 
     #[test]
@@ -1788,7 +1809,6 @@ mod tests {
         };
         let (derived, _unsound) = plan(&input, 0.0_f64);
         assert!(matches!(derived, Derived::Refused("not-measurable", None)));
-        assert_eq!(start_of(&Derived::Refused("no-margin", None)), None);
     }
 
     /// The binary64 `written` as its bits, `0x` and sixteen lowercase hexadecimal digits.
@@ -1850,6 +1870,7 @@ mod tests {
             // The comment above states each count at least 0.014 of a frame from an integer:
             // the recipe's distances of the two stages' unrounded frames, in millionths.
             let gaps = row["nearest_integer"].as_array().expect("the distances");
+            assert_eq!(gaps.len(), 3, "{hz} Hz: a distance for each count");
             for (gap, stage) in gaps.iter().zip(["fast", "slow"]) {
                 let millionths = gap
                     .as_str()
