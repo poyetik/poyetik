@@ -109,8 +109,9 @@ shared with other work, but the one on WARP below.
 
 - **What FXC compiles on WARP** (CI runs 51702603251 and 51688106048, 2026-12-25, GitHub's
   Windows runner, WARP, wgpu 30.0.2 compiling with FXC, a debug build; times from the job log's
-  timestamps, one run each). The FXC probe (`probes_what_fxc_compiles`) wrote each construct of
-  the corpus at its count through naga's HLSL writer with wgpu-hal's options, then compiled it:
+  timestamps, one run each). The FXC probe, a test run in CI's Windows job only, wrote each
+  construct of the corpus at its count through naga's HLSL writer with wgpu-hal's options, then
+  compiled it:
   functions (4,092) in 268,143 bytes of HLSL, structures (4,091) in 137,193, swizzle (4,096) in
   20,791, binary (4,096) in 130,290, prefix (4,096) in 12,598 and `else if` (1,024 links) in
   12,701,444, each compiled in 0.11 to 6.81 s; FXC's time does not follow the bytes. A chain
@@ -120,7 +121,12 @@ shared with other work, but the one on WARP below.
   types (4,092) write 369,116,934 bytes, which FXC compiled and ran in 13 min 58 s on main's run
   (51688106048); the constants (2,045) pass 2 GiB, where the probe stops counting. So the HLSL
   budget is 512 MiB, the inferred types' text rounded up to a power of two, derived from memory
-  and measured on WARP only (`HLSL_BUDGET`).
+  and measured on WARP only (`HLSL_BUDGET`). The probe waited 400 s of its budget of 2,700 s in
+  run 51702603251, all 2,700 s in run 51734453248 (a refusal for want of memory, `X3093`, taken
+  for FXC's and bisected), and 370 s in run 51830143073, which found the same counts. It was a
+  measuring tool, not a proof, and was removed on 2026-12-25 by the commit "test(wgsl-test):
+  remove the FXC probe"; its code is that commit's parent's. A limit each compiler is measured
+  to take, read on the user's device, is #46 step 53.
 
 - **A callback taken as fired once the poll returned** (a debug build, 2026-11-24, load 2.5 to
   5.8): the stress test below, `Mapped`'s wait replaced by a `try_recv`, failed in 61 of 200,
