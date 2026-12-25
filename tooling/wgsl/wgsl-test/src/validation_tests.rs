@@ -424,15 +424,16 @@ const METAL_REFUSES: &str = "fatal error: bracket nesting level exceeded maximum
 /// The words of FXC's refusal of a kernel nested past its parser's stack, measured on WARP
 /// (CI run 51702603251, GitHub's Windows runner): a chain of `* x` compiled at 9,986 levels,
 /// and was refused at 9,987 and at 12,000 with "memory exhausted", FXC's parser stack, as its
-/// message reads.
-const FXC_REFUSES_DEPTH: &str = "memory exhausted";
+/// message reads, right after the position FXC gives its errors (`main(12017,9998): `), where
+/// any other refusal of FXC gives its own code (`X3000: `).
+const FXC_REFUSES_DEPTH: &str = "): memory exhausted";
 
 /// The words wgpu-hal opens FXC's refusal of a kernel with, as run 51702603251 printed them.
 const FXC_REFUSED: &str = "FXC D3DCompile error";
 
 /// Whether a device's refusal `why` is FXC's refusal of a kernel past its parser's stack: FXC's
-/// own refusal ([`FXC_REFUSED`]), its words ([`FXC_REFUSES_DEPTH`]) after it, never another
-/// refusal holding the same words.
+/// own refusal ([`FXC_REFUSED`]), its words right after a position ([`FXC_REFUSES_DEPTH`]) after
+/// it, never another refusal holding the same words.
 fn fxc_refused_depth(why: &str) -> bool {
     why.split_once(FXC_REFUSED)
         .is_some_and(|(_, after)| after.contains(FXC_REFUSES_DEPTH))
@@ -448,6 +449,8 @@ fn takes_fxc_s_parser_refusal_alone_for_its_depth_limit() {
     for other in [
         "the device ran out of memory: memory exhausted",
         "memory exhausted, then FXC D3DCompile error (0x80004005): main(1,1): X3000: syntax error",
+        "Internal error: FXC D3DCompile error (0x80004005): main(1,1): X3000: syntax error, memory \
+         exhausted",
         "Internal error: FXC D3DCompile error (0x80004005): main(1,1): X3093: out of memory while \
          parsing",
     ] {
