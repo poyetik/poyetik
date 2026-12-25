@@ -3032,7 +3032,7 @@
           "block": 2
         },
         {
-          "title": "Decide whether Depth::MOST is lowered, on every backend, to a depth FXC compiles on WARP with a margin, about 8,192 (a breaking change of a public constant), after a probe of every construct of the corpus at that depth on WARP; until then DirectX 12's depth is the one measured on WARP (9,986 levels compile, 9,987 are refused, FXC's parser stack), stated and asserted as Metal's is",
+          "title": "A depth limit per compiler the user can read and set: one level per compiler, the least measured over its constructs, and one per construct for advanced users, each measured (with what it was measured on) or unknown; an unknown compiler falls back to the default with a warning in the returned value that names the setting, and a ceiling above a measured limit is kept and refused at compile with both figures; an opt-in probe that measures the device's compiler; its shape and the default's value decided with the maintainer before any code",
           "done": false
         }
       ]

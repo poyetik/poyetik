@@ -61,6 +61,23 @@ surviving mutant, and the supply chain. To run its tests alone, from the root:
 cargo test --manifest-path tooling/wgsl/Cargo.toml --workspace --locked -- --include-ignored
 ```
 
+## Depth on each backend
+
+A source's depth (`Depth`, 1 to 16,384 levels, 4,096 by default) bounds naga's stack, not what
+a backend's compiler takes, which may be less: the compiler then refuses the kernel in its own
+words. Measured, each on one machine, the dates and runs in "Measurements" below:
+
+| Compiler | Machine | Deepest compiled |
+|---|---|---|
+| Metal's | an Apple M2 Pro | named constants 127, expressions and `else if` chains about 254, structures 527 (brackets past 256 refused) |
+| FXC, DirectX 12's | WARP, on GitHub's Windows runner | a chain of `* x`: 9,986 (9,987 refused); every construct at the default depth |
+| lavapipe, Vulkan's | CI's Linux runner | every construct at 1,024 and 4,096, none refused |
+
+So a kernel meant to compile on every compiler measured stays under about 127 levels. Not
+measured: the drivers of real GPUs (NVIDIA, AMD, Intel), DXC and every FXC but the runner's,
+browsers' compilers, OpenGL and GLES, other versions of macOS and other Apple GPUs. A limit to
+read per compiler is #46 step 53.
+
 ## Measurements
 
 Dated records the code points to, each with its conditions. All on an Apple M2 Pro (Metal, 16 GiB)

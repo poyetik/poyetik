@@ -45,6 +45,15 @@ mod tests;
 /// [`Depth::MOST`], reserved, not used, until a source that deep comes, and refused as a thread the
 /// system will not give (never an abort, on a 64-bit host) where the system will not reserve it. A
 /// depth bounds the stack, not the time, which a [`Breadth`] bounds.
+///
+/// A depth bounds naga, not the backend's compiler, which may take less, in its own words
+/// ([`RunError::Device`](crate::RunError::Device)). Measured, each on one machine (the WGSL tools
+/// workspace's README, "Depth on each backend"): Metal's compiler, on an Apple M2 Pro, compiled
+/// expressions and `else if` chains to about 254 levels, structures to 527 and named constants
+/// to 127, refusing a nesting of brackets past 256; FXC, DirectX 12's, on WARP, compiled a chain
+/// of `* x` at 9,986 levels and refused 9,987; lavapipe, Vulkan's on Linux, refused nothing up to
+/// 4,096. A kernel meant to compile on every compiler measured stays under about 127 levels. Not
+/// measured: the drivers of real GPUs, DXC, browsers' compilers and OpenGL.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Depth(u32);
 
