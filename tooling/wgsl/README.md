@@ -82,7 +82,7 @@ read per compiler is #46 step 53.
 ## Measurements
 
 Dated records the code points to, each with its conditions. All on an Apple M2 Pro (Metal, 16 GiB)
-shared with other work, but the one on WARP below.
+shared with other work, but the two on WARP below.
 
 - **The largest uniform DirectX 12's compiler takes** (CI run 51337465983, 2026-12-23, GitHub's
   Windows runner, WARP, "Microsoft Basic Render Driver (dx12)", wgpu 30.0.2 compiling with FXC): a
@@ -116,10 +116,11 @@ shared with other work, but the one on WARP below.
   20,791, binary (4,096) in 130,290, prefix (4,096) in 12,598 and `else if` (1,024 links) in
   12,701,444, each compiled in 0.11 to 6.81 s; FXC's time does not follow the bytes. A chain
   of `* x` compiled at 9,986 levels and was refused at 9,987 and at 12,000, "memory exhausted",
-  FXC's parser stack, as its message reads (a Bison parser's, by its words, not confirmed)
+  FXC's parser stack, as its message reads (a Bison parser's, by its words, not confirmed):
+  a dated record, since the probe is removed; a test holds only the refusal at 12,000
   (`compiles_a_kernel_past_the_default_depth_on_its_levels_as_its_backend_does`). Inferred
   types (4,092) write 369,116,934 bytes, which FXC compiled and ran in 13 min 58 s on main's run
-  (51688106048); the constants (2,045) pass 2 GiB, where the probe stops counting. So the HLSL
+  (51688106048); the constants (2,046) pass 2 GiB, where the probe stopped counting. So the HLSL
   budget is 512 MiB, the inferred types' text rounded up to a power of two, derived from memory
   and measured on WARP only (`HLSL_BUDGET`). The probe waited 400 s of its budget of 2,700 s in
   run 51702603251, all 2,700 s in run 51734453248 (a refusal for want of memory, `X3093`, taken

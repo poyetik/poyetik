@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `RunError::TranslationTooLarge` (`wgsl-test`): a source whose HLSL text passes the harness's budget (`HLSL_BUDGET`), refused by `Kernel::new` before any backend compiles it, with the budget it passed.
+
 ### Changed
 
 - `Kernel::new` (`wgsl-test`) refuses a binding the device cannot bind, the fewest bytes its shader declares past the device's limit, with `RunError::TooLarge`, before any backend compiles it, so that every backend refuses it alike: DirectX 12's compiler refused a uniform of more than 4,096 16-byte entries itself, where the others compiled it (the WGSL tools workspace's README, "Measurements"); `RunError::TooLarge` says the bytes without "given".
