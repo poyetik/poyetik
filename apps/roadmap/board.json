@@ -3273,7 +3273,7 @@
         },
         {
           "title": "The Windows job in a workflow of its own (windows-isolated.yml), which the check calls and a developer starts by hand, whole or for the tests a filterset selects, each test in a process of its own, its log uploaded",
-          "done": false
+          "done": true
         },
         {
           "title": "The Windows failures counted again once wgsl-test refuses a uniform past the device's limit: the constants case aborts the test process on an allocation of 20 GiB (run 51325403240), so two of wgsl-test's 304 unit tests had no result, and its binary's tests, its integration tests and its doc tests never ran",
