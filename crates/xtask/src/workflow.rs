@@ -670,9 +670,11 @@ pub(crate) fn windows_job(asked: &str) -> Vec<String> {
 /// reads no zip.
 ///
 /// What the tests print is uploaded as the artifact `windows-log`, whatever the outcome, a
-/// timeout included (`always()`). `report_only` keeps a failure from failing the calling run;
-/// a run by hand has no such input, so its failure is red. git and grep come with the runner's
-/// image, rustup's toolchain is the pinned one, and cargo-nextest its pin of [`PINNED_TOOLS`].
+/// timeout included (`always()`). A run holds one artifact of a name, so one run calls this
+/// workflow at most once (review: a second call's upload would fail). `report_only` keeps a
+/// failure from failing the calling run; a run by hand has no such input, so its failure is
+/// red. git and grep come with the runner's image, rustup's toolchain is the pinned one, and
+/// cargo-nextest its pin of [`PINNED_TOOLS`].
 #[must_use]
 pub fn windows_workflow_text() -> Vec<String> {
     let mut lines = windows_inputs();

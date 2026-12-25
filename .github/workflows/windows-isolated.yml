@@ -10,7 +10,7 @@
 # those tests of that workspace, each in its own process, so that one that aborts hides no
 # other: a diagnosis, never a proof (doc tests are not run). Another workflow calls it with
 # `uses: ./.github/workflows/windows-isolated.yml` and the same inputs. What the tests print is
-# the artifact windows-log.
+# the artifact windows-log, a name a run can hold once: one run calls this workflow at most once.
 #
 # The tests run on WARP, Direct3D 12's software adapter, pinned (Microsoft.Direct3D.WARP on
 # NuGet, its SHA-256 checked, copied beside the test programs, which Windows loads before
