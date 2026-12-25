@@ -421,6 +421,11 @@ fn refuses_a_source_too_broad_for_naga_before_naga_reads_it() {
 /// kernel at the depth limit may meet, after naga's writer has run.
 const METAL_REFUSES: &str = "fatal error: bracket nesting level exceeded maximum of 256";
 
+/// The words of FXC's refusal of a kernel nested past its parser's stack, measured on WARP
+/// (CI run 51702603251, GitHub's Windows runner): a chain of `* x` compiled at 9,986 levels,
+/// and was refused at 9,987 and at 12,000 with "memory exhausted", FXC's parser stack, as its
+/// message reads.
+const FXC_REFUSES_DEPTH: &str = "memory exhausted";
 
 /// The tests that compile a kernel at the depth limit, each holding 6.8 to 8.0 GiB through lavapipe
 /// on CI's runner (crates/xtask/README.md, "What the WGSL tests at the depth limit take in memory
@@ -600,13 +605,11 @@ fn compiles_a_kernel_past_the_default_depth_on_its_levels_as_its_backend_does() 
     // Deeper than the default depth's levels (`Depth::DEFAULT`), each an expression's level
     // of `MEASURED`: compiled on the stack of the levels it reaches, naga's writer
     // included, then refused by Metal's own compiler (measured on an Apple M2 Pro,
-    // 2026-11-27), and expected compiled on every other backend (unproven until CI runs them).
+    // 2026-11-27) and by FXC on DirectX 12 (measured on WARP: 9,986 compiles, 9,987 refused,
+    // FXC's parser stack; CI run 51702603251), and expected compiled on every other backend.
     let deeper = crate::Gpu::open(wgpu::Backends::all(), crate::Limits::WebGpu)
         .expect("a GPU of its own")
         .reading_at_most(Depth::at_most(12_000).expect("a depth"));
-    if deeper.adapter().ends_with("(dx12)") {
-        return;
-    }
     crate::tests::trace(&format!("12,000 deep on {}: compiling", deeper.adapter()));
     let compiled = crate::Kernel::new(&deeper, &deep_kernel(12_000), "main").map(drop);
     crate::tests::trace(&format!("12,000 deep: {compiled:?}"));
@@ -618,6 +621,16 @@ fn compiles_a_kernel_past_the_default_depth_on_its_levels_as_its_backend_does() 
                     if why.contains(METAL_REFUSES)
             ),
             "12,000 deep on {}: refused by Metal's compiler alone: {compiled:?}",
+            deeper.adapter()
+        );
+    } else if deeper.adapter().ends_with("(dx12)") {
+        assert!(
+            matches!(
+                &compiled,
+                Err(crate::RunError::Device { why, .. })
+                    if why.contains(FXC_REFUSES_DEPTH)
+            ),
+            "12,000 deep on {}: refused by FXC's parser alone: {compiled:?}",
             deeper.adapter()
         );
     } else {

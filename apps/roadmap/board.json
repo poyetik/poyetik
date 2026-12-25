@@ -2771,7 +2771,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-25",
-      "updatedAt": "2026-12-20",
+      "updatedAt": "2026-12-25",
       "tasks": [
         {
           "title": "The suite's Cargo workspace, tooling/wgsl/: its own lockfile and supply-chain policy, package fields and lints identical to the root's, wgpu and naga pinned to the GPU renderer's versions, all checked; known to xtask as a third workspace (lints, tests, coverage, mutants, supply chain)",
@@ -3030,6 +3030,10 @@
           "title": "Fix, each test first, the findings of the fifth deep review of the WGSL proof suite set aside after its blocking fixes (D1-n1, D2-n1, D6-n2, D7-n1, D10-n1, D12-n1, D13-n1, D14-n3, D17-n1, H2-1, H2-2, H3-1, H5-4, H5-7, H6-3, H7-1, H7-2, H7-3, H7-4, H7-6, H10-1, H10-2, H10-4, H10-5, H12-1 to H12-6, H12-8 to H12-11, H13-1, H13-2, H13-3, H13-5, H14-1 to H14-5, H16-2, H16-3, H17-1, H17-2, H17-3; H13-1's choice, between measuring a seed the small limits refuse again at the default limits and running naga once at them, taken first), and the remarks of the first light review of its fixes on the height law's floors, its cheats' failure kinds, its records and a filter's name, two citations of a review, and the alias names that spell a declaration's word; then check by content that each landed, and review the fixes in a light review before block 2 merges",
           "done": false,
           "block": 2
+        },
+        {
+          "title": "Decide whether Depth::MOST is lowered, on every backend, to a depth FXC compiles on WARP with a margin, about 8,192 (a breaking change of a public constant), after a probe of every construct of the corpus at that depth on WARP; until then DirectX 12's depth is the one measured on WARP (9,986 levels compile, 9,987 are refused, FXC's parser stack), stated and asserted as Metal's is",
+          "done": false
         }
       ]
     },

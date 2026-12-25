@@ -95,7 +95,10 @@ shared with other work, but the one on WARP below.
   the corpus at its count through naga's HLSL writer with wgpu-hal's options, then compiled it:
   functions (4,092) in 268,143 bytes of HLSL, structures (4,091) in 137,193, swizzle (4,096) in
   20,791, binary (4,096) in 130,290, prefix (4,096) in 12,598 and `else if` (1,024 links) in
-  12,701,444, each compiled in 0.11 to 6.81 s; FXC's time does not follow the bytes. Inferred
+  12,701,444, each compiled in 0.11 to 6.81 s; FXC's time does not follow the bytes. A chain
+  of `* x` compiled at 9,986 levels and was refused at 9,987 and at 12,000, "memory exhausted",
+  FXC's parser stack, as its message reads (a Bison parser's, by its words, not confirmed)
+  (`compiles_a_kernel_past_the_default_depth_on_its_levels_as_its_backend_does`). Inferred
   types (4,092) write 369,116,934 bytes, which FXC compiled and ran in 13 min 58 s on main's run
   (51688106048); the constants (2,045) pass 2 GiB, where the probe stops counting. So the HLSL
   budget is 512 MiB, the inferred types' text rounded up to a power of two, derived from memory
