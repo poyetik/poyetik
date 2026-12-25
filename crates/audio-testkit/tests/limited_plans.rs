@@ -710,9 +710,15 @@ mod tests {
 
     /// Asserts the release's domain, as the oracle's `released` refuses outside it: a finite
     /// error above what the stages leave after them, their stall and the remainder, and a held
-    /// excess from 0 to `D_b`.
+    /// excess from 0 to `D_b`. The edge is held a number first, so that the comparison, after
+    /// `error.is_finite()`, refuses an error at or below it as its negation `!(error <= edge)`
+    /// would: the two differ only at an edge that is not a number.
     fn assert_release_domain(error: f64, rate: f64, lookahead: f64, excess: f64) {
         let edge = release_edge(rate, lookahead);
+        assert!(
+            !edge.is_nan(),
+            "the release's edge is a number: got {edge} at {rate} Hz and {lookahead} frames"
+        );
         let largest = held_excess_bound(error, rate, lookahead);
         assert!(
             error.is_finite() && error > edge && excess >= 0.0_f64 && excess <= largest,
@@ -1632,6 +1638,18 @@ mod tests {
         assert_eq!(
             panic_message(|| released(1.0_f64, 0.0_f64, above, at, 0.0_f64)),
             None
+        );
+    }
+
+    #[test]
+    fn refuses_a_release_edge_that_is_not_a_number_before_its_comparison() {
+        // The domain's comparison `error > edge` follows `error.is_finite()`, so that its
+        // negation `!(error <= edge)` differs from it only at an edge that is not a number:
+        // the edge is held a number before it is compared, and a rate that is not one, the
+        // one input that makes it so, is refused by that hold, never by the comparison.
+        assert_eq!(
+            panic_message(|| assert_release_domain(1.0_f64, f64::NAN, 72.0_f64, 0.0_f64)),
+            Some("the release's edge is a number: got NaN at NaN Hz and 72 frames".to_owned())
         );
     }
 

@@ -645,7 +645,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-24",
+      "updatedAt": "2026-12-25",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1971,8 +1971,8 @@
           "done": false
         },
         {
-          "title": "Test the twin's release-domain refusal below its edge and at NaN as well as at it, asserting each panic message whole (catch_unwind), so that a mutant of the comparison (>= or a negated <=) fails a test; red first",
-          "done": false
+          "title": "Test the twin's release-domain refusal below its edge and at NaN as well as at it, asserting each panic message whole (catch_unwind), so that the comparison's mutant to >= fails a test, and hold the edge a number before the comparison, so that its negation (a negated <=) is equivalent by reading behind the finiteness guard, not killed; red first",
+          "done": true
         },
         {
           "title": "Commit the recipe of the oracle's 60-digit decimal values (the keep tables and riseFrames): a script naming its tool and version, cited by the docs that state the values, as the exp and ln vectors' recipe is, and a test that the docs' values equal the script's",
