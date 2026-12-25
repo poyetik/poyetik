@@ -998,7 +998,15 @@ describe("renderOffline", () => {
             return start !== "never" && frame >= start && frame < (options.stop ?? frames) ? frame - start + 1 : 0;
           };
           return Promise.resolve({
-            getChannelData: (channel: number) => Float32Array.from({ length: frames }, (_empty, frame) => (channel === marker ? marked(frame) : frame + 1000 * channel)),
+            // Filled by a loop, not by Float32Array.from with a callback, which a render of
+            // MAX_MARKED_FRAMES frames would call once a frame for each channel.
+            getChannelData: (channel: number) => {
+              const data = new Float32Array(frames);
+              for (let frame = 0; frame < frames; frame += 1) {
+                data[frame] = channel === marker ? marked(frame) : frame + 1000 * channel;
+              }
+              return data;
+            },
           });
         }
       },
