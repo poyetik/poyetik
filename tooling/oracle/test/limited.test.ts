@@ -574,7 +574,7 @@ describe("the release at every rate of the test matrix", () => {
     }
   });
 
-  test("lies, at its closest, 0.0057 of a frame above a whole frame for the rise, at 8 kHz, as the recipe gives it", () => {
+  test("lies, at its closest, 0.0057 of a frame from a whole frame for the rise, at 8 kHz, as the recipe gives it from either side", () => {
     if (typeof RECIPE !== "object" || RECIPE === null || !("rates" in RECIPE) || !Array.isArray(RECIPE.rates)) {
       throw new TypeError("the recipe holds no rows");
     }
