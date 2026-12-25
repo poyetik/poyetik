@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `wgsl-test validate`, given a directory on Windows, says "not a regular file", as on Unix, where it said "Access is denied": `cli::opened` opens it with `FILE_FLAG_BACKUP_SEMANTICS`, and the check of what it opened refuses it by its handle.
+
 ## [0.48.0] - 2026-12-24
 
 ### Added

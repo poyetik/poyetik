@@ -116,6 +116,10 @@ pub fn arguments(raw: Vec<OsString>) -> Result<Vec<String>, CliError> {
 /// line then asks [`readable`] of what it opened, by its handle, whatever the path named
 /// before. Reading a regular file is not changed by the flag.
 ///
+/// On Windows with `FILE_FLAG_BACKUP_SEMANTICS`, without which Windows opens no directory
+/// ("Access is denied"), so that a directory opens there as on Unix and is refused the same
+/// way, by its handle.
+///
 /// # Errors
 ///
 /// Returns why the file cannot be opened.
@@ -126,6 +130,17 @@ pub fn opened(path: &str) -> io::Result<std::fs::File> {
     {
         let _waiting_for_no_writer =
             std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        /// The flag's value in Microsoft's documentation of `CreateFileW`
+        /// (`dwFlagsAndAttributes`), which asks for it "to obtain a handle to a directory";
+        /// the usual access checks still apply to a process without the backup privileges.
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        let _opening_a_directory = std::os::windows::fs::OpenOptionsExt::custom_flags(
+            &mut options,
+            FILE_FLAG_BACKUP_SEMANTICS,
+        );
     }
     options.open(path)
 }
