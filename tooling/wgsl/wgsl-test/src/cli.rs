@@ -110,7 +110,7 @@ pub fn arguments(raw: Vec<OsString>) -> Result<Vec<String>, CliError> {
         .collect()
 }
 
-/// Opens the file at `path` for reading without waiting for a writer.
+/// Opens the file at `path` for reading, so that what it opened is checked by its handle.
 ///
 /// On Unix with `O_NONBLOCK`, so that a pipe no one writes to opens at once, and the command
 /// line then asks [`readable`] of what it opened, by its handle, whatever the path named
@@ -118,9 +118,10 @@ pub fn arguments(raw: Vec<OsString>) -> Result<Vec<String>, CliError> {
 ///
 /// On Windows with `FILE_FLAG_BACKUP_SEMANTICS`, without which Windows opens no directory
 /// ("Access is denied"), so that a directory opens there as on Unix and is refused the same
-/// way, by its handle. Every check lints the Windows lines, but only the Windows job runs
-/// them, whose failure does not fail the check until roadmap #53 step 5, and neither a
-/// mutation run nor the coverage reads them until roadmap #53 step 9.
+/// way, by its handle. The light, default and full checks lint the Windows lines, but only
+/// the Windows job runs them, whose failure does not fail the check until roadmap #53 step 5.
+/// No mutant of them is built and run, nor is their coverage measured: roadmap #53 step 9 is
+/// to do both, or to review each with the test that fails without it.
 ///
 /// # Errors
 ///
@@ -136,8 +137,11 @@ pub fn opened(path: &str) -> io::Result<std::fs::File> {
     #[cfg(windows)]
     {
         /// The flag's value in Microsoft's documentation of `CreateFileW`
-        /// (`dwFlagsAndAttributes`), which asks for it "to obtain a handle to a directory";
-        /// the usual access checks still apply to a process without the backup privileges.
+        /// (<https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew>,
+        /// `dwFlagsAndAttributes`), which asks for it "to obtain a handle to a directory".
+        /// The usual access checks still apply, but to a process with the backup or restore
+        /// privilege enabled, for which the flag overrides them: such a process may then
+        /// validate a file its access rights deny it, which is only read.
         const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
         let _opening_a_directory = std::os::windows::fs::OpenOptionsExt::custom_flags(
             &mut options,
@@ -152,6 +156,11 @@ pub fn opened(path: &str) -> io::Result<std::fs::File> {
 ///
 /// The command line asks it of the file it opened without waiting ([`opened`]), by its
 /// handle, never of its path: a path replaced after a check could make it read another file.
+///
+/// On Windows a device or a pipe (`NUL`, `CON`, a named pipe) may be taken for a regular file:
+/// the standard library's `is_file`, which the command line passes as `regular`, says there
+/// only that a handle is no directory and no symbolic link. Not observed yet (roadmap #53
+/// step 10).
 ///
 /// # Errors
 ///

@@ -3286,6 +3286,10 @@
         {
           "title": "The lines only Windows compiles (cfg(windows)) are mutated and their coverage measured on the Windows job, or each is reviewed with the test that fails without it",
           "done": false
+        },
+        {
+          "title": "On Windows, wgsl-test validate refuses a device or a pipe (NUL, CON, a named pipe) as no regular file, probed first on the Windows job: std's is_file there says only that a handle is no directory and no symbolic link, so that NUL may pass as an empty source and a pipe may wait for ever; the test's list of files then holds NUL on Windows",
+          "done": false
         }
       ]
     },

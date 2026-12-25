@@ -416,6 +416,8 @@ mod tests {
 
     #[test]
     fn refuses_what_is_no_regular_file() {
+        // On Windows the directory holds `cli::opened`'s `FILE_FLAG_BACKUP_SEMANTICS`: without
+        // it, the open itself is refused ("Access is denied").
         let mut files = vec!["."];
         if cfg!(unix) {
             // Read, it would be an empty source, which is valid.
