@@ -1979,12 +1979,12 @@
           "done": true
         },
         {
-          "title": "Hold the spec's per-rate rest seconds and leads by a test that reads both spec lines and recomputes each figure from its frame literals, refusing a spec that states another; red first against a planted wrong figure",
+          "title": "Hold the spec's per-rate rest seconds and leads to the limiter's rest record, refusing a spec that states another, red first against a planted wrong figure (held by xtask's rest_figures_gate, which #24 step 303 moved out of the test that first held them)",
           "done": true
         },
         {
-          "title": "Add the start formula's worst-phase vector for each detector, a plan whose start exceeds the window minus one at the worst phase, red first against the former start",
-          "done": true
+          "title": "Add the start formula's worst-phase vector for each detector, a plan whose period exceeds the window minus one at the worst phase of a grid of 4,096, red first against the former start; the vectors and their red are in, and owed is the proof of the clause \"at the worst phase of a grid of 4,096\": the scan as measured oracle code, a test of it on a coarse grid, a test that each chosen phase leaves less margin than its two neighbours on the grid, and a record of the full grid's result written by a generator, which the vectors' phases are held to",
+          "done": false
         },
         {
           "title": "Add the response error's soundness law: a response computed in high precision at the exact angular frequency stays within responseError's bound, with a planted response outside it that the law refuses",
@@ -1995,7 +1995,7 @@
           "done": true
         },
         {
-          "title": "Commit the recipe of the Kaiser interpolators' 60-digit decimal values: the coefficients limited.test.ts holds as computed apart (sin and I0 by their series) and the measurement limited.ts's kaiser doc states (at most 2.4 and 9.9 units of 2^-53 from the exact values), with a generator naming its tool and version, cited by both, and a test that the values equal the recipe's; test first",
+          "title": "Commit the recipes of the values the oracle's limited.test.ts holds as computed apart: the Kaiser interpolators' 60-digit decimal coefficients (sin and I0 by their series), with a test that recomputes from that recipe the largest distances limited.ts's kaiser doc states (at most 2.4 and 9.9 units of 2^-53 from the exact values); and the sets computed apart in Python: the scans' R and G of BS.1770's table and of the Kaiser interpolators, the allowances per format, the need's error per detector and format, the plans' starts, onset and steady needs and ranges, the start of 10,203 frames and the 15 kHz case's allowances; each recipe a generator naming its tool and version, cited by the docs and tests that hold its values, with a test that the values equal the recipe's; test first",
           "done": false
         }
       ]
