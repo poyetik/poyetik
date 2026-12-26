@@ -6,9 +6,10 @@ extern crate alloc;
 use alloc::vec;
 use alloc::vec::Vec;
 
+use super::__box_state::total;
 use super::{
     BoxType, Exact, Field, Flushed, Held, RecordKey, StateError, StateFields, box_record_bytes,
-    read_box_record, total, write_box_record,
+    read_box_record, write_box_record,
 };
 use crate::{AlgorithmVersion, Binary32, Binary64, Precision, SampleRate};
 
@@ -1154,7 +1155,7 @@ fn writes_a_state_s_fields_only_into_their_own_length() {
     for len in [0, 1, 2, 4] {
         let mut out = vec![0x5A; len];
         assert_eq!(
-            super::write_record(&mut out, &[&[1, 2], &[3]]),
+            super::__box_state::write_record(&mut out, &[&[1, 2], &[3]]),
             Err(StateError::OtherSize {
                 given: u64::try_from(len).unwrap_or(0),
                 exact: 3,
@@ -1164,7 +1165,10 @@ fn writes_a_state_s_fields_only_into_their_own_length() {
         assert_eq!(out, vec![0x5A; len]);
     }
     let mut out = vec![0x5A; 3];
-    assert_eq!(super::write_record(&mut out, &[&[1, 2], &[3]]), Ok(()));
+    assert_eq!(
+        super::__box_state::write_record(&mut out, &[&[1, 2], &[3]]),
+        Ok(())
+    );
     assert_eq!(out, [1, 2, 3]);
 }
 

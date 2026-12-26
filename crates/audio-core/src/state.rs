@@ -183,9 +183,9 @@ pub enum StateError {
         /// Its bits.
         bits: FloatBits,
     },
-    /// A record's size, or the fields' bytes given to [`write_record`], passes `u32::MAX`
-    /// bytes, the largest its 32-bit size field holds: a built-in box type's name of 4 GiB or
-    /// more (a state of [`crate::box_state!`] that large does not compile).
+    /// A record's size, or the fields' bytes given to [`__box_state::write_record`], passes
+    /// `u32::MAX` bytes, the largest its 32-bit size field holds: a built-in box type's name of
+    /// 4 GiB or more (a state of [`crate::box_state!`] that large does not compile).
     TooLarge,
     /// The record was written by a build of another arithmetic mode
     /// (`spec/engine-design.md`, decision 10), whose renders differ.
@@ -323,6 +323,21 @@ impl fmt::Display for StateError {
 ///         Ok(Self)
 ///     }
 /// }
+/// ```
+///
+/// The functions its encoding calls are the macro's alone too, under its hidden module,
+/// never at this module's path:
+///
+/// ```compile_fail,E0425
+/// let _ = audio_core::state::write_record(&mut [], &[]);
+/// ```
+///
+/// ```compile_fail,E0425
+/// let _ = audio_core::state::total(&[]);
+/// ```
+///
+/// ```compile_fail,E0425
+/// let _: Result<(), _> = audio_core::state::read_record(&[], |_| Ok(()));
 /// ```
 pub trait StateFields: Sized + __box_state::StateSeal {
     /// The state version of its box type, at least 1 (`spec/engine-design.md`,
@@ -508,6 +523,68 @@ pub mod __box_state {
     ///
     /// A crate that names this hidden path on purpose is outside what the seal holds.
     pub trait StateSeal {}
+
+    /// Writes `fields`, the bytes of a state's fields in order, into `out`, of exactly their
+    /// total length.
+    ///
+    /// It is [`crate::box_state!`]'s body of [`super::StateFields::write`], which encodes every
+    /// field before it calls this, so that a refused field leaves `out` as it was; the length it
+    /// checks is the fields' own, which is the state's [`super::StateFields::BYTES`] since each
+    /// kind's bytes are of its declared size ([`super::Field::BYTES`]).
+    ///
+    /// # Errors
+    ///
+    /// [`super::StateError::TooLarge`] when the fields' bytes pass `u32::MAX`,
+    /// [`super::StateError::OtherSize`] when `out` is not their length; `out` is then as it was.
+    pub fn write_record(out: &mut [u8], fields: &[&[u8]]) -> Result<(), super::StateError> {
+        let exact = super::bytes_of(fields.iter().map(|field| field.len()));
+        super::exact_size(out.len(), exact)?;
+        for (byte, written) in out
+            .iter_mut()
+            .zip(fields.iter().flat_map(|field| field.iter()))
+        {
+            *byte = *written;
+        }
+        Ok(())
+    }
+
+    /// Reads a state from `bytes` through `fields`, which reads each field of it in order
+    /// ([`crate::box_state!`]'s body of [`super::StateFields::read`]), then refuses bytes left
+    /// over.
+    ///
+    /// # Errors
+    ///
+    /// The first refusal of `fields`, then [`super::StateError::Trailing`].
+    pub fn read_record<T, F>(bytes: &[u8], fields: F) -> Result<T, super::StateError>
+    where
+        F: FnOnce(&mut super::Reader<'_>) -> Result<T, super::StateError>,
+    {
+        let mut reader = super::Reader { rest: bytes };
+        let state = fields(&mut reader)?;
+        if reader.rest.is_empty() {
+            Ok(state)
+        } else {
+            Err(super::StateError::Trailing {
+                extra: u32::try_from(reader.rest.len()).unwrap_or(u32::MAX),
+            })
+        }
+    }
+
+    /// The total of `sizes`, a state's size from its fields', or none past `u32::MAX`: a size
+    /// [`crate::box_state!`] refuses at compile time, so that no state's size saturates.
+    #[must_use]
+    pub const fn total(sizes: &[u32]) -> Option<u32> {
+        let mut bytes: u32 = 0;
+        let mut rest = sizes;
+        while let [size, tail @ ..] = rest {
+            let Some(added) = bytes.checked_add(*size) else {
+                return None;
+            };
+            bytes = added;
+            rest = tail;
+        }
+        Some(bytes)
+    }
 }
 
 /// The bytes left to read of a state, in order: only this module takes them, through the
@@ -557,67 +634,6 @@ impl<'bytes> Reader<'bytes> {
         self.rest = tail;
         Ok(head)
     }
-}
-
-/// Writes `fields`, the bytes of a state's fields in order, into `out`, of exactly their
-/// total length.
-///
-/// It is [`crate::box_state!`]'s body of [`StateFields::write`], which encodes every field
-/// before it calls this, so that a refused field leaves `out` as it was; the length it
-/// checks is the fields' own, which is the state's [`StateFields::BYTES`] since each kind's
-/// bytes are of its declared size ([`Field::BYTES`]).
-///
-/// # Errors
-///
-/// [`StateError::TooLarge`] when the fields' bytes pass `u32::MAX`, [`StateError::OtherSize`]
-/// when `out` is not their length; `out` is then as it was.
-pub fn write_record(out: &mut [u8], fields: &[&[u8]]) -> Result<(), StateError> {
-    let exact = bytes_of(fields.iter().map(|field| field.len()));
-    exact_size(out.len(), exact)?;
-    for (byte, written) in out
-        .iter_mut()
-        .zip(fields.iter().flat_map(|field| field.iter()))
-    {
-        *byte = *written;
-    }
-    Ok(())
-}
-
-/// Reads a state from `bytes` through `fields`, which reads each field of it in order
-/// ([`crate::box_state!`]'s body of [`StateFields::read`]), then refuses bytes left over.
-///
-/// # Errors
-///
-/// The first refusal of `fields`, then [`StateError::Trailing`].
-pub fn read_record<T, F>(bytes: &[u8], fields: F) -> Result<T, StateError>
-where
-    F: FnOnce(&mut Reader<'_>) -> Result<T, StateError>,
-{
-    let mut reader = Reader { rest: bytes };
-    let state = fields(&mut reader)?;
-    if reader.rest.is_empty() {
-        Ok(state)
-    } else {
-        Err(StateError::Trailing {
-            extra: u32::try_from(reader.rest.len()).unwrap_or(u32::MAX),
-        })
-    }
-}
-
-/// The total of `sizes`, a state's size from its fields', or none past `u32::MAX`: a size
-/// [`crate::box_state!`] refuses at compile time, so that no state's size saturates.
-#[must_use]
-pub const fn total(sizes: &[u32]) -> Option<u32> {
-    let mut bytes: u32 = 0;
-    let mut rest = sizes;
-    while let [size, tail @ ..] = rest {
-        let Some(added) = bytes.checked_add(*size) else {
-            return None;
-        };
-        bytes = added;
-        rest = tail;
-    }
-    Some(bytes)
 }
 
 /// Whether a buffer of `given` bytes is `exact` bytes: compared in 64 bits, so that no
@@ -1195,14 +1211,17 @@ macro_rules! box_state {
                 ::core::option::Option::None => ::core::panic!("a state version is at least 1"),
             };
 
-            const BYTES: u32 = match $crate::state::total(&[
+            const BYTES: u32 = match $crate::state::__box_state::total(&[
                 $(<$kind as $crate::state::Field<$type>>::BYTES),*
             ]) {
                 ::core::option::Option::Some(bytes) => bytes,
                 ::core::option::Option::None => ::core::panic!("a state of 4 GiB or more"),
             };
 
-            fn write(&self, out: &mut [u8]) -> ::core::result::Result<(), $crate::state::StateError> {
+            fn write(
+                &self,
+                out: &mut [u8],
+            ) -> ::core::result::Result<(), $crate::state::StateError> {
                 $(
                     let $field = <$kind as $crate::state::Field<$type>>::encode(
                         &self.$field,
@@ -1210,7 +1229,7 @@ macro_rules! box_state {
                     )?;
                 )*
                 $crate::state::StateFields::check_domain(self)?;
-                $crate::state::write_record(
+                $crate::state::__box_state::write_record(
                     out,
                     &[$(::core::convert::AsRef::<[u8]>::as_ref(&$field)),*],
                 )
@@ -1221,7 +1240,7 @@ macro_rules! box_state {
             }
 
             fn read(bytes: &[u8]) -> ::core::result::Result<Self, $crate::state::StateError> {
-                $crate::state::read_record(bytes, |_reader| {
+                $crate::state::__box_state::read_record(bytes, |_reader| {
                     ::core::result::Result::Ok(Self {
                         $(
                             $field: <$kind as $crate::state::Field<$type>>::read(
