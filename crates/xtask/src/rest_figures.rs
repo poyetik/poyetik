@@ -28,7 +28,9 @@ const BURSTS: [(u32, u32, f64); 5] = [
 ];
 
 /// What the record measures after one burst, in frames after its last frame: the last gain
-/// below 1, the first frame from which every path holds only zeros, and the switch.
+/// below 1, the first frame from which every path holds only zeros, and the switch, each
+/// before the next, and the frames from each of the first two to the next, which that order
+/// keeps above 0.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Rest {
     /// The rate, in hertz.
@@ -39,6 +41,20 @@ struct Rest {
     zero: u32,
     /// The frame the lookahead asked is taken at.
     switch: u32,
+    /// The frames from the first frame at rest to the switch, above 0.
+    later: u32,
+    /// The frames from the last gain below 1 to the first frame at rest, above 0.
+    back: u32,
+}
+
+/// The record read in its layout: the date it was measured on, as it states it, and its five
+/// rests, in [`BURSTS`]' order.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Record {
+    /// The date the record was measured on.
+    measured: String,
+    /// The rests after each burst.
+    rests: [Rest; 5],
 }
 
 /// The keys of `object`, sorted.
@@ -48,16 +64,18 @@ fn sorted_keys(object: &serde_json::Map<String, serde_json::Value>) -> Vec<&str>
     keys
 }
 
-/// The record's five rests, in [`BURSTS`]' order, if `text` holds exactly the record's layout:
+/// The record, if `text` holds exactly its layout:
 /// an object of the keys `measured` (a string) and `bursts`, an array of one object per burst
 /// of [`BURSTS`], in its order, each of exactly six keys, the ones it reads, its `rate`, `frames`
-/// and `over_db` those of the burst and the three counts integers of 32 bits above 0.
-fn rests(text: &str) -> Option<[Rest; 5]> {
+/// and `over_db` those of the burst and the three counts integers of 32 bits above 0, each
+/// before the next: `reduced` before `zero` before `switch`.
+fn record_of(text: &str) -> Option<Record> {
     let record: serde_json::Value = serde_json::from_str(text).ok()?;
     let object = record.as_object()?;
-    if sorted_keys(object) != ["bursts", "measured"] || !object.get("measured")?.is_string() {
+    if sorted_keys(object) != ["bursts", "measured"] {
         return None;
     }
+    let measured = object.get("measured")?.as_str()?.to_owned();
     let bursts = object.get("bursts")?.as_array()?;
     // Exactly the bursts of the layout: the zip below would stop at the shorter list and read a
     // burst more as absent.
@@ -75,6 +93,10 @@ fn rests(text: &str) -> Option<[Rest; 5]> {
                     .filter(|&count| count > 0)
             };
             let over = burst.get("over_db")?.as_f64()?;
+            let (reduced, zero, switch) = (count("reduced")?, count("zero")?, count("switch")?);
+            // Each frame before the next: a difference that does not exist, or is 0, is out of
+            // the layout.
+            let apart = |early: u32, late: u32| late.checked_sub(early).filter(|&gap| gap > 0);
             // Six keys, each read below: no other.
             (burst.len() == 6
                 && count("rate")? == hz
@@ -82,22 +104,24 @@ fn rests(text: &str) -> Option<[Rest; 5]> {
                 && over.to_bits() == decibels.to_bits())
             .then_some(Rest {
                 hz,
-                reduced: count("reduced")?,
-                zero: count("zero")?,
-                switch: count("switch")?,
+                reduced,
+                zero,
+                switch,
+                later: apart(zero, switch)?,
+                back: apart(reduced, zero)?,
             })
         })
         .collect::<Option<_>>()?;
-    read.try_into().ok()
+    Some(Record {
+        measured,
+        rests: read.try_into().ok()?,
+    })
 }
 
 /// `numerator / denominator` (a count above 0) rounded to `digits` decimals (one or two),
-/// exactly, in integers: to the nearest, a tie refused (the specification cannot round it), as
-/// the problem it is. The
-/// record's test formats the binary64 quotient (`{:.2}`, `{:.1}`), which rounds its exact
-/// binary value to the nearest: the two agree away from a tie, since a quotient of integers
-/// below 2^32 that is no tie lies at least `1/(2·denominator)` of a unit of its last digit
-/// from one, far beyond the binary64 quotient's error.
+/// exactly, in integers: the quotient scaled by `10^digits`, its whole part and remainder, then
+/// to the nearest, up from above a half and down from below, a tie refused, since the
+/// specification cannot round it.
 fn decimals(numerator: u64, denominator: u64, digits: u32) -> Result<String, String> {
     let scale = 10_u128.saturating_pow(digits);
     let scaled = u128::from(numerator).saturating_mul(scale);
@@ -109,8 +133,9 @@ fn decimals(numerator: u64, denominator: u64, digits: u32) -> Result<String, Str
     let rounded = match rest.saturating_mul(2).cmp(&denominator) {
         Ordering::Equal => {
             return Err(format!(
-                "{REST_VECTORS}: {numerator}/{denominator} lies on a tie at {digits} decimals, \
-                 which the specification cannot round"
+                "{REST_VECTORS}: {numerator}/{denominator} lies on a tie to {digits} \
+                 {places}, which the specification cannot round",
+                places = if digits == 1 { "decimal" } else { "decimals" }
             ));
         }
         Ordering::Greater => whole.saturating_add(1),
@@ -131,15 +156,16 @@ fn seconds(frames: u32, hz: u32) -> Result<String, String> {
 
 /// How much later than the first frame at rest the switch comes, in percent to one decimal.
 fn lead(rest: Rest) -> Result<String, String> {
-    let later = u64::from(rest.switch.saturating_sub(rest.zero)).saturating_mul(100);
+    let later = u64::from(rest.later).saturating_mul(100);
     decimals(later, u64::from(rest.zero), 1)
 }
 
 /// Every fragment the two texts must state, with the path of the text that states it, from the
-/// record's rests: the graze, one frame 0.1 dB over, and the sustained over, a second 20 dB
-/// over, at each rate, and one frame 1 dB over at 48 kHz.
-fn fragments(rests: [Rest; 5]) -> Result<Vec<(&'static str, String)>, String> {
-    let [graze, one_db, sustained, graze_8, sustained_8] = rests;
+/// record: the date it was measured on, and from its rests the graze, one frame 0.1 dB over,
+/// and the sustained over, a second 20 dB over, at each rate, and one frame 1 dB over at
+/// 48 kHz.
+fn fragments(record: &Record) -> Result<Vec<(&'static str, String)>, String> {
+    let [graze, one_db, sustained, graze_8, sustained_8] = record.rests;
     let sustained_seconds = seconds(sustained.zero, sustained.hz)?;
     let sustained_lead = lead(sustained)?;
     let sustained_back = seconds(sustained.reduced, sustained.hz)?;
@@ -157,8 +183,9 @@ fn fragments(rests: [Rest; 5]) -> Result<Vec<(&'static str, String)>, String> {
         ));
     }
     let switch = seconds(graze.switch, graze.hz)?;
+    // The switch less the last gain below 1, in two parts the layout keeps above 0.
     let ahead = decimals(
-        u64::from(graze.switch.saturating_sub(graze.reduced)),
+        u64::from(graze.later).saturating_add(u64::from(graze.back)),
         u64::from(graze.hz),
         1,
     )?;
@@ -172,6 +199,13 @@ fn fragments(rests: [Rest; 5]) -> Result<Vec<(&'static str, String)>, String> {
         seconds(graze_8.reduced, graze_8.hz)?,
     );
     Ok(vec![
+        (
+            MEASUREMENTS,
+            format!(
+                "Measured on {} at the default settings and a maximum of 5 ms",
+                record.measured
+            ),
+        ),
         (
             MEASUREMENTS,
             format!(
@@ -221,8 +255,9 @@ fn joined(text: &str) -> String {
 }
 
 /// Checks that `spec/measurements.md` and `spec/limitations.md` (`measurements`,
-/// `limitations`) state the true-peak limiter's rest figures as the record's frames give them
-/// (`record`, the text of [`REST_VECTORS`]): each second and each share, rounded in integers
+/// `limitations`) state the true-peak limiter's rest figures as the record gives them
+/// (`record`, the text of [`REST_VECTORS`]): the date it was measured on, each second and each
+/// share, rounded in integers
 /// ([`decimals`]), the switch of each rate the same after every burst, and each fragment read
 /// whole across the lines its paragraph wraps it on, so that #24 step 303 holds the figures
 /// without making the two texts any crate's test data, whose change would widen its mutation
@@ -239,7 +274,7 @@ pub(crate) fn rest_figures_gate(
     record: &str,
 ) -> Result<(), Failure> {
     let context = "the rest's figures";
-    let Some(rests) = rests(record) else {
+    let Some(read) = record_of(record) else {
         return verdict(
             context,
             vec![format!(
@@ -247,7 +282,7 @@ pub(crate) fn rest_figures_gate(
             )],
         );
     };
-    let [graze, one_db, sustained, graze_8, sustained_8] = rests;
+    let [graze, one_db, sustained, graze_8, sustained_8] = read.rests;
     if graze.switch != one_db.switch
         || graze.switch != sustained.switch
         || graze_8.switch != sustained_8.switch
@@ -260,7 +295,7 @@ pub(crate) fn rest_figures_gate(
             )],
         );
     }
-    let fragments = match fragments(rests) {
+    let fragments = match fragments(&read) {
         Ok(fragments) => fragments,
         Err(problem) => return verdict(context, vec![problem]),
     };
@@ -276,7 +311,7 @@ pub(crate) fn rest_figures_gate(
             !text.contains(fragment.as_str())
         })
         .map(|(path, fragment)| {
-            format!("{path} does not state \"{fragment}\", as the record's frames give it")
+            format!("{path} does not state \"{fragment}\", as the record gives it")
         })
         .collect();
     verdict(context, problems)

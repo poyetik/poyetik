@@ -1,16 +1,17 @@
 //! Tests of the rest figures gate: the true-peak limiter's rest figures, as the specification
 //! states them, held to the record's frames.
 
-use super::{LIMITATIONS, MEASUREMENTS, REST_VECTORS, decimals, rest_figures_gate};
+use super::{LIMITATIONS, MEASUREMENTS, REST_VECTORS, decimals, record_of, rest_figures_gate};
 use crate::tests::{FAKE_LIMITATIONS, FAKE_MEASUREMENTS, FAKE_REST_RECORD as RECORD, failed};
 
 /// The fragments of `spec/measurements.md` that state the figures, each computed by hand
-/// from [`RECORD`]: 297,275/48,000 = 6.1932 s; the switch 340,839/48,000 = 7.1008 s;
+/// from [`RECORD`]: its date; 297,275/48,000 = 6.1932 s; the switch 340,839/48,000 = 7.1008 s;
 /// 43,564/297,275 = 14.655%; at 8 kHz 49,578/8,000 = 6.1973 s and 7,261/49,578 = 14.646%;
 /// 308,081/48,000 = 6.4184 s and 32,758/308,081 = 10.633%; 332,685/48,000 = 6.9309 s and
 /// 8,154/332,685 = 2.451%; 138,420/48,000 = 2.8838 s, 23,170/8,000 = 2.8963 s,
 /// 202,419/48,000 = 4.217 s and 179,434/48,000 = 3.7382 s.
-const MEASURED_FRAGMENTS: [&str; 4] = [
+const MEASURED_FRAGMENTS: [&str; 5] = [
+    "Measured on 2026-11-19 at the default settings and a maximum of 5 ms",
     "holds only zeros from 6.19 s on at 48 kHz (6.20 s at 8 kHz) and the switch comes at 7.10 s, 14.7% later (14.6% at 8 kHz)",
     "after one frame 1 dB over, at 48 kHz, from 6.42 s, 10.6% later",
     "after a second 20 dB over, from 6.93 s, 2.5% later",
@@ -87,7 +88,7 @@ fn rounds_in_integers_up_from_above_a_half_and_down_from_below() {
     assert_eq!(
         decimals(12_500, 10_000, 1),
         Err(format!(
-            "{REST_VECTORS}: 12500/10000 lies on a tie at 1 decimals, which the specification \
+            "{REST_VECTORS}: 12500/10000 lies on a tie to 1 decimal, which the specification \
              cannot round"
         )),
         "a tie"
@@ -99,15 +100,16 @@ fn refuses_a_text_stating_another_figure_in_each_fragment() {
     // In each fragment, one figure the record gives replaced by one it does not, in the text
     // the gate reads, wrapped.
     for (path, fragment, figure, planted) in [
-        (MEASUREMENTS, 0, "6.19 s", "6.18 s"),
-        (MEASUREMENTS, 0, "14.7%", "14.8%"),
-        (MEASUREMENTS, 0, "7.10 s", "7.11 s"),
-        (MEASUREMENTS, 1, "6.42 s", "6.43 s"),
-        (MEASUREMENTS, 1, "10.6%", "10.7%"),
-        (MEASUREMENTS, 2, "2.5%", "2.6%"),
-        (MEASUREMENTS, 2, "6.93 s", "6.94 s"),
-        (MEASUREMENTS, 3, "4.2 s", "4.3 s"),
-        (MEASUREMENTS, 3, "3.74 s", "3.75 s"),
+        (MEASUREMENTS, 0, "2026-11-19", "2026-11-20"),
+        (MEASUREMENTS, 1, "6.19 s", "6.18 s"),
+        (MEASUREMENTS, 1, "14.7%", "14.8%"),
+        (MEASUREMENTS, 1, "7.10 s", "7.11 s"),
+        (MEASUREMENTS, 2, "6.42 s", "6.43 s"),
+        (MEASUREMENTS, 2, "10.6%", "10.7%"),
+        (MEASUREMENTS, 3, "2.5%", "2.6%"),
+        (MEASUREMENTS, 3, "6.93 s", "6.94 s"),
+        (MEASUREMENTS, 4, "4.2 s", "4.3 s"),
+        (MEASUREMENTS, 4, "3.74 s", "3.75 s"),
         (LIMITATIONS, 0, "6.20 s", "6.21 s"),
         (LIMITATIONS, 0, "14.6%", "14.5%"),
         (LIMITATIONS, 1, "2.90 s", "2.89 s"),
@@ -127,8 +129,8 @@ fn refuses_a_text_stating_another_figure_in_each_fragment() {
         assert_eq!(
             rest_figures_gate(&text_of(&measured), &text_of(&limited), RECORD),
             failed(format!(
-                "the rest's figures: {path} does not state \"{original}\", as the record's \
-                 frames give it"
+                "the rest's figures: {path} does not state \"{original}\", as the record gives \
+                 it"
             )),
             "{planted} in place of {figure}"
         );
@@ -141,7 +143,7 @@ fn refuses_texts_a_record_of_other_frames_does_not_give() {
     // 43,084/297,755 = 14.470%, in the two fragments that state them.
     let record = RECORD.replacen("297275", "297755", 1);
     let measured = MEASURED_FRAGMENTS
-        .first()
+        .get(1)
         .copied()
         .unwrap_or_default()
         .replace("6.19 s on", "6.20 s on")
@@ -156,8 +158,101 @@ fn refuses_texts_a_record_of_other_frames_does_not_give() {
         gate(&record),
         failed(format!(
             "the rest's figures: 2 problems, listed above\n{MEASUREMENTS} does not state \
-             \"{measured}\", as the record's frames give it\n{LIMITATIONS} does not state \
-             \"{limited}\", as the record's frames give it"
+             \"{measured}\", as the record gives it\n{LIMITATIONS} does not state \
+             \"{limited}\", as the record gives it"
+        ))
+    );
+}
+
+/// The shared corpus of rest records, read by this reader and by `audio-core`'s
+/// (`rest_record` in its `limiter_tests.rs`), so that the two accept and refuse the same
+/// documents (`spec/README.md` gives its layout).
+const CORPUS: &str = include_str!("../../../spec/limiter-rest-corpus.json");
+
+/// The cases of [`CORPUS`]'s list `list`: what each holds and its record's text, read in the
+/// corpus's layout, two lists of objects of exactly the keys `what` and `record`, each a string.
+fn corpus(list: &str) -> Vec<(String, String)> {
+    let corpus: serde_json::Value = serde_json::from_str(CORPUS).unwrap_or_default();
+    let mut keys: Vec<&str> = corpus
+        .as_object()
+        .map(|object| object.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    keys.sort_unstable();
+    assert_eq!(keys, ["accepted", "refused"], "the corpus's two lists");
+    let cases: Vec<(String, String)> = corpus
+        .get(list)
+        .and_then(serde_json::Value::as_array)
+        .map(|cases| {
+            cases
+                .iter()
+                .filter_map(|case| {
+                    let case = case.as_object()?;
+                    (case.len() == 2).then_some(())?;
+                    Some((
+                        case.get("what")?.as_str()?.to_owned(),
+                        case.get("record")?.as_str()?.to_owned(),
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        Some(cases.len()),
+        corpus
+            .get(list)
+            .and_then(serde_json::Value::as_array)
+            .map(Vec::len),
+        "every case of {list} in the corpus's layout"
+    );
+    cases
+}
+
+#[test]
+fn reads_every_record_the_shared_corpus_accepts_at_its_limits_included() {
+    let accepted = corpus("accepted");
+    // The record itself, and a count at each limit the layout states, 1 and 2^32 - 1: each read
+    // back as written.
+    assert_eq!(
+        accepted
+            .iter()
+            .map(|(what, _)| what.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "the record as measured",
+            "a count of 1, the least",
+            "a count of 2^32 - 1, the most"
+        ]
+    );
+    for (what, record) in &accepted {
+        assert!(record_of(record).is_some(), "{what}");
+    }
+    let [_, least, most] = [0, 1, 2].map(|case| {
+        accepted
+            .get(case)
+            .and_then(|(_, record)| record_of(record))
+            .map(|record| {
+                let [graze, ..] = record.rests;
+                (graze.reduced, graze.switch)
+            })
+    });
+    assert_eq!(least, Some((1, 340_839)), "a count of 1");
+    assert_eq!(most, Some((138_420, u32::MAX)), "a count of 2^32 - 1");
+    assert_eq!(gate(RECORD), Ok(()), "the record as measured");
+    assert_eq!(
+        accepted.first().map(|(_, record)| record.as_str()),
+        Some(RECORD),
+        "the fake repository's record is the corpus's first"
+    );
+}
+
+#[test]
+fn refuses_texts_a_record_of_another_date_does_not_give() {
+    // The date the specification states is the record's.
+    assert_eq!(
+        gate(&RECORD.replacen("2026-11-19", "2026-11-20", 1)),
+        failed(format!(
+            "the rest's figures: {MEASUREMENTS} does not state \"Measured on 2026-11-20 at the \
+             default settings and a maximum of 5 ms\", as the record gives it"
         ))
     );
 }
@@ -168,73 +263,10 @@ fn refuses_a_record_not_in_its_layout() {
         "the rest's figures: {REST_VECTORS} is not in the layout {MEASUREMENTS} gives it (step \
          6, When)"
     ));
-    for (record, what) in [
-        ("{".to_owned(), "not JSON"),
-        ("[]".to_owned(), "not an object"),
-        (
-            RECORD.replacen("\"measured\": \"2026-11-19\",", "", 1),
-            "no date",
-        ),
-        (
-            RECORD.replacen("\"2026-11-19\"", "20261119", 1),
-            "a date that is no string",
-        ),
-        (
-            RECORD.replacen("\"measured\"", "\"extra\": 0, \"measured\"", 1),
-            "a key more",
-        ),
-        (
-            "{ \"measured\": \"2026-11-19\", \"bursts\": {} }".to_owned(),
-            "bursts that are no list",
-        ),
-        (
-            RECORD.replacen(
-                ",\n  { \"rate\": 8000, \"frames\": 8000, \"over_db\": 20.0, \"reduced\": 29906, \"zero\": 55448, \"switch\": 56839 }",
-                "",
-                1,
-            ),
-            "a burst fewer",
-        ),
-        (
-            RECORD.replacen(
-                "\n ]",
-                ",\n  { \"rate\": 8000, \"frames\": 8000, \"over_db\": 20.0, \"reduced\": 29906, \"zero\": 55448, \"switch\": 56839 }\n ]",
-                1,
-            ),
-            "a burst more",
-        ),
-        (
-            RECORD.replacen(
-                "{ \"rate\": 48000, \"frames\": 1, \"over_db\": 0.1, \"reduced\": 138420, \"zero\": 297275, \"switch\": 340839 }",
-                "[48000, 1, 0.1, 138420, 297275, 340839]",
-                1,
-            ),
-            "a burst that is no object",
-        ),
-        (
-            RECORD.replacen("\"switch\": 340839 }", "\"switch\": 340839, \"more\": 1 }", 1),
-            "a key more in a burst",
-        ),
-        (
-            RECORD.replacen(", \"switch\": 340839 }", " }", 1),
-            "a key fewer in a burst",
-        ),
-        (RECORD.replacen("\"rate\": 48000", "\"rate\": 44100", 1), "another rate"),
-        (RECORD.replacen("\"frames\": 1,", "\"frames\": 2,", 1), "another burst length"),
-        (RECORD.replacen("\"over_db\": 0.1", "\"over_db\": 0.2", 1), "another over"),
-        (RECORD.replacen("\"over_db\": 0.1", "\"over_db\": \"0.1\"", 1), "an over that is no number"),
-        (RECORD.replacen("138420", "0", 1), "a count of 0"),
-        (RECORD.replacen("138420", "4294967296", 1), "a count beyond 32 bits"),
-        (RECORD.replacen("138420", "138420.5", 1), "a count that is no integer"),
-        (RECORD.replacen("297275", "-1", 1), "a negative count"),
-        (RECORD.replacen("340839 },", "\"340839\" },", 1), "a switch that is no number"),
-        (
-            RECORD
-                .replacen("\"over_db\": 0.1, \"reduced\": 138420", "\"over_db\": 1.0, \"reduced\": 138420", 1)
-                .replacen("\"over_db\": 1.0, \"reduced\": 149226", "\"over_db\": 0.1, \"reduced\": 149226", 1),
-            "two bursts in each other's place",
-        ),
-    ] {
+    let cases = corpus("refused");
+    // Every form the corpus refuses, the order of the three frames among them.
+    assert_eq!(cases.len(), 25, "the corpus's refusals");
+    for (what, record) in cases {
         assert_ne!(record, RECORD, "{what}: the fixture differs");
         assert_eq!(gate(&record), refused, "{what}");
     }
@@ -288,7 +320,7 @@ fn refuses_a_figure_on_a_tie() {
         assert_eq!(
             gate(&RECORD.replacen("297275", zero, 1)),
             failed(format!(
-                "the rest's figures: {REST_VECTORS}: {zero}/48000 lies on a tie at 2 decimals, \
+                "the rest's figures: {REST_VECTORS}: {zero}/48000 lies on a tie to 2 decimals, \
                  which the specification cannot round"
             )),
             "{zero} frames"

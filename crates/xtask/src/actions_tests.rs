@@ -2498,7 +2498,7 @@ fn rest_figures_rules() -> Vec<Rule> {
     vec![(
         "rest_figures_gate",
         Action::ReadmeGate,
-        "step: the rest's figures: spec/limitations.md does not state \"(2.88 s after that 0.1 dB over at 48 kHz, 2.90 s at 8 kHz)\", as the record's frames give it",
+        "step: the rest's figures: spec/limitations.md does not state \"(2.88 s after that 0.1 dB over at 48 kHz, 2.90 s at 8 kHz)\", as the record gives it",
         |fake| {
             put(
                 fake,

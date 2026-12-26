@@ -5129,55 +5129,7 @@ fn rests_some_time_after_every_window_and_its_input_given_back() {
             .and_then(|each| usize::try_from(each).ok())
             .expect("a count")
     };
-    // Read in the layout `spec/measurements.md` gives it, as xtask's reader reads it: two keys,
-    // the date a string, and in each burst six keys, each count a whole number above 0 below
-    // 2^32; anything else refused.
-    let record: serde_json::Value = serde_json::from_str(REST_VECTORS).expect("the rest's vectors");
-    let top = record.as_object().expect("the record, keyed");
-    let mut keys = top.keys().map(String::as_str).collect::<Vec<_>>();
-    keys.sort_unstable();
-    assert_eq!(keys, ["bursts", "measured"], "the record's keys");
-    assert!(top["measured"].is_string(), "the date, a string");
-    let bursts = top["bursts"].as_array().expect("the bursts");
-    let whole = |burst: &serde_json::Value, key: &str| {
-        let value = u32::try_from(burst[key].as_u64().expect("a count")).expect("below 2^32");
-        assert!(value > 0, "{key}: a count above 0");
-        usize::try_from(value).expect("a count")
-    };
-    let read = bursts
-        .iter()
-        .map(|burst| {
-            assert_eq!(
-                burst.as_object().expect("a burst, keyed").len(),
-                6,
-                "a burst's six keys, each read here"
-            );
-            (
-                u32::try_from(whole(burst, "rate")).expect("a rate"),
-                whole(burst, "frames"),
-                burst["over_db"].as_f64().expect("decibels"),
-                (
-                    whole(burst, "reduced"),
-                    whole(burst, "zero"),
-                    whole(burst, "switch"),
-                ),
-            )
-        })
-        .collect::<Vec<_>>();
-    // The bursts the record measures, in its order.
-    assert_eq!(
-        read.iter()
-            .map(|(hz, frames, decibels, _)| (*hz, *frames, decibels.to_bits()))
-            .collect::<Vec<_>>(),
-        [
-            (48_000, 1, 0.1_f64.to_bits()),
-            (48_000, 1, 1.0_f64.to_bits()),
-            (48_000, 48_000, 20.0_f64.to_bits()),
-            (8_000, 1, 0.1_f64.to_bits()),
-            (8_000, 8_000, 20.0_f64.to_bits()),
-        ],
-        "the record's bursts"
-    );
+    let read = rest_record(REST_VECTORS).expect("the record, in its layout");
     for (hz, frames, decibels, (reduced, zero, switch)) in read {
         let rate = SampleRate::new(hz).expect("a rate");
         assert_eq!(switch, count(hz), "{hz} Hz: the switch computed apart");
@@ -5193,6 +5145,122 @@ fn rests_some_time_after_every_window_and_its_input_given_back() {
 /// true-peak limiter", step 6, *When*), read by
 /// [`rests_some_time_after_every_window_and_its_input_given_back`].
 const REST_VECTORS: &str = include_str!("../../../spec/limiter-rest-vectors.json");
+
+/// The bursts of a rest record, in its order: the rate in hertz, the frames of the burst, the
+/// decibels it goes over the ceiling, and the frames after it of the last gain below 1, of the
+/// first frame at rest and of the switch.
+type RestBursts = [(u32, usize, f64, (usize, usize, usize)); 5];
+
+/// The bursts of `text`, if it holds a rest record in the layout `spec/measurements.md` gives
+/// it (step 6, *When*), as xtask's reader reads it: two keys, the date a string, and the five
+/// bursts the record measures, in its order, each of six keys, each count a whole number above
+/// 0 below 2^32, the last gain below 1 before the first frame at rest before the switch;
+/// anything else is `None`. The two readers accept and refuse the same documents, the shared
+/// corpus's ([`refuses_every_record_the_shared_corpus_refuses_and_reads_the_rest`]).
+fn rest_record(text: &str) -> Option<RestBursts> {
+    let record: serde_json::Value = serde_json::from_str(text).ok()?;
+    let top = record.as_object()?;
+    let mut keys = top.keys().map(String::as_str).collect::<Vec<_>>();
+    keys.sort_unstable();
+    if keys != ["bursts", "measured"] || !top.get("measured")?.is_string() {
+        return None;
+    }
+    let whole = |burst: &serde_json::Map<String, serde_json::Value>, key: &str| {
+        u32::try_from(burst.get(key)?.as_u64()?)
+            .ok()
+            .filter(|&value| value > 0)
+            .and_then(|value| usize::try_from(value).ok())
+    };
+    let read = top
+        .get("bursts")?
+        .as_array()?
+        .iter()
+        .map(|burst| {
+            let burst = burst.as_object()?;
+            let frames = (
+                whole(burst, "reduced")?,
+                whole(burst, "zero")?,
+                whole(burst, "switch")?,
+            );
+            (burst.len() == 6 && frames.0 < frames.1 && frames.1 < frames.2).then_some((
+                u32::try_from(whole(burst, "rate")?).ok()?,
+                whole(burst, "frames")?,
+                burst.get("over_db")?.as_f64()?,
+                frames,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    // The bursts the record measures, in its order.
+    let bursts = read
+        .iter()
+        .map(|(hz, frames, decibels, _)| (*hz, *frames, decibels.to_bits()))
+        .collect::<Vec<_>>();
+    (bursts
+        == [
+            (48_000, 1, 0.1_f64.to_bits()),
+            (48_000, 1, 1.0_f64.to_bits()),
+            (48_000, 48_000, 20.0_f64.to_bits()),
+            (8_000, 1, 0.1_f64.to_bits()),
+            (8_000, 8_000, 20.0_f64.to_bits()),
+        ])
+    .then_some(())?;
+    read.try_into().ok()
+}
+
+/// The shared corpus of rest records, read by [`rest_record`] and by xtask's reader of the
+/// record, so that the two accept and refuse the same documents (`spec/README.md` gives its
+/// layout).
+const REST_CORPUS: &str = include_str!("../../../spec/limiter-rest-corpus.json");
+
+#[test]
+fn refuses_every_record_the_shared_corpus_refuses_and_reads_the_rest() {
+    let corpus: serde_json::Value = serde_json::from_str(REST_CORPUS).expect("the corpus");
+    let top = corpus.as_object().expect("the corpus, keyed");
+    let mut keys = top.keys().map(String::as_str).collect::<Vec<_>>();
+    keys.sort_unstable();
+    assert_eq!(keys, ["accepted", "refused"], "the corpus's two lists");
+    let cases = |list: &str| {
+        top[list]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|case| {
+                let case = case.as_object().expect("a case, keyed");
+                assert_eq!(case.len(), 2, "a case's two keys");
+                (
+                    String::from(case["what"].as_str().expect("what it holds")),
+                    String::from(case["record"].as_str().expect("its record")),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let accepted = cases("accepted");
+    assert_eq!(accepted.len(), 3, "the corpus's accepted records");
+    for (what, record) in &accepted {
+        assert!(rest_record(record).is_some(), "{what}");
+    }
+    // At the layout's limits: a count of 1 and one of 2^32 - 1, each read back as written.
+    let first = |case: usize| {
+        rest_record(&accepted[case].1)
+            .map(|[(_, _, _, (reduced, _, switch)), ..]| (reduced, switch))
+    };
+    assert_eq!(first(0), Some((138_420, 340_839)), "the record as measured");
+    assert_eq!(first(1), Some((1, 340_839)), "a count of 1");
+    assert_eq!(
+        first(2),
+        Some((138_420, usize::try_from(u32::MAX).expect("a count"))),
+        "a count of 2^32 - 1"
+    );
+    assert_eq!(
+        accepted[0].1, REST_VECTORS,
+        "the record as measured is the corpus's first"
+    );
+    let refused = cases("refused");
+    assert_eq!(refused.len(), 25, "the corpus's refusals");
+    for (what, record) in refused {
+        assert!(rest_record(&record).is_none(), "{what}");
+    }
+}
 
 /// [`takes_the_last_lookahead_set_between_two_frames_alone`] at `rate`.
 #[expect(

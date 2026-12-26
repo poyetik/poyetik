@@ -771,6 +771,7 @@ pub const RUST_CRATES: [RustCrate; 23] = [
         test_data: &[
             "conformance/test-matrix.json",
             "spec/box-contract.md",
+            "spec/limiter-rest-corpus.json",
             "spec/limiter-rest-vectors.json",
             "spec/measurement-vectors.json",
         ],
@@ -998,7 +999,8 @@ pub const RUST_CRATES: [RustCrate; 23] = [
         // Its tests read fixtures of their own, under its directory, the repository's
         // hooks, which they run, the workflow, apt's outputs and the snapshot's indexes a probe
         // recorded, the one file whose whole text a gate decides,
-        // the vectors of the escaping it shares with every tool, the table of the files only a
+        // the vectors of the escaping it shares with every tool, the corpus of rest records it
+        // shares with audio-core's reader, the table of the files only a
         // tool writes, whose commands the hints gate holds, and where a hint runs; the gates that read the rest of the repository are steps of every
         // check, not tests that kill its mutants.
         test_data: &[
@@ -1008,6 +1010,7 @@ pub const RUST_CRATES: [RustCrate; 23] = [
             "conformance/test-matrix.json",
             "crates/xtask/tests/fixtures/apt/",
             "spec/README.md",
+            "spec/limiter-rest-corpus.json",
             "spec/safe-message-vectors.json",
         ],
         roles: &[],

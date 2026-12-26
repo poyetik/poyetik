@@ -724,26 +724,26 @@ pub(crate) const UNTRACKED_CODE: (&str, &str) = (
 pub(crate) const UNTRACKED_DATA: [(&str, &str); 3] = [
     (
         "git ls-files -z --others --exclude-per-directory=.gitignore -- conformance/test-matrix.json \
-         spec/box-contract.md spec/limiter-rest-vectors.json spec/measurement-vectors.json \
-         spec/benchmark-baseline.json spec/safe-message-vectors.json spec/render-hash-vectors.json \
-         conformance/cases/ conformance/patches/ conformance/live.json \
+         spec/box-contract.md spec/limiter-rest-corpus.json spec/limiter-rest-vectors.json \
+         spec/measurement-vectors.json spec/benchmark-baseline.json spec/safe-message-vectors.json \
+         spec/render-hash-vectors.json conformance/cases/ conformance/patches/ conformance/live.json \
          conformance/live-references.json conformance/invalid/live/ spec/image-hash-vectors.json \
-         conformance/visual/test-matrix.json spec/visual-design.md conformance/visual/",
+         conformance/visual/test-matrix.json",
         "",
     ),
     (
-        "git ls-files -z --others --exclude-per-directory=.gitignore -- \
-         bindings/visual-wasm/benchmarks/suite.ts conformance/visual/display.json \
+        "git ls-files -z --others --exclude-per-directory=.gitignore -- spec/visual-design.md \
+         conformance/visual/ bindings/visual-wasm/benchmarks/suite.ts conformance/visual/display.json \
          spec/benchmarks.md spec/gpu-time-baseline.txt spec/gpu-time-runs.txt \
          spec/exp-ln-vectors.json spec/limited-keep-vectors.json \
          spec/limited-settling-vectors.json conformance/ bindings/audio-wasm/ts/blocks.ts \
          tooling/wgsl/wgsl-test/tests/data/safe-message-vectors.json \
-         tooling/wgsl/wgsl-test/tests/data/test-matrix.json \
-         tooling/wgsl/wgsl-test/tests/fixtures/",
+         tooling/wgsl/wgsl-test/tests/data/test-matrix.json",
         "",
     ),
     (
-        "git ls-files -z --others --exclude-per-directory=.gitignore -- .githooks/ \
+        "git ls-files -z --others --exclude-per-directory=.gitignore -- \
+         tooling/wgsl/wgsl-test/tests/fixtures/ .githooks/ \
          .github/workflows/quality.yml .github/workflows/windows-isolated.yml \
          crates/xtask/tests/fixtures/apt/ spec/README.md *.npmrc *.pnpmfile.cjs *.pnpmfile.mjs",
         "",
@@ -3225,8 +3225,9 @@ pub(crate) const PNPM_TYPED: &str = "packages:\n  - \"apps/*\"\nnodeLinker: isol
 /// The vocabulary of the fake repository, whose prose it all accepts.
 pub(crate) const FAKE_WORDS: &str = "forbid node -> box -- the glossary\n";
 
-/// The fake repository's record of the true-peak limiter's rest, the frames of the real one
-/// (`spec/limiter-rest-vectors.json`).
+/// The fake repository's record of the true-peak limiter's rest, the frames as measured on
+/// 2026-11-19: the first case the shared corpus accepts (`spec/limiter-rest-corpus.json`), to
+/// which `reads_every_record_the_shared_corpus_accepts_at_its_limits_included` holds it.
 pub(crate) const FAKE_REST_RECORD: &str = r#"{
  "measured": "2026-11-19",
  "bursts": [
@@ -3241,7 +3242,7 @@ pub(crate) const FAKE_REST_RECORD: &str = r#"{
 
 /// The fake repository's `spec/measurements.md`: the fragments that state the rest's
 /// figures as [`FAKE_REST_RECORD`] gives them.
-pub(crate) const FAKE_MEASUREMENTS: &str = "It holds only zeros from 6.19 s on at 48 kHz (6.20 s at 8 kHz) and the switch comes at 7.10 s, 14.7% later (14.6% at 8 kHz);\nafter one frame 1 dB over, at 48 kHz, from 6.42 s, 10.6% later;\nafter a second 20 dB over, from 6.93 s, 2.5% later.\nThe gain is back to 1 2.88 s after the one frame 0.1 dB over at 48 kHz (2.90 s at 8 kHz), 4.2 s before the switch, and 3.74 s after the second 20 dB over.\n";
+pub(crate) const FAKE_MEASUREMENTS: &str = "Measured on 2026-11-19 at the default settings and a maximum of 5 ms, it holds only zeros from 6.19 s on at 48 kHz (6.20 s at 8 kHz) and the switch comes at 7.10 s, 14.7% later (14.6% at 8 kHz);\nafter one frame 1 dB over, at 48 kHz, from 6.42 s, 10.6% later;\nafter a second 20 dB over, from 6.93 s, 2.5% later.\nThe gain is back to 1 2.88 s after the one frame 0.1 dB over at 48 kHz (2.90 s at 8 kHz), 4.2 s before the switch, and 3.74 s after the second 20 dB over.\n";
 
 /// The fake repository's `spec/limitations.md`, as [`FAKE_MEASUREMENTS`].
 pub(crate) const FAKE_LIMITATIONS: &str = "A rest comes late, the switch coming 14.7% later after one frame 0.1 dB over the ceiling at 48 kHz (6.19 s against 7.10 s at the default settings; 14.6%, 6.20 s, at 8 kHz), 2.5% later after a second 20 dB over, the gain back sooner (2.88 s after that 0.1 dB over at 48 kHz, 2.90 s at 8 kHz).\n";
