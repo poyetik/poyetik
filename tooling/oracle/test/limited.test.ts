@@ -65,6 +65,9 @@ const OUTPUT = { mode: "protected", lookahead: 1.5, detector: "standard" } as co
 /** 10^(-1/20): the default ceiling as an amplitude, computed apart. */
 const CEILING = 0.891_250_938_133_745_6;
 
+/** The largest binary32 at or below 10^(-1/20), computed apart: the ceiling of a render given in binary32. */
+const CEILING32 = 0.891_250_908_374_786_4;
+
 /**
  * Frames of every rendered sine: many periods to measure past the latency and the two
  * windows. What the judge decides does not depend on it, the floor of its measurements
@@ -585,8 +588,11 @@ describe("the release at every rate of the test matrix", () => {
         throw new TypeError(`a row lacks its distances: ${JSON.stringify(row)}`);
       }
       const distances: unknown[] = row.nearest_integer;
-      return [Number(row.rate), Number(distances[2])] as const;
+      return [Number(row.rate), Number(distances[2]), distances.map(Number)] as const;
     });
+    // A distance to the nearest whole frame lies within half a frame: the fractional part read
+    // from one side only, as the recipe first read the rise, lies above it at five rates.
+    expect(rise.filter(([, , distances]) => distances.length !== 3 || distances.some((distance) => !(distance >= 0 && distance <= 0.5))).map(([rate]) => rate)).toStrictEqual([]);
     const closest = rise.reduce((best, each) => (each[1] < best[1] ? each : best));
     expect(closest[0]).toBe(8000);
     expect(closest[1].toFixed(4)).toBe("0.0057");
@@ -639,9 +645,10 @@ describe("the release at every rate of the test matrix", () => {
    * How far {@link reachedBy} may lie from the recipe's decimal value of the same share, in its
    * steps: the power `k^168`, a value p below 1, which V8 does not document as correctly
    * rounded, taken as within two units of 2^-53 of the exact power (an estimate this test
-   * holds: a larger error fails it); `1 - p`, rounded once, 2^-54; and the recipe's decimal
-   * read as a binary64 (`Number`), 2^-54 at most for a share below 1. Three units of 2^-53 in
-   * all, compared at four.
+   * holds only up to the allowance's spare unit: a power error beyond about three units fails
+   * it); `1 - p`, rounded once, 2^-54; and the recipe's decimal read as a binary64 (`Number`),
+   * 2^-54 at most for a share below 1. Three units of 2^-53 in all, compared at four; the last
+   * two steps are counted from above (at 100 ms, `1 - p` is exact by Sterbenz, p in [1/2, 1)).
    */
   const REACH_ERROR = 4 * 2 ** -53;
 
@@ -667,13 +674,17 @@ describe("the release at every rate of the test matrix", () => {
   });
 
   /**
-   * `x`, a finite binary64 of 0 or more, as an exact integer count of 2^-1074.
+   * `x`, a finite binary64 of 0 or more, as an exact integer count of 2^-1074, -0 counted as 0.
    * @throws {RangeError} When `x` is negative, not finite or not a number, whose sign or
    * exponent bits the count would read as its own.
    */
   const exact = (x: number): bigint => {
     if (!(x >= 0 && Number.isFinite(x))) {
       throw new RangeError(`not a finite binary64 of 0 or more: ${String(x)}`);
+    }
+    // -0 passes the guard above, and its sign bit would read as the exponent's.
+    if (x === 0) {
+      return 0n;
     }
     const bits = new DataView(new ArrayBuffer(8));
     bits.setFloat64(0, x);
@@ -688,6 +699,7 @@ describe("the release at every rate of the test matrix", () => {
       expect(() => exact(refused)).toThrow(new RangeError(`not a finite binary64 of 0 or more: ${String(refused)}`));
     }
     expect(exact(0)).toBe(0n);
+    expect(exact(-0)).toBe(0n);
     expect(exact(2 ** -1074)).toBe(1n);
     expect(exact(2 ** -1022)).toBe(1n << 52n);
     expect(exact(1)).toBe(1n << 1074n);
@@ -729,6 +741,22 @@ describe("the release at every rate of the test matrix", () => {
     }
     throw new RangeError(`two units below ${String(stage)} are not within ${String(share)} of ${String(need)}`);
   };
+
+  test("takes a stage at most two units above its share into it, and refuses one three units above or not a number", () => {
+    /** `value` moved up by `units` units in the last place of binary64, through its bits. */
+    const above = (value: number, units: bigint): number => {
+      const view = new DataView(new ArrayBuffer(8));
+      view.setFloat64(0, value);
+      view.setBigUint64(0, view.getBigUint64(0) + units);
+      return view.getFloat64(0);
+    };
+    // A share of a half of a need of 1: the stage 0.5 is within, each unit above it is not.
+    expect(intoShare(0.5, 1, 0.5)).toBe(0.5);
+    expect(intoShare(above(0.5, 1n), 1, 0.5)).toBe(0.5);
+    expect(intoShare(above(0.5, 2n), 1, 0.5)).toBe(0.5);
+    expect(() => intoShare(above(0.5, 3n), 1, 0.5)).toThrow(new RangeError(`two units below ${String(above(0.5, 3n))} are not within 0.5 of 1`));
+    expect(() => intoShare(Number.NaN, 1, 0.5)).toThrow(new RangeError("not a finite binary64 of 0 or more: NaN"));
+  });
 
   test.each(ROWS)("at %i Hz, the engine's approach planted in binary64 shrinks the gap by at least the slow keep while the stage is within its share", (rate) => {
     // The engine's keep and the oracle's are binary64 values of [1/2, 1), multiples of 2^-53,
@@ -1066,9 +1094,6 @@ describe("the plan of a limited channel", { timeout: 60_000 }, () => {
 });
 
 describe("the ceiling of every sample", () => {
-  /** The largest binary32 at or below 10^(-1/20), computed apart: the ceiling of a render given in binary32. */
-  const CEILING32 = 0.891_250_908_374_786_4;
-
   test("allows each format its ceiling, the oracle's and the engine's roundings apart", () => {
     // Computed apart: 0.8912509381337456 × (1 + 6 · 2^-53), to the nearest binary64; in
     // binary32, the ceiling of a render given so.
@@ -1304,7 +1329,7 @@ describe("the zero held need", () => {
     // engine compares a binary32 render's needs (`ceiling_of`). Written apart: in [1/2, 1),
     // binary32's step is 2^-24, so rounding toward zero is a floor at that step.
     const lowest = Math.floor(ceiling() * (1 - 6 * 2 ** -53) * 2 ** 24) / 2 ** 24;
-    expect(lowest).toBe(0.891_250_908_374_786_4);
+    expect(lowest).toBe(CEILING32);
     expect(heldIsZero(lowest - 1e-3, 1e-3)).toBe(true);
     expect(heldIsZero(lowest, 0)).toBe(true);
     expect(heldIsZero(ulps(lowest, 1n), 0)).toBe(false);
@@ -1319,7 +1344,7 @@ describe("the zero held need", () => {
     // the product's rounding), lies above it: the binary32 one is the lowest in every format,
     // and a factor of 1 - 6u before the rounding changes no bit of it.
     const binary32 = Math.floor(ceiling() * 2 ** 24) / 2 ** 24;
-    expect(binary32).toBe(0.891_250_908_374_786_4);
+    expect(binary32).toBe(CEILING32);
     expect(binary32 < ceiling() * (1 - 6 * 2 ** -53)).toBe(true);
     expect(Math.floor(ceiling() * (1 - 6 * 2 ** -53) * 2 ** 24) / 2 ** 24).toBe(binary32);
     expect(lowestCeiling()).toBe(binary32);
@@ -1329,7 +1354,7 @@ describe("the zero held need", () => {
     // The old threshold, the oracle's ceiling less 4u, and a point halfway into the window.
     const binary64 = ceiling() * (1 - 4 * 2 ** -53);
     expect(heldIsZero(binary64, 0)).toBe(false);
-    expect(heldIsZero((binary64 + 0.891_250_908_374_786_4) / 2, 0)).toBe(false);
+    expect(heldIsZero((binary64 + CEILING32) / 2, 0)).toBe(false);
   });
 });
 
@@ -1583,15 +1608,33 @@ describe("the response error's soundness, against a response computed in double-
 
   /**
    * The law's slack, stated: at every row, every distance lies within a sixteenth of the bound.
-   * The largest measured is 0.044 of it (R, the standard detector at 23,999 Hz at 48 kHz), the
-   * phases' at most 0.0041 and G's 0.00034 (the probe of 2026-12-25, its script's sha256
-   * e5823a7656efcd5b20c2ee526b66c05f9129b87f2339f8b2c0e3dd26acffd52b, which printed each
-   * distance over the bound at the nine rows). So the law refuses a step missing from
-   * responseError's list once it costs a sixteenth of the bound, not only the whole bound
-   * (shown by the planted phase below). SLACK is calibrated on these nine rows alone: a row
-   * added is measured again and SLACK derived again from it.
+   * The largest is 0.0432 of it (R, the standard detector at 23,999 Hz at 48 kHz), the phases'
+   * at most 0.0041 and G's 0.00034, as the test "measures every distance over the bound at the
+   * nine rows" computes them, so that a sixteenth, 0.0625, leaves the largest a factor of about
+   * 1.45, which that test computes too. So the law refuses a step missing from responseError's list once it costs a sixteenth
+   * of the bound, not only the whole bound (shown by the planted phase below). SLACK is
+   * calibrated on these nine rows alone: a row added is measured by that test again and SLACK
+   * derived again from it.
    */
   const SLACK = 16;
+
+  test("measures every distance over the bound at the nine rows: R's largest 0.0432, at the standard detector's 23,999 Hz at 48 kHz, the phases' 0.0041 and G's 0.00034, each within the slack", () => {
+    const read = ROWS.map(([detector, frequency, rate]) => {
+      const interpolator = interpolatorOf(detector);
+      const bound = responseError(interpolator.taps, spread(interpolator));
+      const ratios = holds(detector, frequency, rate, interpolator.phases, bound).distances.map((distance) => distance / bound);
+      const count = interpolator.phases.length;
+      expect(ratios.length, `${detector}, ${String(frequency)} Hz`).toBe(count + 2);
+      return { row: `${detector} at ${String(frequency)} Hz and ${String(rate)} Hz`, phases: Math.max(...ratios.slice(0, count)), high: ratios[count] ?? Number.NaN, low: ratios[count + 1] ?? Number.NaN };
+    });
+    const largest = read.reduce((best, each) => (each.low > best.low ? each : best));
+    expect(largest.row).toBe("standard at 23999 Hz and 48000 Hz");
+    expect(largest.low.toFixed(4)).toBe("0.0432");
+    expect((1 / SLACK / largest.low).toFixed(2)).toBe("1.45");
+    expect(Math.max(...read.map(({ phases }) => phases)).toFixed(4)).toBe("0.0041");
+    expect(Math.max(...read.map(({ high }) => high)).toFixed(5)).toBe("0.00034");
+    expect(read.filter(({ phases, high, low }) => !(Math.max(phases, high, low) < 1 / SLACK)).map(({ row }) => row)).toStrictEqual([]);
+  });
 
   test.each(ROWS)("holds the %s detector's every phase gain, G and R at %i Hz and %i Hz within a sixteenth of responseError of the double-double reading", (detector, frequency, rate) => {
     const interpolator = interpolatorOf(detector);
@@ -1614,7 +1657,7 @@ describe("the response error's soundness, against a response computed in double-
     // detector's first phase scaled so that its gain at 1 kHz moves by two sixteenths of the
     // bound, refused at the law's slack and held at the whole bound, the law before its slack,
     // and by half a sixteenth, held, the honest distances lying below 0.0042 of the bound there
-    // (the probe of SLACK's doc). The plants are fractions of the bound, never of SLACK, so that
+    // (asserted below). The plants are fractions of the bound, never of SLACK, so that
     // the law without its slack (SLACK of 1) fails this test. Twice a sixteenth, not one: at one
     // exactly, the honest distance decides on which side the row falls.
     const interpolator = interpolatorOf("standard");
@@ -1632,6 +1675,7 @@ describe("the response error's soundness, against a response computed in double-
     const moved = (reading: typeof honest): number => Math.abs((reading.exact.gains[0] ?? 0) - (honest.exact.gains[0] ?? 0));
     expect(Math.abs(moved(twice) - 2 * sixteenth)).toBeLessThan(sixteenth / 10);
     expect(Math.abs(moved(half) - sixteenth / 2)).toBeLessThan(sixteenth / 10);
+    expect(Math.max(...honest.distances) / bound).toBeLessThan(0.0042);
     expect(honest.held).toBe(true);
     expect(twice.held).toBe(false);
     expect(half.held).toBe(true);
