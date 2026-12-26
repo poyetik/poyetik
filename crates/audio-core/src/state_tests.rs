@@ -1219,6 +1219,21 @@ fn writes_a_state_s_fields_only_into_their_own_length() {
 }
 
 #[test]
+fn writes_a_built_in_name_s_length_up_to_32_bits_and_none_past() {
+    let cases: [(u64, Option<[u8; 4]>); 5] = [
+        (0, Some([0, 0, 0, 0])),
+        (10, Some([10, 0, 0, 0])),
+        (0xFFFF_FFFE, Some([0xFE, 0xFF, 0xFF, 0xFF])),
+        (0xFFFF_FFFF, Some([0xFF, 0xFF, 0xFF, 0xFF])),
+        (0x1_0000_0000, None),
+    ];
+    for (bytes, written) in cases {
+        assert_eq!(super::name_length(bytes), written, "{bytes:#x}");
+    }
+    assert_eq!(super::name_length(u64::MAX), None);
+}
+
+#[test]
 fn sizes_no_record_past_32_bits() {
     // A header and a state whose sum passes `u32::MAX` have no size, one that reaches it
     // exactly has: the header's own bytes, from the built-in vector (finding C04).

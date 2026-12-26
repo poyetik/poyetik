@@ -572,6 +572,29 @@ pub mod __box_state {
 
     /// The total of `sizes`, a state's size from its fields', or none past `u32::MAX`: a size
     /// [`crate::box_state!`] refuses at compile time, so that no state's size saturates.
+    ///
+    /// The macro's refusal is this total matched in a constant, which fails to compile one
+    /// byte past `u32::MAX` (no field kind is wide enough to write such a state in a test):
+    ///
+    /// ```compile_fail,E0080
+    /// const _: u32 = match audio_core::state::__box_state::total(&[u32::MAX, 1]) {
+    ///     Some(bytes) => bytes,
+    ///     None => panic!("a state of 4 GiB or more"),
+    /// };
+    ///
+    /// fn main() {}
+    /// ```
+    ///
+    /// while the largest size compiles:
+    ///
+    /// ```
+    /// const _: u32 = match audio_core::state::__box_state::total(&[u32::MAX - 1, 1]) {
+    ///     Some(bytes) => bytes,
+    ///     None => panic!("a state of 4 GiB or more"),
+    /// };
+    ///
+    /// fn main() {}
+    /// ```
     #[must_use]
     pub const fn total(sizes: &[u32]) -> Option<u32> {
         let mut bytes: u32 = 0;
@@ -748,6 +771,13 @@ struct Header<'name> {
     size: [u8; 4],
 }
 
+/// The 4 bytes of a built-in box type's name length, little-endian, or none for a name of
+/// 4 GiB or more, whose length its 32-bit field cannot hold: a pure function of the length,
+/// so that both sides of the edge are tested without a name that long.
+fn name_length(bytes: u64) -> Option<[u8; 4]> {
+    u32::try_from(bytes).ok().map(u32::to_le_bytes)
+}
+
 impl<'name> Header<'name> {
     /// The header of a record of a state of type `T` under `key`, none for a name whose
     /// length passes its 32 bits.
@@ -755,7 +785,7 @@ impl<'name> Header<'name> {
         let (kind, name_len, name) = match key.box_type {
             BoxType::BuiltIn(name) => (
                 0,
-                Some(u32::try_from(name.len()).ok()?.to_le_bytes()),
+                Some(name_length(u64::try_from(name.len()).unwrap_or(u64::MAX))?),
                 name.as_bytes(),
             ),
             BoxType::Module(hash) => (1, None, &hash[..]),
