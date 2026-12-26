@@ -2277,8 +2277,8 @@ fn constructor_rules() -> Vec<Rule> {
 
 /// The rules of the split boxes gate, whose dispatch impls and state macro the passing tree
 /// holds: a box type implementing a box trait on itself, an impl whose trait is a macro's
-/// fragment, a state's record written by hand, and the dispatch impls removed, each of their
-/// rows then stale.
+/// fragment, a state's record written by hand, an atomic type, which a configuration shared
+/// across threads would change, and the dispatch impls removed, each of their rows then stale.
 fn split_boxes_rules() -> Vec<Rule> {
     vec![
         (
@@ -2314,6 +2314,18 @@ fn split_boxes_rules() -> Vec<Rule> {
                     fake,
                     "crates/audio-boxes/src/osc.rs",
                     "macro_rules! boxes { ($t:path) => {\nimpl $t<f32, 4> for Osc {}\n} }\n",
+                );
+            },
+        ),
+        (
+            "split_boxes_gate",
+            Action::SplitBoxesGate,
+            "step: crates/audio-boxes/src/osc.rs:2: `AtomicU64`, a value changed through a shared reference, which the `Sync` bound of a box's configuration admits: keep every value a box changes in its state (`audio_core::Split::State`, spec/engine-design.md, decision 14)",
+            |fake| {
+                put(
+                    fake,
+                    "crates/audio-boxes/src/osc.rs",
+                    "\nuse core::sync::atomic::AtomicU64;\n",
                 );
             },
         ),
