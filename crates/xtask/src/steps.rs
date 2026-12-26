@@ -250,7 +250,10 @@ pub enum Action {
     /// (`module_crate_types_gate`).
     MembershipGate,
     /// Require every part to be described in the README of its folder, and every folder
-    /// in the root README.
+    /// in the root README; with them, the specification's index (`spec_index_gate`), the
+    /// packages' module tables (`module_table_gate`), and the true-peak limiter's rest figures
+    /// as its record gives them (`rest_figures_gate`), whose failures print under this step's
+    /// name.
     ReadmeGate,
     /// Require the prose of the repository to use the words of the glossary, not the
     /// synonyms [`VOCABULARY`](crate::vocabulary::VOCABULARY) lists.
