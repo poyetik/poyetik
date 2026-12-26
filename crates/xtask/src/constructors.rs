@@ -26,7 +26,7 @@ fn crate_source(path: &str) -> bool {
 
 /// Whether the token at `index` closes a generic angle bracket: a `>` that is not the arrow of
 /// a return type (`->`, a `-` written right before it).
-fn closes_angle(tokens: &[Token], index: usize) -> bool {
+pub(crate) fn closes_angle(tokens: &[Token], index: usize) -> bool {
     let arrow = index
         .checked_sub(1)
         .and_then(|before| tokens.get(before))

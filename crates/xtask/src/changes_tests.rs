@@ -10,6 +10,7 @@ use crate::tests::{
     diff_since, failed, fake_revision, fixture_metadata, hermetic_git, mutate_changes,
     one_line_change, passing, proof_record, record_path, revision_answers,
     rust_mutation_of_changes, scratch, since_base, system, with_integration_refs,
+    without_dispatch_sources,
 };
 use crate::{
     CHANGES_DIFF, MEASURED_BASE, PROOF_RECORDS, RustCrate, Step, SystemRunner, Target,
@@ -447,6 +448,7 @@ fn refuses_a_base_present_whose_merge_base_git_cannot_give() {
 fn mutates_a_whole_crate_whose_integration_tests_changed() {
     let test_code = "crates/audio-core/tests/laws.rs";
     let mut fake = passing();
+    without_dispatch_sources(&mut fake);
     let _changes = fake
         .files
         .insert(format!("capture {}", CHANGES.0), one_line_change(test_code));
@@ -502,6 +504,7 @@ fn tests_section(path: &str) -> String {
 /// what was said and what ran.
 fn mutate_with(changes: &[&str], files: &[(&str, &str)]) -> (Option<String>, String, Vec<String>) {
     let mut fake = passing();
+    without_dispatch_sources(&mut fake);
     let _changes = fake.files.insert(
         format!("capture {}", CHANGES.0),
         changes.iter().map(|path| one_line_change(path)).collect(),
@@ -857,6 +860,7 @@ fn mutates_everything_when_what_every_test_uses_changed() {
 #[test]
 fn gives_each_changed_file_one_section_when_its_crate_is_tested_whole() {
     let mut fake = passing();
+    without_dispatch_sources(&mut fake);
     let _changes = fake.files.insert(
         format!("capture {}", CHANGES.0),
         format!(
@@ -3580,6 +3584,7 @@ fn needs_one_entry_of_each_crate_of_the_workspace() {
 /// changes since the base.
 fn locked_fake(registry: &[Registered<'_>], changes: &str) -> Fake {
     let mut fake = passing();
+    without_dispatch_sources(&mut fake);
     for (key, value) in [
         (format!("capture {}", CHANGES.0), changes.to_owned()),
         (

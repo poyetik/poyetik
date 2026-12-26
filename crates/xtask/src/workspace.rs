@@ -754,6 +754,23 @@ impl RustCrate {
     }
 }
 
+/// Whether `path`, a tracked file, is a source of a crate holding one of `roles`: a Rust
+/// file below its `src/`, not a unit test file (`*_tests.rs`). The one rule of the gates
+/// that read a library's own sources.
+pub(crate) fn crate_source_of(path: &str, roles: &[CrateRole]) -> bool {
+    RUST_CRATES
+        .iter()
+        .filter(|krate| krate.roles.iter().any(|role| roles.contains(role)))
+        .filter_map(|krate| krate.holds(path))
+        .any(|inner| {
+            inner.starts_with("src/")
+                && std::path::Path::new(inner)
+                    .extension()
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("rs"))
+                && !inner.ends_with("_tests.rs")
+        })
+}
+
 /// The path of `path` relative to the directory `dir`, if it lies below it (paths git
 /// names, `/`-separated): `a/b/c` is `c` below `a/b`, while `a/bc` and `a/b` itself are
 /// not below it. The one rule of [`RustCrate::holds`] and of the mutation targets.

@@ -505,6 +505,61 @@ fn requires_every_bypass_of_a_proof_to_be_reviewed() {
     );
 }
 
+#[test]
+fn requires_every_macro_of_a_library_to_be_reviewed() {
+    // cargo-mutants mutates no macro body: a `macro_rules!` of a library's sources is a proof
+    // bypass, reviewed with the tests that hold its body (finding C28 of the deep review of
+    // block 8 part 1).
+    let definition = "/// A macro.\nmacro_rules! m {\n    () => {};\n}\n";
+    let sources = vec![
+        (
+            "crates/audio-core/src/a.rs".to_owned(),
+            definition.to_owned(),
+        ),
+        (
+            "crates/visual-core/src/b.rs".to_owned(),
+            definition.to_owned(),
+        ),
+        // A test file, a crate outside the libraries, and the words in a comment or a string.
+        (
+            "crates/audio-core/src/a_tests.rs".to_owned(),
+            definition.to_owned(),
+        ),
+        ("crates/xtask/src/c.rs".to_owned(), definition.to_owned()),
+        (
+            "crates/audio-boxes/src/d.rs".to_owned(),
+            "// macro_rules! m {}\nconst A: &str = \"macro_rules! m\";\n".to_owned(),
+        ),
+    ];
+    assert_eq!(
+        bypass_gate_text(&sources, ""),
+        failed(
+            "bypasses of coverage or mutation testing must be reviewed in proof-bypasses.txt: \
+             2 problems, listed above\n\
+             not reviewed: crates/audio-core/src/a.rs: macro_rules! at macro_rules! m {\n\
+             not reviewed: crates/visual-core/src/b.rs: macro_rules! at macro_rules! m {"
+        ),
+        "a library's macro, its tests, other crates and prose apart"
+    );
+    let reviewed = "crates/audio-core/src/a.rs: macro_rules! at macro_rules! m { -- held by \
+                    a_tests.rs\n\
+                    crates/visual-core/src/b.rs: macro_rules! at macro_rules! m { -- held by \
+                    its tests\n";
+    assert_eq!(
+        bypass_gate_text(&sources, reviewed),
+        Ok(()),
+        "each reviewed"
+    );
+    assert_eq!(
+        bypass_gate_text(&sources[1..], reviewed),
+        failed(
+            "bypasses of coverage or mutation testing must be reviewed in proof-bypasses.txt: \
+             stale review: crates/audio-core/src/a.rs: macro_rules! at macro_rules! m {"
+        ),
+        "a review of a macro gone is stale"
+    );
+}
+
 /// The words of the bypasses, built so that this file does not hold them: a doc test fence,
 /// the lint of unexpected `cfg`s, the declaration of an expected one, the comments of the
 /// TypeScript coverage tools (v8, c8, istanbul, Node.js) and their option ignoring methods.

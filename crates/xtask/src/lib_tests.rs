@@ -1918,6 +1918,105 @@ fn rest_figure_files() -> [(String, &'static str); 3] {
     ]
 }
 
+/// The calls a gate makes that lists the tracked code files ([`crate::code_sources`]) and
+/// reads each, on the passing fake ([`passing`]): the listing and each read, each failing
+/// one way, counted from the fake's files and the patterns, not from the gate.
+pub(crate) fn code_files_operations() -> usize {
+    let fake = passing();
+    let read = fake
+        .files
+        .keys()
+        .filter(|path| tracked_in_fake(path))
+        .filter(|path| {
+            crate::code_sources()
+                .into_iter()
+                .any(|pattern| crate::workspace::pathspec_matches(pattern, path))
+        })
+        .count();
+    read.checked_add(1).expect("a small count")
+}
+
+/// The reviewed dispatch impls and the state macro's impls of the split boxes gate, as the
+/// library writes them: a passing tree uses every row of its `DISPATCH` and holds the
+/// macro's impls it must read.
+pub(crate) const DISPATCH_SOURCES: [(&str, &str); 4] = [
+    (
+        "crates/audio-core/src/object.rs",
+        "impl<T: ?Sized> Object<S, N> for Box<T> {}\nimpl<T> Driven<S, N, 0> for T {}\nimpl<I> Object<S, N> for Typed<I, K> {}\n",
+    ),
+    (
+        "crates/audio-core/src/split.rs",
+        "impl<T> Object<S, N> for Parts<T, S, N> {}\nimpl<T> Driven<S, N, 1> for Parts<T, S, N> {}\n",
+    ),
+    (
+        "crates/audio-boxes/src/lib.rs",
+        "impl<S> Object<S, N> for BuiltIn<S, N> {}\n",
+    ),
+    (
+        "crates/audio-core/src/state.rs",
+        // The macro's impls without its `macro_rules!`, which the bypass gate would need
+        // reviewed: the split boxes gate reads only the impls.
+        "impl $crate::state::__box_state::StateSeal for $name {}\nimpl $crate::state::StateFields for $name {}\n",
+    ),
+];
+
+/// The sources of [`DISPATCH_SOURCES`] the passing fake ([`passing`]) holds that no other part
+/// of it gives, each read by every gate reading the Rust sources or the tracked text files:
+/// counted from the fake's files, as it holds them.
+pub(crate) fn dispatch_sources_added() -> usize {
+    let fake = passing();
+    DISPATCH_SOURCES
+        .iter()
+        .filter(|(path, text)| {
+            fake.files.get(*path).map(String::as_str)
+                == Some(format!("{}\n{text}", super::ENGINE_ARITHMETIC_FORBID).as_str())
+        })
+        .count()
+}
+
+/// Takes out of `fake`, the passing fake, the sources of [`DISPATCH_SOURCES`] only it gives,
+/// for a test whose crate holds exactly the sources it writes.
+pub(crate) fn without_dispatch_sources(fake: &mut Fake) {
+    for (path, text) in DISPATCH_SOURCES {
+        let added = format!("{}\n{text}", super::ENGINE_ARITHMETIC_FORBID);
+        if fake.files.get(path) == Some(&added) {
+            drop(fake.files.remove(path));
+            // And its review, which names it.
+            let review = format!(
+                "{path}: {}_attr at {} -- a lint level only\n",
+                "cfg",
+                super::ENGINE_ARITHMETIC_FORBID
+            );
+            if let Some(reviewed) = fake.files.get_mut(super::BYPASSES_REVIEWED) {
+                *reviewed = reviewed.replace(&review, "");
+            }
+        }
+    }
+}
+
+/// Writes the impls of [`DISPATCH_SOURCES`] into `fake`, each appended to its source, a source
+/// new to the fake forbidding its arithmetic as every engine module does.
+fn dispatch_sources(fake: &mut Fake) {
+    for (path, text) in DISPATCH_SOURCES {
+        if !fake.files.contains_key(path)
+            && let Some(reviewed) = fake.files.get_mut(super::BYPASSES_REVIEWED)
+        {
+            // Its forbid is a bypass the bypass gate needs reviewed, as the real one is; the
+            // attribute's name built in two parts, so that this line is no bypass.
+            *reviewed = format!(
+                "{reviewed}{path}: {}_attr at {} -- a lint level only\n",
+                "cfg",
+                super::ENGINE_ARITHMETIC_FORBID
+            );
+        }
+        let _source = fake
+            .files
+            .entry(path.to_owned())
+            .and_modify(|source| source.push_str(text))
+            .or_insert_with(|| format!("{}\n{text}", super::ENGINE_ARITHMETIC_FORBID));
+    }
+}
+
 pub(crate) fn passing() -> Fake {
     let mut fake = on_linux();
     vendored_answers(&mut fake);
@@ -2017,6 +2116,9 @@ pub(crate) fn passing() -> Fake {
     let mut fake = with_math_layer_named(fake);
     library_roots(&mut fake);
     shader_constants(&mut fake);
+    // After the roots are written, so that a root keeps the attributes every gate requires of
+    // it, its impls appended.
+    dispatch_sources(&mut fake);
     with_package_checks(fake)
 }
 

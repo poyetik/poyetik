@@ -11,8 +11,8 @@ use crate::{
     rust_source::{TokenKind, tokens_of},
     steps::{Cmd, Dir, Failure, MUTANTS_ARGS, step_verdict, verdict},
     workspace::{
-        ApartWorkspace, EQUIVALENT_REVIEWED, Extent, FIXTURES, PACKAGES, Package, RUST_CRATES,
-        UNVIABLE_REVIEWED, package_jsons,
+        ApartWorkspace, CrateRole, EQUIVALENT_REVIEWED, Extent, FIXTURES, PACKAGES, Package,
+        RUST_CRATES, UNVIABLE_REVIEWED, crate_source_of, package_jsons,
     },
 };
 
@@ -1160,6 +1160,27 @@ pub fn code_words(sources: &[(String, String)]) -> BTreeSet<String> {
     words
 }
 
+/// The libraries whose sources' macros [`bypass_gate`] holds to a review: cargo-mutants
+/// mutates no macro body, so the logic a `macro_rules!` holds is proven only by the tests
+/// its review names.
+const MACRO_LIBRARIES: [CrateRole; 2] = [CrateRole::Library, CrateRole::VisualLibrary];
+
+/// The lines (from 0) of `text`, a Rust source, where a `macro_rules!` definition opens:
+/// the word `macro_rules` followed by `!`, read from its tokens, so that a comment or a
+/// string naming it is none.
+fn macro_definitions(text: &str) -> Vec<usize> {
+    let tokens = tokens_of(text);
+    tokens
+        .windows(2)
+        .filter_map(|pair| match pair {
+            [word, bang] if word.is_ident("macro_rules") && bang.is_punct('!') => {
+                word.line.checked_sub(1)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Reviewed bypasses of coverage or mutation testing: every occurrence of a bypass token
 /// ([`bypass_gate`]), each with the reason it is legitimate. Empty while there is none.
 pub const BYPASSES_REVIEWED: &str = "proof-bypasses.txt";
@@ -1170,7 +1191,10 @@ pub const BYPASSES_REVIEWED: &str = "proof-bypasses.txt";
 /// token (a skipped mutant, an ignored test, a coverage exclusion, an
 /// ignore comment of a coverage tool, a focused or skipped test, each in the languages
 /// where it acts) outside the [`POLICY_FIXTURES`] is an occurrence, and so is any tracked
-/// `mutants.toml` (a cargo-mutants configuration can exclude code); every occurrence must
+/// `mutants.toml` (a cargo-mutants configuration can exclude code), and so is each
+/// `macro_rules!` definition in a source of the audio or visual library ([`CrateRole::Library`],
+/// [`CrateRole::VisualLibrary`], unit test files apart), whose body cargo-mutants never
+/// mutates; every occurrence must
 /// be reviewed in `reviewed` ([`BYPASSES_REVIEWED`]: one `<file>: <token> at <line> --
 /// <reason>` line per
 /// occurrence), and every review must be current. The reviews of [`scope_gate`] are its
@@ -1212,6 +1236,12 @@ pub fn bypass_gate(sources: &[(String, String)], reviewed: &str) -> Result<(), F
                     line.trim()
                 ));
             }
+        }
+        if crate_source_of(path, &MACRO_LIBRARIES) {
+            keys.extend(macro_definitions(text).into_iter().map(|line| {
+                let line = lines.get(line).map_or("", |line| line.trim());
+                format!("{path}: macro_rules! at {line}")
+            }));
         }
         let hints = if BYPASS_TYPESCRIPT.contains(&extension) {
             coverage_hints().to_vec()

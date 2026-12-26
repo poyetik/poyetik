@@ -1217,6 +1217,10 @@ fn runs_every_step_and_reports_success() {
         // The root of each `no_std` crate not built for every portability target, which the
         // fake holds for the portability gate, read by the nine gates of every Rust source.
         + 9 * crate::NO_STD_NOT_PORTABLE.len()
+        // Each source of the library the fake holds for the split boxes gate alone, which
+        // the gates reading the Rust sources and the tracked files read ten times (counted
+        // on a run, 2026-12-24).
+        + 10 * crate::tests::dispatch_sources_added()
         // The fake's `.gitattributes`, read by the citation gate, as every kind of file a
         // sentence can be written in (`citation_sources`).
         + 1
@@ -1731,7 +1735,7 @@ fn delegating_new_refusals() -> Vec<String> {
 }
 
 /// The summary of a refusal of the split boxes gate: a box type implementing `Object` on
-/// itself, the reviewed dispatch impls absent too.
+/// itself, the reviewed dispatch impls absent too, each of their rows refused as stale.
 fn split_boxes_refusals() -> Vec<String> {
     let built = [(
         "crates/audio-boxes/src/osc.rs".to_owned(),

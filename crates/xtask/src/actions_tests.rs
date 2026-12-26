@@ -2275,36 +2275,69 @@ fn constructor_rules() -> Vec<Rule> {
     )]
 }
 
-/// The rule of the split boxes gate: a box type implementing a box trait on itself, beside
-/// the reviewed dispatch impls.
+/// The rules of the split boxes gate, whose dispatch impls and state macro the passing tree
+/// holds: a box type implementing a box trait on itself, an impl whose trait is a macro's
+/// fragment, a state's record written by hand, and the dispatch impls removed, each of their
+/// rows then stale.
 fn split_boxes_rules() -> Vec<Rule> {
-    vec![(
-        "split_boxes_gate",
-        Action::SplitBoxesGate,
-        "step: crates/audio-boxes/src/osc.rs:2: `Object` implemented on a box type itself: write it as its parts (`audio_core::Split`), so that only its state changes after it is built (spec/engine-design.md, decision 14)",
-        |fake| {
-            put(
-                fake,
-                "crates/audio-core/src/object.rs",
-                "impl<T: ?Sized> Object<S, N> for Box<T> {}\nimpl<T> Driven<S, N, 0> for T {}\nimpl<I> Object<S, N> for Typed<I, K> {}\n",
-            );
-            put(
-                fake,
-                "crates/audio-core/src/split.rs",
-                "impl<T> Object<S, N> for Parts<T, S, N> {}\n",
-            );
-            put(
-                fake,
-                "crates/audio-boxes/src/lib.rs",
-                "impl<S> Object<S, N> for BuiltIn<S, N> {}\n",
-            );
-            put(
-                fake,
-                "crates/audio-boxes/src/osc.rs",
-                "\nimpl<S, const N: usize> Object<S, N> for Osc {}\n",
-            );
-        },
-    )]
+    vec![
+        (
+            "split_boxes_gate",
+            Action::SplitBoxesGate,
+            "step: crates/audio-boxes/src/osc.rs:2: `StateFields` implemented by hand: write the state with `audio_core::box_state!`, its one field list, so that no field is missing from its bytes (spec/engine-design.md, decision 14)",
+            |fake| {
+                put(
+                    fake,
+                    "crates/audio-boxes/src/osc.rs",
+                    "\nimpl audio_core::state::StateFields for Phase {}\n",
+                );
+            },
+        ),
+        (
+            "split_boxes_gate",
+            Action::SplitBoxesGate,
+            "step: crates/audio-boxes/src/osc.rs:2: `Object` implemented on `Osc`, no reviewed dispatch type: write a box type as its parts (`audio_core::Split`), so that only its state changes after it is built (spec/engine-design.md, decision 14), or review a dispatch impl in `split_boxes::DISPATCH`",
+            |fake| {
+                put(
+                    fake,
+                    "crates/audio-boxes/src/osc.rs",
+                    "\nimpl<S, const N: usize> Object<S, N> for Osc {}\n",
+                );
+            },
+        ),
+        (
+            "split_boxes_gate",
+            Action::SplitBoxesGate,
+            "step: crates/audio-boxes/src/osc.rs:2: an impl of the macro fragment `$t`, a trait the gate cannot read: name the trait in the macro, so that a box trait implemented on a box type is seen (spec/engine-design.md, decision 14)",
+            |fake| {
+                put(
+                    fake,
+                    "crates/audio-boxes/src/osc.rs",
+                    "macro_rules! boxes { ($t:path) => {\nimpl $t<f32, 4> for Osc {}\n} }\n",
+                );
+            },
+        ),
+        (
+            "split_boxes_gate",
+            Action::SplitBoxesGate,
+            concat!(
+                "crates/audio-core/src/object.rs: no impl of `Object` on `Box`: its reviewed dispatch row is stale, or the source was not read\n",
+                "crates/audio-core/src/object.rs: no impl of `Driven` on `T`: its reviewed dispatch row is stale, or the source was not read\n",
+                "crates/audio-core/src/object.rs: no impl of `Object` on `Typed`: its reviewed dispatch row is stale, or the source was not read\n",
+                "crates/audio-core/src/split.rs: no impl of `Object` on `Parts`: its reviewed dispatch row is stale, or the source was not read\n",
+                "crates/audio-core/src/split.rs: no impl of `Driven` on `Parts`: its reviewed dispatch row is stale, or the source was not read\n",
+                "crates/audio-boxes/src/lib.rs: no impl of `Object` on `BuiltIn`: its reviewed dispatch row is stale, or the source was not read\n",
+                "crates/audio-core/src/state.rs: no impl of `StateFields` on a macro's state (`audio_core::box_state!`): the macro's impl was not read\n",
+                "crates/audio-core/src/state.rs: no impl of `StateSeal` on a macro's state (`audio_core::box_state!`): the macro's impl was not read\n",
+                "step: 8 problems, listed above"
+            ),
+            |fake| {
+                for (path, _) in crate::tests::DISPATCH_SOURCES {
+                    drop(fake.files.remove(path));
+                }
+            },
+        ),
+    ]
 }
 
 /// The rules of the gates the zero tests gate rests on: the names of its register's reasons,
@@ -2375,7 +2408,7 @@ fn register_and_list_rules() -> Vec<Rule> {
         (
             "register_names_gate",
             Action::RegisterNamesGate,
-            "step: proof-bypasses.txt:4: the reason cites gone/b.ts, which no tracked file is (from the root or a directory above a.ts): cite the file as it is now",
+            "step: proof-bypasses.txt:%bypasses_next%: the reason cites gone/b.ts, which no tracked file is (from the root or a directory above a.ts): cite the file as it is now",
             |fake| {
                 add(fake, crate::BYPASSES_REVIEWED, "a.ts: x -- see gone/b.ts\n");
             },
@@ -2815,7 +2848,15 @@ fn each_gate_refuses_through_the_step_that_runs_it() {
         let said = said
             .replace("%see%", crate::HINT_OPENING)
             .replace("%word%", "see")
-            .replace("%banned%", concat!("no", "de"));
+            .replace("%banned%", concat!("no", "de"))
+            .replace(
+                "%bypasses_next%",
+                &passing()
+                    .files
+                    .get(crate::BYPASSES_REVIEWED)
+                    .map_or(1, |reviewed| reviewed.lines().count() + 1)
+                    .to_string(),
+            );
         assert_eq!(refused, Err(said), "{gate}");
     }
 }
@@ -3318,7 +3359,8 @@ fn stops_each_gate_at_whichever_read_fails() {
     // branches and asks whether the integration branch holds main, each capture failing two
     // ways, adding eight (counted on a run, 2026-12-27).
     // The split boxes gate lists and reads the code files as the delegating constructor gate
-    // does, adding its 63 (counted on a run, 2026-12-22).
+    // does, each call failing one way: their count is derived from the fake's files
+    // (`code_files_operations`).
     assert_eq!(
         calls,
         1615 + 187
@@ -3327,7 +3369,10 @@ fn stops_each_gate_at_whichever_read_fails() {
             + 5
             + 23
             + 8
-            + 63
+            + crate::tests::code_files_operations()
+            // Each source of the library the fake holds for the split boxes gate alone, whose
+            // reads fail sixteen ways beyond the code files' (counted on a run, 2026-12-24).
+            + 16 * crate::tests::dispatch_sources_added()
             + 12 * crate::tests::extra_fake_sources()
             + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"
