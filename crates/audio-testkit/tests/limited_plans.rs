@@ -164,6 +164,10 @@ mod tests {
     /// The unit roundoff of binary32, `2^-24`.
     const BINARY32_UNIT: f64 = 1.0_f64 / 16_777_216.0_f64;
 
+    /// The largest binary32 at or below the ceiling `10^(-1/20)`, computed apart: the ceiling
+    /// of a render given in binary32, as the oracle's `CEILING32` holds it.
+    const CEILING32: f64 = 0.891_250_908_374_786_4_f64;
+
     /// The margin per frame of the maximum lookahead, `2^-47`.
     const MARGIN_PER_FRAME: f64 = f64::EPSILON * 32.0_f64;
 
@@ -439,14 +443,28 @@ mod tests {
     }
 
     /// The lowest ceiling the engine compares a need with, in any render format (the oracle's
-    /// `lowestCeiling`): the engine's binary64 ceiling at least `ceiling()·(1 - 6u)` (`3u` and
-    /// `2u` apart, and the product's rounding), rounded toward zero in binary32 as a binary32
-    /// render's ceiling is. Written apart from the oracle's bit step: in [1/2, 1), where the
-    /// ceiling lies, binary32's step is `2^-24`, so rounding toward zero is a floor at that
-    /// step, and both scalings by `2^24` are exact.
+    /// `lowestCeiling`): the ceiling rounded toward zero in binary32, as a binary32 render's
+    /// ceiling is, which lies below the engine's binary64 ceiling at its lowest,
+    /// `ceiling()·(1 - 6u)` (`3u` and `2u` apart, and the product's rounding), as
+    /// [`takes_as_its_lowest_ceiling_the_binary32_one_below_the_binary64_bound`] holds from the
+    /// real constant. Written apart from the oracle's bit step: in [1/2, 1), where the ceiling
+    /// lies, binary32's step is `2^-24`, so rounding toward zero is a floor at that step, and
+    /// both scalings by `2^24` are exact.
     fn lowest_ceiling() -> f64 {
+        binary32_floor(ceiling())
+    }
+
+    /// `value`, in [1/2, 1), rounded toward zero in binary32: a floor at binary32's step there,
+    /// `2^-24`, both scalings exact.
+    fn binary32_floor(value: f64) -> f64 {
         let step = 16_777_216.0_f64;
-        libm::floor(ceiling() * (1.0_f64 - 6.0_f64 * UNIT) * step) / step
+        libm::floor(value * step) / step
+    }
+
+    /// Whether `ceiling`'s binary32 floor lies below the engine's binary64 ceiling at its
+    /// lowest, `ceiling·(1 - 6u)`, so that it is the lowest ceiling in every format.
+    fn binary32_lies_lowest(ceiling: f64) -> bool {
+        binary32_floor(ceiling) < ceiling * (1.0_f64 - 6.0_f64 * UNIT)
     }
 
     /// Whether the held need is exactly zero once the onset has left the window (the oracle's
@@ -1603,7 +1621,7 @@ mod tests {
     fn takes_the_held_need_as_zero_only_at_or_below_the_binary32_ceiling() {
         // Light review of catch-up run 10, finding L1-1: the old threshold, the binary64
         // ceiling less 4u, took a held need above a binary32 render's ceiling as zero.
-        let lowest = 0.891_250_908_374_786_4_f64;
+        let lowest = CEILING32;
         assert_eq!(lowest_ceiling().to_bits(), lowest.to_bits());
         assert!(held_is_zero(lowest, 0.0_f64));
         assert!(held_is_zero(lowest - 1e-3_f64, 1e-3_f64));
@@ -1613,6 +1631,29 @@ mod tests {
         let old = ceiling() * (1.0_f64 - 4.0_f64 * UNIT);
         assert!(!held_is_zero(old, 0.0_f64));
         assert!(!held_is_zero(f64::midpoint(old, lowest), 0.0_f64));
+    }
+
+    #[test]
+    fn takes_as_its_lowest_ceiling_the_binary32_one_below_the_binary64_bound() {
+        // Third light review of the fixes of the catch-up review of the audio hardening,
+        // finding 3 of reviewer S2: the twin of the oracle's lowestCeiling, which rounds the
+        // ceiling itself. The ceiling lies about 2.98e-8 above its binary32 floor, about half a
+        // binary32 step, far beyond the 6u, about 6.7e-16, that the engine's binary64 ceiling
+        // may lie below it: the binary32 floor is the lowest in every format.
+        let lowest = CEILING32;
+        assert_eq!(binary32_floor(ceiling()).to_bits(), lowest.to_bits());
+        assert!(binary32_lies_lowest(ceiling()));
+        assert_eq!(
+            binary32_floor(ceiling() * (1.0_f64 - 6.0_f64 * UNIT)).to_bits(),
+            lowest.to_bits(),
+            "the factor changes no bit"
+        );
+        assert_eq!(lowest_ceiling().to_bits(), lowest.to_bits());
+        // The cheat it catches: a ceiling within 6u above its binary32 floor, whose floor
+        // would not lie below the binary64 bound.
+        let planted = lowest * (1.0_f64 + 3.0_f64 * UNIT);
+        assert_eq!(binary32_floor(planted).to_bits(), lowest.to_bits());
+        assert!(!binary32_lies_lowest(planted));
     }
 
     #[test]
