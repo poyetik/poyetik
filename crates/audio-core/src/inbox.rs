@@ -209,6 +209,8 @@ impl fmt::Display for SendError {
     }
 }
 
+impl core::error::Error for SendError {}
+
 /// Why an outbox could not be made ([`Outbox::given`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -233,6 +235,8 @@ impl fmt::Display for OutboxError {
         }
     }
 }
+
+impl core::error::Error for OutboxError {}
 
 /// What a box's sends left in a block: how many it kept, its first refusal and how many it
 /// lost for want of room, with the state its contract judges each send by.

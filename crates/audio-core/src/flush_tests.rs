@@ -1,8 +1,8 @@
 //! Tests of the flush of subnormal samples to zero.
 
 use super::{
-    binary32 as flush, binary64, canonical_bits_32, canonical_bits_64, kept_as_parameter,
-    opaque_bits, parameter,
+    binary32 as flush, binary64, canonical_bits_32, canonical_bits_64, finite_bits_32,
+    finite_bits_64, kept_as_parameter, opaque_bits, parameter,
 };
 
 /// The smallest normal binary32 value, 2^-126, written as a literal (not read from
@@ -243,5 +243,19 @@ fn makes_every_nan_canonical_and_keeps_every_other_bit() {
     for (bits, nan) in NAN_EDGES_32 {
         let expected = if nan { 0x7fc0_0000 } else { bits };
         assert_eq!(canonical_bits_32(bits), expected, "{bits:#x}");
+    }
+}
+
+#[test]
+fn tells_a_finite_value_from_an_infinity_or_a_nan_by_its_bits() {
+    // Of the edges, the infinities of both signs and every NaN are not finite; the largest
+    // finite value, the zeros and the subnormals at both ends are.
+    for (bits, nan) in NAN_EDGES_64 {
+        let infinite = bits == 0x7ff0_0000_0000_0000 || bits == 0xfff0_0000_0000_0000;
+        assert_eq!(finite_bits_64(bits), !nan && !infinite, "{bits:#x}");
+    }
+    for (bits, nan) in NAN_EDGES_32 {
+        let infinite = bits == 0x7f80_0000 || bits == 0xff80_0000;
+        assert_eq!(finite_bits_32(bits), !nan && !infinite, "{bits:#x}");
     }
 }

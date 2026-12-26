@@ -2248,3 +2248,28 @@ fn orders_a_ramps_ends_and_holds_a_frame_between_them() {
         );
     }
 }
+
+#[test]
+fn tells_its_sign_by_its_sign_bit_zeros_and_nans_included() {
+    // -0 apart from +0, which comparison cannot tell (finding C03 of the deep review of
+    // block 8 part 1, `osc~`'s state domain).
+    let cases = [
+        (0x0000_0000_0000_0000_u64, false),
+        (0x8000_0000_0000_0000, true),
+        (0x3FF0_0000_0000_0000, false),
+        (0xBFF0_0000_0000_0000, true),
+        (0x0000_0000_0000_0001, false),
+        (0x8000_0000_0000_0001, true),
+        (0x7FF8_0000_0000_0000, false),
+        (0xFFF8_0000_0000_0000, true),
+        (0x7FF0_0000_0000_0000, false),
+        (0xFFF0_0000_0000_0000, true),
+    ];
+    for (bits, negative) in cases {
+        assert_eq!(
+            Binary64::from_bits(bits).is_sign_negative(),
+            negative,
+            "{bits:016x}"
+        );
+    }
+}

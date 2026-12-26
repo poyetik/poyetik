@@ -134,6 +134,21 @@ pub(crate) const fn canonical_bits_64(bits: u64) -> u64 {
     }
 }
 
+/// Whether the binary32 value of bits `bits` is finite: its exponent bits not all ones (an
+/// infinity or a NaN). Decided from the bits alone, as [`binary32`].
+#[must_use]
+#[inline]
+pub(crate) const fn finite_bits_32(bits: u32) -> bool {
+    bits & EXPONENT_32 != EXPONENT_32
+}
+
+/// Whether the binary64 value of bits `bits` is finite, as [`finite_bits_32`].
+#[must_use]
+#[inline]
+pub(crate) const fn finite_bits_64(bits: u64) -> bool {
+    bits & EXPONENT_64 != EXPONENT_64
+}
+
 #[cfg(test)]
 #[path = "flush_tests.rs"]
 mod tests;

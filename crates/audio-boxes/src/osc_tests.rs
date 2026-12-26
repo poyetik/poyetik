@@ -317,7 +317,7 @@ fn writes_only_its_single_outlet() {
 
 #[test]
 fn writes_its_state_and_reads_it_back_at_every_rate_and_frequency() {
-    use audio_core::state::StateRecord;
+    use audio_core::state::StateFields;
     // Every rate of the matrix, crossed with the ends of the range and the smallest
     // frequency a parameter keeps (2^-126 Hz, binary32's smallest normal): the increment is
     // then the smallest, and stays normal, so that the state is always written; its bytes
@@ -335,12 +335,17 @@ fn writes_its_state_and_reads_it_back_at_every_rate_and_frequency() {
             let mut out: [Block<Binary64>; 1] = [Binary64::SILENCE];
             for _ in 0_u8..3_u8 {
                 Object::process(&mut osc, &[], &mut out);
+                let increment = osc.state().increment.raw();
+                assert!(
+                    increment.to_bits() == 0 || increment.is_normal(),
+                    "{increment:e} at {frequency} Hz"
+                );
                 let mut bytes = [0_u8; 16];
                 assert_eq!(osc.state().write(&mut bytes), Ok(()), "{frequency} Hz");
-                let phase = osc.state().phase.bits().to_le_bytes();
-                let increment = osc.state().increment.bits().to_le_bytes();
-                assert_eq!(bytes.get(..8), Some(&phase[..]));
-                assert_eq!(bytes.get(8..), Some(&increment[..]));
+                let phase_bytes = osc.state().phase.bits().to_le_bytes();
+                let increment_bytes = osc.state().increment.bits().to_le_bytes();
+                assert_eq!(bytes.get(..8), Some(&phase_bytes[..]));
+                assert_eq!(bytes.get(8..), Some(&increment_bytes[..]));
                 let read = super::Phase::read(&bytes)
                     .map(|read| (read.phase.bits(), read.increment.bits()));
                 assert_eq!(
@@ -349,6 +354,182 @@ fn writes_its_state_and_reads_it_back_at_every_rate_and_frequency() {
                 );
             }
         }
+    }
+}
+
+/// The frequencies a driven body may receive at `rate`, at the edges of the boundary's
+/// domain: both zeros, the smallest a parameter keeps and the next, 1 and 440 Hz, either side
+/// of each whole number of cycles per sample within the range, and the top and the value
+/// below it.
+fn driven_frequencies(rate: SampleRate) -> Vec<f64> {
+    let next = |value: f64, up: bool| {
+        f64::from_bits(if up {
+            value.to_bits().wrapping_add(1)
+        } else {
+            value.to_bits().wrapping_sub(1)
+        })
+    };
+    let smallest = f64::from(f32::MIN_POSITIVE);
+    let mut frequencies = vec![
+        0.0_f64,
+        -0.0_f64,
+        smallest,
+        next(smallest, true),
+        1.0_f64,
+        440.0_f64,
+        20_000.0_f64,
+        next(20_000.0_f64, false),
+    ];
+    for multiple in [1.0_f64, 2.0_f64] {
+        let whole = multiple * f64::from(rate.hz());
+        if whole < 20_000.0_f64 {
+            frequencies.extend([next(whole, false), whole, next(whole, true)]);
+        }
+    }
+    frequencies
+}
+
+#[test]
+fn writes_its_state_after_every_frequency_a_driven_body_receives_at_every_rate() {
+    use audio_core::state::StateFields;
+    // A driven body tunes at each frame to a value its parameter's boundary flushed and
+    // clamped (`ParamSpec::clamped`): every such value, swept at the edges of the domain at
+    // every rate and alternated frame by frame as `process_driven` takes them, leaves an
+    // increment that is +0 or normal and below 1, so that the state is always written
+    // (finding C38 of the deep review of block 8 part 1).
+    let (mut below_one, mut at_least_one) = (0_u32, 0_u32);
+    for rate in audio_testkit::matrix::sample_rates() {
+        let tuning = super::Tuning {
+            rate: Binary64::from(rate),
+        };
+        let mut phase = super::Phase {
+            phase: Binary64::from_raw(0.375_f64),
+            increment: Binary64::ZERO,
+        };
+        for frequency in driven_frequencies(rate) {
+            assert!(OSC.params()[0].accepts(frequency), "{frequency:e} Hz");
+            if frequency / f64::from(rate.hz()) < 1.0_f64 {
+                below_one += 1;
+            } else {
+                at_least_one += 1;
+            }
+            phase.tune(&tuning, param(frequency));
+            let increment = phase.increment.raw();
+            assert!(
+                increment.to_bits() == 0 || increment.is_normal(),
+                "{increment:e} at {frequency:e} Hz and {} Hz",
+                rate.hz()
+            );
+            assert!(increment < 1.0_f64, "{increment:e}");
+            let _: Binary64 = phase.frame();
+            let mut bytes = [0_u8; 16];
+            assert_eq!(phase.write(&mut bytes), Ok(()), "{frequency:e} Hz");
+        }
+    }
+    // Both regimes of the reduction are reached: below a cycle per sample, and from one on.
+    assert!(
+        below_one > 0 && at_least_one > 0,
+        "{below_one} {at_least_one}"
+    );
+}
+
+#[test]
+fn tunes_to_plus_zero_from_minus_zero() {
+    // A zero of either sign gives the increment +0, by its bits: -0 / rate is -0, and
+    // -0 less its floor, -0, is +0.
+    let tuning = super::Tuning {
+        rate: Binary64::from_raw(48_000.0_f64),
+    };
+    let mut phase = super::Phase {
+        phase: Binary64::ZERO,
+        increment: Binary64::from_raw(0.5_f64),
+    };
+    phase.tune(&tuning, param(-0.0));
+    assert_eq!(phase.increment.raw().to_bits(), 0.0_f64.to_bits());
+}
+
+#[test]
+fn refuses_to_write_an_increment_tuned_past_the_boundary() {
+    use audio_core::state::{StateError, StateFields};
+    // The cheat the sweep above catches: a frequency the boundary flushes to +0 before a
+    // body receives it (2^-1030 Hz, subnormal, accepted as that zero, `ParamSpec::accepts`)
+    // tuned as it is gives a subnormal increment at 48 kHz (about 2^-1045.6, above the least
+    // subnormal 2^-1074), which the state refuses to write.
+    let tiny = libm::exp2(-1030.0);
+    assert!(tiny.is_subnormal(), "a subnormal frequency");
+    assert!(
+        OSC.params()[0].accepts(tiny),
+        "flushed to +0, then within range"
+    );
+    let tuning = super::Tuning {
+        rate: Binary64::from_raw(48_000.0_f64),
+    };
+    let mut phase = super::Phase {
+        phase: Binary64::ZERO,
+        increment: Binary64::ZERO,
+    };
+    phase.tune(&tuning, param(tiny));
+    let bits = phase.increment.raw().to_bits();
+    assert!(phase.increment.raw().is_subnormal(), "{bits:x}");
+    let mut bytes = [0_u8; 16];
+    assert_eq!(
+        phase.write(&mut bytes),
+        Err(StateError::Subnormal {
+            field: "increment",
+            bits: audio_core::state::FloatBits::Binary64(bits)
+        })
+    );
+}
+
+#[test]
+fn refuses_a_state_outside_the_cycle_its_bodies_reach_both_ways() {
+    use audio_core::state::{StateError, StateFields};
+    // Values of the flushed kind no body reaches: a phase that never wraps, a negative one,
+    // a -0 a fresh box never outputs, an increment of whole cycles; refused on reading and
+    // on writing, the buffer then as it was (finding C03 of the deep review of block 8
+    // part 1).
+    let state_of = |phase: f64, increment: f64| super::Phase {
+        phase: Binary64::from_raw(phase),
+        increment: Binary64::from_raw(increment),
+    };
+    let cases = [
+        (libm::exp2(60.0), 0.25_f64, "phase"),
+        (-1e300_f64, 0.25_f64, "phase"),
+        (-0.0_f64, 0.25_f64, "phase"),
+        (1.0_f64, 0.25_f64, "phase"),
+        (0.5_f64, 5.0_f64, "increment"),
+        (0.5_f64, -0.0_f64, "increment"),
+        (0.5_f64, 1.0_f64, "increment"),
+        (2.0_f64, 5.0_f64, "phase"),
+    ];
+    for (phase, increment, field) in cases {
+        let state = state_of(phase, increment);
+        let mut bytes = [0x5A_u8; 16];
+        assert_eq!(
+            state.write(&mut bytes),
+            Err(StateError::OutOfDomain { field }),
+            "{phase} {increment}"
+        );
+        assert_eq!(bytes, [0x5A_u8; 16]);
+        let mut written = [0_u8; 16];
+        written[..8].copy_from_slice(&phase.to_le_bytes());
+        written[8..].copy_from_slice(&increment.to_le_bytes());
+        assert_eq!(
+            super::Phase::read(&written).map(|_| ()),
+            Err(StateError::OutOfDomain { field }),
+            "{phase} {increment}"
+        );
+    }
+    // The edges inside: +0 and the largest value below 1, both fields.
+    let below_one = f64::from_bits(1.0_f64.to_bits() - 1);
+    for (phase, increment) in [
+        (0.0_f64, 0.0_f64),
+        (below_one, below_one),
+        (0.0_f64, below_one),
+    ] {
+        let mut bytes = [0_u8; 16];
+        assert_eq!(state_of(phase, increment).write(&mut bytes), Ok(()));
+        assert!(super::Phase::read(&bytes).is_ok(), "{phase} {increment}");
     }
 }
 
@@ -476,14 +657,45 @@ fn driven_bound(format: RenderFormat, frames: u32) -> f64 {
 /// The power of two below 1 Hz that every frequency [`exact_driven`] sums is a multiple of.
 const DRIVEN_SCALE: u32 = 34;
 
-/// `frequency`, a binary32 value of the parameter's range that is a multiple of
+/// A positive binary64 value as an odd integer times a power of two, exactly: the
+/// binary64 twin of [`dyadic`], so that the driven reference takes the values a ramp
+/// drives, finer than binary32's.
+fn dyadic_wide(value: f64) -> (u128, i32) {
+    let bits = value.to_bits();
+    assert_eq!(
+        bits.checked_shr(63_u32),
+        Some(0_u64),
+        "a positive frequency"
+    );
+    let biased = bits.checked_shr(52_u32).expect("a 64-bit shift");
+    let fraction = bits & 0x000f_ffff_ffff_ffff_u64;
+    let (mantissa, exponent) = if biased == 0_u64 {
+        (fraction, -1074_i32)
+    } else {
+        let unbiased = i32::try_from(biased)
+            .ok()
+            .and_then(|biased| biased.checked_sub(1075_i32))
+            .expect("11 bits");
+        (fraction | 0x0010_0000_0000_0000_u64, unbiased)
+    };
+    assert_ne!(mantissa, 0_u64, "a value above zero");
+    let zeros = mantissa.trailing_zeros();
+    let odd = mantissa.checked_shr(zeros).expect("below 64");
+    let power = i32::try_from(zeros)
+        .ok()
+        .and_then(|zeros| exponent.checked_add(zeros))
+        .expect("a binary64 exponent");
+    (u128::from(odd), power)
+}
+
+/// `frequency`, a binary64 value of the parameter's range that is a multiple of
 /// `2^-DRIVEN_SCALE` Hz, as a count of those units: below 2^15 · 2^34, as the range is
 /// below 2^15 Hz.
-fn driven_units(frequency: f32) -> u128 {
-    if frequency.to_bits() == 0_u32 {
+fn driven_units(frequency: f64) -> u128 {
+    if frequency.to_bits() == 0_u64 {
         return 0_u128;
     }
-    let (odd, power) = dyadic(frequency);
+    let (odd, power) = dyadic_wide(frequency);
     let up = i32::try_from(DRIVEN_SCALE)
         .ok()
         .and_then(|scale| power.checked_add(scale))
@@ -495,11 +707,11 @@ fn driven_units(frequency: f32) -> u128 {
 /// The exact sines of an oscillator at `rate` Hz driven by `frequencies`, one per frame,
 /// from phase 0: the sample of frame `n` is the sine of `Σ f_k / rate` cycles over the
 /// frames `k < n`, each frequency moving the phase from the frame after its own
-/// (`Osc::frame`). The sum is exact, in `u128` units of `2^-DRIVEN_SCALE` Hz reduced modulo
+/// (`Phase::frame`). The sum is exact, in `u128` units of `2^-DRIVEN_SCALE` Hz reduced modulo
 /// `rate · 2^DRIVEN_SCALE`, which is below 2^53 at every rate of the matrix
 /// (`exact_f64` refuses it otherwise), so the phase is one correctly rounded quotient below
 /// 1, the error of [`exact`], within [`REFERENCE_ERROR`], whatever the frame.
-fn exact_driven(frequencies: &[f32], rate: u32) -> Vec<f64> {
+fn exact_driven(frequencies: &[f64], rate: u32) -> Vec<f64> {
     let modulus = u128::from(rate)
         .checked_mul(1_u128.checked_shl(DRIVEN_SCALE).expect("a shift below 128"))
         .expect("below 2^128");
@@ -538,12 +750,12 @@ const DRIVEN_FREQUENCIES: [f32; 9] = [
 /// `frames` frequencies, one per frame: [`DRIVEN_FREQUENCIES`] in turn, each held for 1, 2,
 /// 3, 1 then 5 frames in turn (lengths prime to their count), so that the frequency changes
 /// at most frames, between every two of them in both directions, and holds at others.
-fn driving_frequencies(frames: usize) -> Vec<f32> {
+fn driving_frequencies(frames: usize) -> Vec<f64> {
     DRIVEN_FREQUENCIES
         .iter()
         .cycle()
         .zip([1_usize, 2, 3, 1, 5].iter().cycle())
-        .flat_map(|(&frequency, &held)| core::iter::repeat_n(frequency, held))
+        .flat_map(|(&frequency, &held)| core::iter::repeat_n(f64::from(frequency), held))
         .take(frames)
         .collect()
 }
@@ -551,18 +763,14 @@ fn driving_frequencies(frames: usize) -> Vec<f32> {
 /// Renders `osc~` computing in `S` at `rate`, driven by `frequencies`, one per frame, by
 /// the body and the type that ship: a [`crate::BuiltIn`] given its blocks through
 /// [`DrivenValues`], refilled for each block, the last block cut to the frames asked.
-fn render_driven_in<S: Raw>(frequencies: &[f32], rate: SampleRate) -> Vec<S::Float> {
+fn render_driven_in<S: Raw>(frequencies: &[f64], rate: SampleRate) -> Vec<S::Float> {
     let spec = Spec::new(OSC);
     let mut osc = <crate::BuiltIn<S> as Dispatch<S>>::create(rate, &ParamValues::defaults(&spec))
         .expect("a test build creates every box type");
     let mut values = DrivenValues::within(&spec, |_, _, _| 0.0_f64);
     let mut samples = Vec::new();
     for block in frequencies.chunks(BLOCK_SIZE) {
-        values.refill(|_, _, frame| {
-            block
-                .get(frame)
-                .map_or(0.0_f64, |&frequency| f64::from(frequency))
-        });
+        values.refill(|_, _, frame| block.get(frame).map_or(0.0_f64, |&frequency| frequency));
         let mut out: [Block<S>; 1] = [S::SILENCE];
         assert!(osc.run_driven(&[], &mut out, &values), "osc~'s own values");
         samples.extend(out[0].iter().take(block.len()).map(|sample| sample.raw()));
@@ -571,7 +779,7 @@ fn render_driven_in<S: Raw>(frequencies: &[f32], rate: SampleRate) -> Vec<S::Flo
 }
 
 /// [`render_driven_in`] in `format`, each sample widened to binary64 (exactly).
-fn render_driven_at(format: RenderFormat, frequencies: &[f32], rate: SampleRate) -> Vec<f64> {
+fn render_driven_at(format: RenderFormat, frequencies: &[f64], rate: SampleRate) -> Vec<f64> {
     match format {
         RenderFormat::Binary64 => render_driven_in::<Binary64>(frequencies, rate),
         RenderFormat::Binary64AsBinary32 => render_driven_in::<Binary64>(frequencies, rate)
@@ -586,18 +794,22 @@ fn render_driven_at(format: RenderFormat, frequencies: &[f32], rate: SampleRate)
 }
 
 /// The first frame of `samples` farther than [`driven_bound`] from `expected` in `format`,
-/// leaving room for the reference's own error, if any.
+/// each frame held to its own bound, that of the frames up to it, leaving room for the
+/// reference's own error, if any.
 fn first_beyond(samples: &[f64], expected: &[f64], format: RenderFormat) -> Option<usize> {
     assert_eq!(samples.len(), expected.len(), "as many frames");
-    let frames = u32::try_from(samples.len()).expect("a short render");
-    samples.iter().zip(expected).position(|(&sample, &exact)| {
-        (sample - exact).abs() + REFERENCE_ERROR > driven_bound(format, frames)
-    })
+    samples
+        .iter()
+        .zip(expected)
+        .zip(1_u32..)
+        .position(|((&sample, &exact), frames)| {
+            (sample - exact).abs() + REFERENCE_ERROR > driven_bound(format, frames)
+        })
 }
 
 /// Checks `osc~` in every format at `rate`, driven by `frequencies`, against
 /// [`exact_driven`] within [`driven_bound`].
-fn assert_exact_driven(frequencies: &[f32], rate: SampleRate) {
+fn assert_exact_driven(frequencies: &[f64], rate: SampleRate) {
     let expected = exact_driven(frequencies, rate.hz());
     for format in RenderFormat::ALL {
         let samples = render_driven_at(format, frequencies, rate);
@@ -633,11 +845,11 @@ fn refuses_a_driven_body_off_by_a_frame_or_holding_its_first_frequency() {
     let rate = SampleRate::new(48_000).expect("valid rate");
     let frequencies = driving_frequencies(BLOCK_SIZE.saturating_mul(2));
     let expected = exact_driven(&frequencies, rate.hz());
-    let early: Vec<f64> = exact_driven(&[frequencies.as_slice(), &[0.0]].concat(), rate.hz())
+    let early: Vec<f64> = exact_driven(&[frequencies.as_slice(), &[0.0_f64]].concat(), rate.hz())
         .into_iter()
         .skip(1)
         .collect();
-    let held: Vec<f32> = frequencies
+    let held: Vec<f64> = frequencies
         .chunks(BLOCK_SIZE)
         .flat_map(|block| {
             let first = block.first().copied().expect("a block of frames");
@@ -755,9 +967,12 @@ fn flushes_its_subnormal_outputs() {
 fn keeps_its_phase_zero_or_normal() {
     // The only recursive state of `osc~` is its binary64 phase: it is 0, a sum of
     // positive increments, or such a sum less 1 (exact, a multiple of 2^-52). So it is
-    // either 0 or at least the smallest increment, the smallest positive binary32
-    // frequency at the highest rate (about 2^-167.6), a normal binary64 value: it never
-    // needs a flush.
+    // either 0 or at least the smallest increment. A parameter keeps no frequency below
+    // 2^-126 Hz, so the smallest it reaches is 2^-126 Hz at the highest rate (about
+    // 2^-144.6); the loop also starts from the smallest positive binary32 frequency, which
+    // a boundary would flush, at that rate (about 2^-167.6), still a normal binary64 value,
+    // so that the bound holds with room: the phase never needs a flush, and the state is
+    // written at every frame.
     let fastest = SampleRate::new(SampleRate::MAX).expect("valid rate");
     let smallest =
         super::Osc::new::<Binary32, BLOCK_SIZE>(fastest, param(f64::from(f32::from_bits(1))));
@@ -776,6 +991,13 @@ fn keeps_its_phase_zero_or_normal() {
                     ),
                     "phase {:e} at {frequency:e} Hz and {} Hz",
                     osc.state().phase.raw(),
+                    rate.hz()
+                );
+                let mut bytes = [0_u8; 16];
+                assert_eq!(
+                    audio_core::state::StateFields::write(osc.state(), &mut bytes),
+                    Ok(()),
+                    "{frequency:e} Hz and {} Hz",
                     rate.hz()
                 );
             }
@@ -1263,9 +1485,9 @@ fn gives_an_output_rounded_below_the_smallest_normal_as_each_host_flushes() {
 #[test]
 fn rounds_no_binary64_output_below_the_smallest_normal_from_a_normal_phase() {
     // A binary64 frame gives the sine of `2π · phase` itself, with no rounding to another
-    // format: from the smallest normal phase, the angle is above 2^-1020 (2π > 4), and the sine of an
-    // angle below 1 is above five sixths of it, far above the smallest normal; a zero phase
-    // gives zero. So no binary64 output of the box rounds into [2^-1022 − 2^-1075,
+    // format: from the smallest normal phase, the angle is above 2^-1020 (2π > 4), and the
+    // sine of an angle below 1 is above five sixths of it, far above the smallest normal; a
+    // zero phase gives zero. So no binary64 output of the box rounds into [2^-1022 − 2^-1075,
     // 2^-1022), the phase being zero or normal (`keeps_its_phase_zero_or_normal`).
     let angle = TAU * f64::MIN_POSITIVE;
     assert!(
@@ -1285,8 +1507,8 @@ fn rounds_no_binary64_output_below_the_smallest_normal_from_a_normal_phase() {
     assert!(sample.raw() >= f64::MIN_POSITIVE, "{:e}", sample.raw());
     // Near π and 2π, the other zeros of the sine: the binary64 angles these phases give
     // stand between 2^-53 and 2^-49 from them (π and 2π being irrational), and so does the
-    // box's output, far above the smallest normal. Its frames at one half, its neighbors, and the largest
-    // phase below one, each above 2^-60 in magnitude.
+    // box's output, far above the smallest normal. Its frames at one half, its neighbors, and
+    // the largest phase below one, each above 2^-60 in magnitude.
     for phase_bits in [
         0x3fdf_ffff_ffff_ffff_u64,
         0x3fe0_0000_0000_0000,
@@ -1354,4 +1576,118 @@ fn reaches_no_negative_output_below_the_smallest_normal() {
             );
         }
     }
+}
+
+#[test]
+fn keys_its_record_on_its_name_algorithm_and_sample_type() {
+    use audio_core::state::{BoxType, RecordKey};
+    use audio_core::{AlgorithmVersion, Precision};
+    // The key of a built-in box type is derived from its spec and the type it computes in,
+    // never given in parts that could disagree with the instance (finding C15 of the deep
+    // review of block 8 part 1).
+    let rate = SampleRate::new(44_100).expect("a rate of the matrix");
+    for (key, precision) in [
+        (
+            RecordKey::of_spec::<Binary32>(&OSC, rate),
+            Precision::Binary32,
+        ),
+        (
+            RecordKey::of_spec::<Binary64>(&OSC, rate),
+            Precision::Binary64,
+        ),
+    ] {
+        assert_eq!(
+            key,
+            RecordKey::of(
+                BoxType::BuiltIn("osc~"),
+                AlgorithmVersion::FIRST,
+                precision,
+                rate
+            )
+        );
+    }
+}
+
+#[test]
+fn holds_each_driven_frame_to_its_own_bound() {
+    // A sample early in a long render, beyond its own frame's bound but within the last
+    // frame's, which one bound for every frame admitted (finding C29 of the deep review of
+    // block 8 part 1, the approved fix of run 1's C85).
+    for format in RenderFormat::ALL {
+        let expected = vec![0.0_f64; 4_096];
+        let mut samples = expected.clone();
+        let early = f64::midpoint(driven_bound(format, 1), driven_bound(format, 4_096));
+        assert!(
+            early - REFERENCE_ERROR > driven_bound(format, 1),
+            "{format}: past the first"
+        );
+        assert!(
+            early + REFERENCE_ERROR < driven_bound(format, 4_096),
+            "{format}: within the last"
+        );
+        samples[0] = early;
+        assert_eq!(
+            first_beyond(&samples, &expected, format),
+            Some(0),
+            "{format}"
+        );
+        let mut late = expected.clone();
+        late[4_095] = early;
+        assert_eq!(
+            first_beyond(&late, &expected, format),
+            None,
+            "{format}: late"
+        );
+    }
+}
+
+/// A ramp from 440 Hz in steps of 2^-30 Hz, one per frame: binary64 values no binary32
+/// holds, each a multiple of `2^-DRIVEN_SCALE` Hz.
+fn fine_ramp(frames: u32) -> Vec<f64> {
+    (0..frames)
+        .map(|frame| 440.0_f64 + f64::from(frame) * libm::exp2(-30.0))
+        .collect()
+}
+
+#[test]
+fn stays_exact_driven_by_binary64_frequencies_no_binary32_holds() {
+    // The values a ramp drives, finer than binary32's: a body that rounded them through
+    // binary32 before dividing would drift by 2^-30 Hz a frame (finding C29 of the deep
+    // review of block 8 part 1, the approved fix of run 1's C113).
+    let frequencies = fine_ramp(4_096);
+    assert!(
+        frequencies
+            .iter()
+            .skip(1)
+            .all(|&frequency| f64::from(to_binary32(frequency)).to_bits() != frequency.to_bits()),
+        "no binary32 value"
+    );
+    for rate in audio_testkit::matrix::sample_rates() {
+        assert_exact_driven(&frequencies, rate);
+    }
+    // The cheat: the same ramp rounded through binary32, which the reference refuses.
+    let rate = SampleRate::new(48_000).expect("valid rate");
+    let rounded: Vec<f64> = frequencies
+        .iter()
+        .map(|&frequency| f64::from(to_binary32(frequency)))
+        .collect();
+    let expected = exact_driven(&frequencies, rate.hz());
+    let cheat = exact_driven(&rounded, rate.hz());
+    assert!(
+        first_beyond(&cheat, &expected, RenderFormat::Binary64).is_some(),
+        "the binary32 rounding refused"
+    );
+}
+
+#[test]
+fn reduces_binary64_frequencies_exactly() {
+    // 440 + 2^-30 Hz is (440 · 2^30 + 1) · 2^-30; 1 is 1 · 2^0; 2^-1074 the least.
+    assert_eq!(
+        dyadic_wide(440.0_f64 + libm::exp2(-30.0)),
+        (472_446_402_561_u128, -30_i32)
+    );
+    assert_eq!(dyadic_wide(1.0), (1_u128, 0_i32));
+    assert_eq!(dyadic_wide(20_000.0), (625_u128, 5_i32));
+    assert_eq!(dyadic_wide(f64::from_bits(1)), (1_u128, -1074_i32));
+    assert_eq!(dyadic_wide(f64::MIN_POSITIVE), (1_u128, -1022_i32));
 }

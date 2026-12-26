@@ -41,17 +41,42 @@ pub(crate) struct Tuning {
 }
 
 audio_core::box_state! {
-    /// `osc~`'s state (decision 14): every value it changes after it is built, both
-    /// recursive and so flushed: the phase zero or normal (`keeps_its_phase_zero_or_normal`),
-    /// the increment a frequency flushed as a parameter (decision 11) over a rate of at most
-    /// `SampleRate::MAX`, zero or normal in binary64
-    /// (`writes_its_state_and_reads_it_back_at_every_rate_and_frequency`).
+    /// `osc~`'s state (decision 14): every value it changes after it is built, both of the
+    /// `Flushed` kind, zero or normal. The phase is its recursive value: 0, a sum of
+    /// increments, or such a sum less 1 (`keeps_its_phase_zero_or_normal`). The increment
+    /// is derived from a frequency the parameter's boundary flushed and clamped to
+    /// `[0, 20 000]` Hz, for a set value as for each driven frame (`ParamSpec::clamped`):
+    /// either side of zero, a frequency of +0 or -0 gives +0 (-0 less its floor); below one
+    /// cycle per sample, the quotient of a normal frequency of at least 2^-126 Hz by a rate of
+    /// at most `SampleRate::MAX` is normal and is the increment; from one cycle on (below 4,
+    /// `stays_below_four_cycles_per_sample`), the subtraction of its floor is exact
+    /// (Sterbenz) and leaves a multiple of the quotient's spacing, +0 or normal
+    /// (`writes_its_state_after_every_frequency_a_driven_body_receives_at_every_rate`).
     #[derive(Debug)]
-    pub(crate) struct Phase: version 1 {
+    pub(crate) struct Phase: version 1, domain (in_cycles) {
         /// Current phase, in cycles, within `[0, 1)`.
-        pub(crate) phase: Binary64 as audio_core::state::Flushed,
+        phase: Binary64 as audio_core::state::Flushed,
         /// Phase increment per sample, in cycles.
-        pub(crate) increment: Binary64 as audio_core::state::Flushed,
+        increment: Binary64 as audio_core::state::Flushed,
+    }
+}
+
+/// `osc~`'s domain: a phase and an increment each within `[+0, 1)` cycle, the values its
+/// bodies reach (the phase wraps below 1 by one subtraction, the increment has its whole
+/// cycles removed, both +0 at zero, `keeps_its_phase_zero_or_normal`), so that a restored
+/// state cannot hold a phase that never wraps or a -0 a fresh box never outputs.
+///
+/// # Errors
+///
+/// The first field outside `[+0, 1)`, by its name.
+fn in_cycles(state: &Phase) -> Result<(), &'static str> {
+    let cycle = |value: Binary64| !value.is_sign_negative() && value < Binary64::ONE;
+    if !cycle(state.phase) {
+        Err("phase")
+    } else if !cycle(state.increment) {
+        Err("increment")
+    } else {
+        Ok(())
     }
 }
 
@@ -145,7 +170,7 @@ impl Phase {
     /// set at a frame (`tune`) moves the phase from the next frame on and no sample
     /// depends on the frequency given at its own frame.
     #[inline]
-    pub(crate) fn frame<S: Sample>(&mut self) -> S {
+    fn frame<S: Sample>(&mut self) -> S {
         let sample = S::from_binary64(Binary64::TAU * self.phase).sin().flush();
         self.phase += self.increment;
         if self.phase >= Binary64::ONE {

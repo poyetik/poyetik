@@ -798,3 +798,25 @@ fn every_box_holds_the_event_laws_through_either_instance_type() {
     }
     assert_eq!(event_inlets, 0, "no registered box takes an event yet");
 }
+
+#[test]
+fn writes_the_output_s_state_as_no_bytes_and_reads_it_back() {
+    use audio_core::state::{StateError, StateFields};
+    // `dac~` changes nothing: its state is a record of no field, version 1, of no bytes,
+    // which a byte more makes trailing.
+    assert_eq!(
+        (super::dac::Silent::VERSION.get(), super::dac::Silent::BYTES),
+        (1, 0)
+    );
+    let silent = super::dac::Silent {};
+    assert_eq!(silent.write(&mut []), Ok(()));
+    assert_eq!(
+        silent.write(&mut [0x5A]),
+        Err(StateError::OtherSize { given: 1, exact: 0 })
+    );
+    assert_eq!(super::dac::Silent::read(&[]).map(|_| ()), Ok(()));
+    assert_eq!(
+        super::dac::Silent::read(&[0x00]).map(|_| ()),
+        Err(StateError::Trailing { extra: 1 })
+    );
+}

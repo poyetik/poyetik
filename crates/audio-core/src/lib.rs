@@ -109,7 +109,7 @@ pub use settings::{
     AppliedSettings, Direction, HostSettings, InputChannels, MAX_CHANNELS, OutputChannels,
     Unhonored,
 };
-pub use split::{Parts, Split, SplitDriven};
+pub use split::{MAX_SPLIT_PARAMETERS, Parts, Split, SplitDriven};
 pub use store::{LoadError, Store, UnloadError};
 pub use subnormals::{SubnormalArithmetic, SubnormalsKept};
 

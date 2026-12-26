@@ -296,6 +296,13 @@ impl Binary64 {
         Self(value)
     }
 
+    /// Whether its sign bit is set: a negative value, -0 or a NaN of negative sign. What a
+    /// box's state domain tells -0 from +0 by, which no comparison can (`crate::state`).
+    #[must_use]
+    pub const fn is_sign_negative(self) -> bool {
+        self.0.is_sign_negative()
+    }
+
     /// Its bits: what a state writes of it (`crate::state`).
     #[must_use]
     pub(crate) const fn to_bits(self) -> u64 {

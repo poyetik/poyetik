@@ -2083,6 +2083,10 @@ impl ObjectSpec {
 
 /// A box instance, processing audio one block of `N` frames at a time (the engine block,
 /// [`BLOCK_SIZE`] by default), in the samples `S` of its render.
+///
+/// A box type of the library is written as its parts ([`crate::Split`]), which
+/// [`crate::Parts`] turns into this trait's box; the examples here implement it directly,
+/// as a test's fake box does.
 pub trait Object<S: Sample, const N: usize = BLOCK_SIZE>: Send + fmt::Debug {
     /// Processes one block.
     ///

@@ -9,21 +9,27 @@ use audio_core::{
 
 /// Audio output: the engine sums the inlets of this box into its output channels.
 /// The box itself does nothing, in either precision: written as its parts ([`Split`]), it
-/// has neither configuration nor state.
+/// has no configuration, and its state is a record of no field ([`Silent`]).
 #[derive(Debug)]
 pub(crate) struct Dac;
 
+audio_core::box_state! {
+    /// `dac~`'s state: none, a record of no field, of no bytes.
+    #[derive(Debug)]
+    pub(crate) struct Silent: version 1, domain (every value) {}
+}
+
 impl<S: Sample, const N: usize> Split<S, N> for Dac {
     type Config = ();
-    type State = ();
+    type State = Silent;
 
-    fn process((): &(), (): &mut (), _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
+    fn process((): &(), _: &mut Silent, _inputs: &[Block<S, N>], _outputs: &mut [Block<S, N>]) {}
 }
 
 impl Dac {
     /// The output box, as [`Create::create`] and [`crate::BuiltIn`] build it.
     pub(crate) const fn parts<S: Sample, const N: usize>() -> Parts<Self, S, N> {
-        Parts::new((), ())
+        Parts::new((), Silent {})
     }
 }
 

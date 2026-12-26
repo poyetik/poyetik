@@ -747,3 +747,21 @@ fn converts_each_breach_into_the_send_error_that_carries_it() {
         );
     }
 }
+
+#[test]
+fn refuses_with_standard_errors_of_no_underlying_cause() {
+    // Each is an error of the standard library's kind, as every public error of the crate
+    // (finding C32 of the deep review of block 8 part 1).
+    let errors: [&dyn core::error::Error; 4] = [
+        &SendError::NoRoom,
+        &SendError::Stopped,
+        &SendError::Breach(Breach::PastBlock { offset: 64 }),
+        &OutboxError::FewerCounts {
+            counts: 1,
+            arrivals: 2,
+        },
+    ];
+    for error in errors {
+        assert!(error.source().is_none(), "{error}");
+    }
+}
