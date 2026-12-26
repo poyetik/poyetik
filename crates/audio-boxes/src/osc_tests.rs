@@ -1612,7 +1612,8 @@ fn keys_its_record_on_its_name_algorithm_and_sample_type() {
 fn holds_each_driven_frame_to_its_own_bound() {
     // A sample early in a long render, beyond its own frame's bound but within the last
     // frame's, which one bound for every frame admitted (finding C29 of the deep review of
-    // block 8 part 1, the approved fix of run 1's C85).
+    // block 8 part 1, the approved fix of finding C85 of the catch-up review of the audio
+    // engine).
     for format in RenderFormat::ALL {
         let expected = vec![0.0_f64; 4_096];
         let mut samples = expected.clone();
@@ -1653,7 +1654,8 @@ fn fine_ramp(frames: u32) -> Vec<f64> {
 fn stays_exact_driven_by_binary64_frequencies_no_binary32_holds() {
     // The values a ramp drives, finer than binary32's: a body that rounded them through
     // binary32 before dividing would drift by 2^-30 Hz a frame (finding C29 of the deep
-    // review of block 8 part 1, the approved fix of run 1's C113).
+    // review of block 8 part 1, the approved fix of finding C113 of the catch-up review of
+    // the audio engine).
     let frequencies = fine_ramp(4_096);
     assert!(
         frequencies
