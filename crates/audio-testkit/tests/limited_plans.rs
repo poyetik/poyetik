@@ -1688,8 +1688,8 @@ mod tests {
         // negation `!(error <= edge)` differs from it only at an edge that is not a number:
         // the edge is held a number before it is compared, and every input that makes it so,
         // a rate or a lookahead that is not a number, or infinities of opposite signs (the
-        // stall's rate and the stages' lookahead), is refused by that hold, never by the
-        // comparison.
+        // stall's rate and the stages' lookahead, in either orientation), is refused by that
+        // hold, never by the comparison.
         for (rate, lookahead, message) in [
             (
                 f64::NAN,
@@ -1705,6 +1705,11 @@ mod tests {
                 f64::INFINITY,
                 f64::NEG_INFINITY,
                 "the release's edge is a number: got NaN at inf Hz and -inf frames",
+            ),
+            (
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                "the release's edge is a number: got NaN at -inf Hz and inf frames",
             ),
         ] {
             assert_eq!(
