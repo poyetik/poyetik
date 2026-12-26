@@ -734,6 +734,82 @@ fn keys_a_record_on_the_box_type_algorithm_precision_and_rate_it_is_given() {
     );
 }
 
+/// A box type with no inlet, outlet or parameter: what [`RecordKey::of_spec`] reads of a
+/// spec is only its name and algorithm version.
+#[derive(Debug)]
+struct Kept;
+impl<S: crate::Sample, const N: usize> crate::Object<S, N> for Kept {
+    fn process(&mut self, _inputs: &[crate::Block<S, N>], _outputs: &mut [crate::Block<S, N>]) {}
+}
+impl crate::Create<0> for Kept {
+    const BOX_MODE: crate::BoxMode = crate::BoxMode::LiveCapable;
+    const PARAMS: &'static [crate::ParamSpec; 0] = &[];
+
+    fn create<S: crate::Sample, const N: usize>(
+        _rate: SampleRate,
+        _: crate::Values<0>,
+    ) -> impl crate::Driven<S, N, 0> + 'static {
+        Self
+    }
+}
+
+/// The spec of `every~` at [`ALGORITHM`]: the box type [`built_in`] keys.
+const EVERY: crate::ObjectSpec =
+    crate::ObjectSpec::new::<Kept, 0>("every~", "kept", &[], &[], &[], ALGORITHM);
+
+/// [`EVERY`] named `other~`, a name of the same length.
+const OTHER_NAME: crate::ObjectSpec =
+    crate::ObjectSpec::new::<Kept, 0>("other~", "kept", &[], &[], &[], ALGORITHM);
+
+/// [`EVERY`] at algorithm 8.
+const OTHER_ALGORITHM: crate::ObjectSpec =
+    crate::ObjectSpec::new::<Kept, 0>("every~", "kept", &[], &[], &[], ALGORITHM.next());
+
+#[test]
+fn keys_a_built_in_record_by_its_spec_at_both_precisions() {
+    // The key of a built-in box type comes from its spec and the sample type: its name, its
+    // algorithm and its precision (finding C15 of the deep review of block 8 part 1), held
+    // here by audio-core's own tests, against the literal record of `every~`.
+    let rate = built_in().rate;
+    assert_eq!(RecordKey::of_spec::<Binary32>(&EVERY, rate), built_in());
+    assert_eq!(
+        RecordKey::of_spec::<Binary64>(&EVERY, rate),
+        RecordKey {
+            precision: Precision::Binary64,
+            ..built_in()
+        }
+    );
+    let mut out = vec![0x5A; built_in_bytes().len()];
+    assert_eq!(
+        write_box_record(
+            &every(),
+            &RecordKey::of_spec::<Binary32>(&EVERY, rate),
+            &mut out
+        ),
+        Ok(())
+    );
+    assert_eq!(out, built_in_bytes());
+    assert_eq!(
+        read_box_record::<Every>(
+            &built_in_bytes(),
+            &RecordKey::of_spec::<Binary32>(&OTHER_NAME, rate)
+        ),
+        Err(StateError::OtherBoxType {
+            cause: crate::state::BoxTypeMismatch::Name
+        })
+    );
+    assert_eq!(
+        read_box_record::<Every>(
+            &built_in_bytes(),
+            &RecordKey::of_spec::<Binary32>(&OTHER_ALGORITHM, rate)
+        ),
+        Err(StateError::OtherAlgorithm {
+            given: 7,
+            expected: 8
+        })
+    );
+}
+
 #[test]
 fn writes_a_record_as_its_header_then_its_state() {
     for (key, bytes, size) in [
