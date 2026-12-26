@@ -402,7 +402,8 @@ impl Create<{ crate::MAX_SPLIT_PARAMETERS }> for Wide {
 #[test]
 fn forwards_every_body_at_the_largest_count_of_parameters() {
     // The largest count `driven_parts!` implements, written once (finding C52 of the deep
-    // review of block 8 part 1): 16, and one more does not compile (its doc test).
+    // review of block 8 part 1): 16, and one more does not compile (its doc test). The cap
+    // pins the maintainer's decision of 2026-12-23 (decision 14's line on `Split`).
     assert_eq!(crate::MAX_SPLIT_PARAMETERS, 16);
     let spec = Spec::new(ObjectSpec::new::<Wide, { crate::MAX_SPLIT_PARAMETERS }>(
         "wide~",

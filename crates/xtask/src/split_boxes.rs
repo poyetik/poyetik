@@ -282,9 +282,9 @@ fn held(source: &RustSource, seen: &mut Seen) -> Vec<String> {
 /// # Errors
 ///
 /// Returns each impl of a box trait on a box type, each impl of a state's trait written by
-/// hand, each atomic type named and each impl of a macro fragment's trait, with its file and line, each reviewed
-/// dispatch row no impl uses, each of the macro's impls not read, or why a source does not
-/// lex.
+/// hand, each atomic type named and each impl of a macro fragment's trait, with its file and
+/// line, each reviewed dispatch row no impl uses, each of the macro's impls not read, or why
+/// a source does not lex.
 pub fn split_boxes_gate(sources: &[(String, String)]) -> Result<(), Failure> {
     let mut problems = Vec::new();
     let mut seen = Seen {

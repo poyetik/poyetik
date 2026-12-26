@@ -520,10 +520,12 @@ fn refuses_a_state_outside_the_cycle_its_bodies_reach_both_ways() {
             "{phase} {increment}"
         );
     }
-    // The edges inside: +0 and the largest value below 1, both fields.
+    // The edges inside: +0, the smallest normal value 2^-1022 (the smallest the flushed kind
+    // keeps) and the largest value below 1, both fields.
     let below_one = f64::from_bits(1.0_f64.to_bits() - 1);
     for (phase, increment) in [
         (0.0_f64, 0.0_f64),
+        (f64::MIN_POSITIVE, f64::MIN_POSITIVE),
         (below_one, below_one),
         (0.0_f64, below_one),
     ] {
