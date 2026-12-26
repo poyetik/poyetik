@@ -9,6 +9,7 @@ import {
   heldExcessOf,
   heldIsZero,
   largestEstimateError,
+  lowestCeiling,
   BS1770,
   CEILING_DBTP,
   interpolatorOf,
@@ -1310,6 +1311,18 @@ describe("the zero held need", () => {
     expect(heldIsZero(ulps(lowest, -1n), 0)).toBe(true);
     // The error counts: the same peak, with an error that crosses the ceiling, is not zero.
     expect(heldIsZero(lowest - 1e-3, 2e-3)).toBe(false);
+  });
+
+  test("takes as its lowest ceiling the binary32 one rounded toward zero, which lies more than 6u below the oracle's ceiling and so under the engine's binary64 one too", () => {
+    // Written apart: in [1/2, 1), binary32's step is 2^-24, so rounding toward zero is a floor
+    // at that step. The binary64 bound, the oracle's ceiling times 1 - 6u (3u + 2u apart, and
+    // the product's rounding), lies above it: the binary32 one is the lowest in every format,
+    // and a factor of 1 - 6u before the rounding changes no bit of it.
+    const binary32 = Math.floor(ceiling() * 2 ** 24) / 2 ** 24;
+    expect(binary32).toBe(0.891_250_908_374_786_4);
+    expect(binary32 < ceiling() * (1 - 6 * 2 ** -53)).toBe(true);
+    expect(Math.floor(ceiling() * (1 - 6 * 2 ** -53) * 2 ** 24) / 2 ** 24).toBe(binary32);
+    expect(lowestCeiling()).toBe(binary32);
   });
 
   test("is not zero between the binary32 ceiling and the binary64 one, where a binary32 render's need can be above zero (light review of catch-up run 10, finding L1-1)", () => {

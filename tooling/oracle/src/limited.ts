@@ -575,15 +575,17 @@ export function releaseRemainder(lookahead: number): number {
 }
 
 /**
- * The lowest ceiling the engine compares a need with, in any render format: its binary64
- * ceiling lies within `3u` of `10^(-1/20)` and the oracle's within `2u`, so the engine's is at
- * least the oracle's times `1 - 5u` to first order, `1 - 6u` also covering the product's
- * rounding (as {@link peakCeiling} counts them from above); a binary32 render, or one given as
- * binary32, compares with its ceiling rounded toward zero in binary32 (`ceiling_of` in
- * `audio-core`'s limiter), which rounding keeps at or below that bound.
+ * The lowest ceiling the engine compares a need with, in any render format: a binary32 render,
+ * or one given as binary32, compares with its ceiling rounded toward zero in binary32
+ * (`ceiling_of` in `audio-core`'s limiter), the oracle's ceiling rounded so. The engine's
+ * binary64 ceiling lies within `3u` of `10^(-1/20)` and the oracle's within `2u`, so it is at
+ * least the oracle's times `1 - 6u` (the product's rounding included, as {@link peakCeiling}
+ * counts them from above), which lies above the binary32 one: the binary32 one is the lowest,
+ * as the test "takes as its lowest ceiling the binary32 one rounded toward zero" holds from the
+ * real constant.
  */
 export function lowestCeiling(): number {
-  return towardZero32(ceiling() * (1 - 6 * UNIT));
+  return towardZero32(ceiling());
 }
 
 /**
