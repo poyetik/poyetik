@@ -3,8 +3,10 @@
 //! (`spec/engine-design.md`, decision 14; #12 step 28).
 //!
 //! A body of `Split` is lent its configuration shared and its state exclusive, so a value a
-//! box changes after it is built can only live in its state: the borrow checker holds it,
-//! for every box that is written so. A box type implementing `Object` or `Driven` on itself
+//! box changes after it is built can only live in its state: the borrow checker holds what
+//! the bodies are lent, the configuration's `Sync` bound refuses a cell, the library's
+//! `forbid(unsafe_code)` a `static mut`, and this gate an atomic type, which `Sync` admits
+//! (`audio_core::split`'s doc). A box type implementing `Object` or `Driven` on itself
 //! would hold its whole self mutable, and the guarantee would erode one box at a time; this
 //! gate keeps every box of the library's sources on `Split`. A test's fake box (a unit test
 //! file, `*_tests.rs`, or a crate's `tests/`) is not read: its whole self is its state.
