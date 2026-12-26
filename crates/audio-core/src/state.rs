@@ -731,6 +731,36 @@ pub struct RecordKey<'name> {
 
 impl<'name> RecordKey<'name> {
     /// The key of an instance of `box_type`, at `algorithm`, in `precision`, at `rate`.
+    ///
+    /// Its algorithm is an [`AlgorithmVersion`], never a bare number:
+    ///
+    /// ```
+    /// use audio_core::state::{BoxType, RecordKey};
+    /// use audio_core::{AlgorithmVersion, Precision, SampleRate};
+    ///
+    /// let key = RecordKey::of(
+    ///     BoxType::BuiltIn("osc~"),
+    ///     AlgorithmVersion::FIRST,
+    ///     Precision::Binary32,
+    ///     SampleRate::HZ_48000,
+    /// );
+    /// # let _ = key;
+    /// ```
+    ///
+    /// while the number an algorithm version holds does not compile:
+    ///
+    /// ```compile_fail,E0308
+    /// use audio_core::state::{BoxType, RecordKey};
+    /// use audio_core::{Precision, SampleRate};
+    ///
+    /// let key = RecordKey::of(
+    ///     BoxType::BuiltIn("osc~"),
+    ///     core::num::NonZeroU32::MIN,
+    ///     Precision::Binary32,
+    ///     SampleRate::HZ_48000,
+    /// );
+    /// # let _ = key;
+    /// ```
     #[must_use]
     pub const fn of(
         box_type: BoxType<'name>,
