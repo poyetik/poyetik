@@ -141,6 +141,16 @@ pub trait SplitDriven<S: Sample, const N: usize, const K: usize>: Split<S, N> {
 ///     &mut parts.state
 /// }
 /// ```
+///
+/// while reading them through their accessors compiles:
+///
+/// ```
+/// fn read<T: audio_core::Split<S, N>, S: audio_core::Sample, const N: usize>(
+///     parts: &audio_core::Parts<T, S, N>,
+/// ) -> (&T::Config, &T::State) {
+///     (parts.config(), parts.state())
+/// }
+/// ```
 pub struct Parts<T: Split<S, N>, S: Sample, const N: usize> {
     /// What the box was built with.
     config: T::Config,

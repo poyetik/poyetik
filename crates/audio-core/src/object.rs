@@ -2151,6 +2151,9 @@ impl<S: Sample, const N: usize, T: Object<S, N> + ?Sized> Object<S, N> for Box<T
 ///
 /// The arithmetic of a frame is best written once, as a private function both bodies call,
 /// so that they cannot differ in it.
+///
+/// A box type of the library writes its driven body as its parts' ([`crate::SplitDriven`]),
+/// which [`crate::Parts`] turns into this trait's; implemented directly, it is a test's fake box.
 pub trait Driven<S: Sample, const N: usize, const K: usize>: Object<S, N> {
     /// Gives the parameters the values `params`, from the next frame on, the state of the box
     /// being otherwise what it was: a box derives from them what it needs, as at its creation.
