@@ -1997,6 +1997,10 @@
         {
           "title": "Commit the recipes of the values the oracle's limited.test.ts holds as computed apart: the Kaiser interpolators' 60-digit decimal coefficients (sin and I0 by their series), with a test that recomputes from that recipe the largest distances limited.ts's kaiser doc states (at most 2.4 and 9.9 units of 2^-53 from the exact values); and the sets computed apart in Python: the scans' R and G of BS.1770's table and of the Kaiser interpolators, the allowances per format, the need's error per detector and format, the plans' starts, onset and steady needs and ranges, the start of 10,203 frames, the 15 kHz case's allowances, and the ceiling 10^(-1/20) and its largest binary32 at or below it (CEILING and CEILING32); each recipe a generator naming its tool and version, cited by the docs and tests that hold its values, with a test that the values equal the recipe's; test first",
           "done": false
+        },
+        {
+          "title": "Run xtask's integration test keeps_the_commands_it_runs_alive_on_a_closed_stdout (crates/xtask/tests/binary.rs) with a home directory of its own, so that the preflight reads no user configuration: it starts the real binary with the user's HOME, and its result follows a user's ~/.npmrc.",
+          "done": false
         }
       ]
     },
