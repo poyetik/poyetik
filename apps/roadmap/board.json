@@ -2001,6 +2001,10 @@
         {
           "title": "Run xtask's integration test keeps_the_commands_it_runs_alive_on_a_closed_stdout (crates/xtask/tests/binary.rs) with a home directory of its own, so that the preflight reads no user configuration: it starts the real binary with the user's HOME, and its result follows a user's ~/.npmrc.",
           "done": false
+        },
+        {
+          "title": "Test the two readers of the limiter's rest record as twins: a seeded generator, a tested script, writes records (special counts, keys, orders) to a generated corpus that audio-core's rest_record and xtask's record_of both read, each test asserting the same accept or refuse for each record; test first.",
+          "done": false
         }
       ]
     },
