@@ -25,7 +25,7 @@
     "@stryker-mutator/vitest-runner": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
-    "astro": "^7.4.7",
+    "astro": "^7.5.2",
     "axe-core": "catalog:",
     "eslint": "catalog:",
     "jsdom": "catalog:",
