@@ -645,7 +645,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-25",
+      "updatedAt": "2026-12-26",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -1863,7 +1863,7 @@
           "done": false
         },
         {
-          "title": "Read the true-peak limiter's rest figures in the specification: a test reads the percentages and seconds that `spec/measurements.md` (step 6, *When*) and `spec/limitations.md` state for the switch's lead over every path's rest, the rest, the gain back to 1 and the switch, derives each from the rest table of audio-core's `rests_some_time_after_every_window_and_its_input_given_back` with the same rounding, and refuses a specification stating another, from a test whose reading of the two files widens no crate's mutation testing",
+          "title": "Read the true-peak limiter's rest figures in the specification from its one rest record: xtask's rest_figures_gate derives from spec/limiter-rest-vectors.json, which audio-core's rests_some_time_after_every_window_and_its_input_given_back asserts the limiter against, the percentages and seconds that spec/measurements.md (step 6, *When*) and spec/limitations.md state for the switch's lead over every path's rest, the rest, the gain back to 1 and the switch, each rounded exactly in integers with no figure on a tie, and refuses a specification that does not state each as the record gives it, a gate whose reading of the two files widens no crate's mutation testing",
           "done": true
         },
         {
@@ -1979,11 +1979,11 @@
           "done": true
         },
         {
-          "title": "Hold the spec's per-rate rest seconds and leads to the limiter's rest record, refusing a spec that states another, red first against a planted wrong figure (held by xtask's rest_figures_gate, which #24 step 303 moved out of the test that first held them)",
+          "title": "Hold the spec's per-rate rest seconds and leads to the limiter's rest record, refusing a spec that does not state them as the record gives them, red first against a planted wrong figure (held by xtask's rest_figures_gate, #24 step 303)",
           "done": true
         },
         {
-          "title": "Add the start formula's worst-phase vector for each detector, a plan whose period exceeds the window minus one at the worst phase of a grid of 4,096, red first against the former start; the vectors and their red are in, and owed is the proof of the clause \"at the worst phase of a grid of 4,096\": the scan as measured oracle code, a test of it on a coarse grid, a test that each chosen phase leaves less margin than its two neighbours on the grid, and a record of the full grid's result written by a generator, which the vectors' phases are held to",
+          "title": "Prove that the start formula's worst-phase vectors, one per detector, each a plan whose period exceeds the window minus one, lie at the worst phase of a grid of 4,096: the scan as measured oracle code, a test of it on a coarse grid, a test that each chosen phase leaves less margin than its two neighbours on the grid, and a record of the full grid's result written by a generator, which the vectors' phases are held to",
           "done": false
         },
         {
@@ -1995,7 +1995,7 @@
           "done": true
         },
         {
-          "title": "Commit the recipes of the values the oracle's limited.test.ts holds as computed apart: the Kaiser interpolators' 60-digit decimal coefficients (sin and I0 by their series), with a test that recomputes from that recipe the largest distances limited.ts's kaiser doc states (at most 2.4 and 9.9 units of 2^-53 from the exact values); and the sets computed apart in Python: the scans' R and G of BS.1770's table and of the Kaiser interpolators, the allowances per format, the need's error per detector and format, the plans' starts, onset and steady needs and ranges, the start of 10,203 frames and the 15 kHz case's allowances; each recipe a generator naming its tool and version, cited by the docs and tests that hold its values, with a test that the values equal the recipe's; test first",
+          "title": "Commit the recipes of the values the oracle's limited.test.ts holds as computed apart: the Kaiser interpolators' 60-digit decimal coefficients (sin and I0 by their series), with a test that recomputes from that recipe the largest distances limited.ts's kaiser doc states (at most 2.4 and 9.9 units of 2^-53 from the exact values); and the sets computed apart in Python: the scans' R and G of BS.1770's table and of the Kaiser interpolators, the allowances per format, the need's error per detector and format, the plans' starts, onset and steady needs and ranges, the start of 10,203 frames, the 15 kHz case's allowances, and the ceiling 10^(-1/20) and its largest binary32 at or below it (CEILING and CEILING32); each recipe a generator naming its tool and version, cited by the docs and tests that hold its values, with a test that the values equal the recipe's; test first",
           "done": false
         }
       ]
