@@ -677,7 +677,7 @@ pub enum BoxType<'name> {
 /// built-in box type's key is derived from its spec and its sample type ([`RecordKey::of_spec`]); a
 /// module's, whose spec carries no hash until #36, is given whole ([`RecordKey::of`]).
 ///
-/// A state does not depend on the engine block (decision 4), and neither does its key.
+/// A state does not depend on the engine block (decision 2), and neither does its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordKey<'name> {
     /// The box type.
