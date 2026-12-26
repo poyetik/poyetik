@@ -6,7 +6,7 @@ extern crate alloc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use super::__box_state::total;
+use super::__box_state::{state_bytes, total};
 use super::{
     BoxType, Exact, Field, Flushed, Held, RecordKey, StateError, StateFields, box_record_bytes,
     read_box_record, write_box_record,
@@ -183,6 +183,40 @@ fn totals_the_sizes_of_its_fields_and_refuses_past_the_largest() {
     for (sizes, bytes) in cases {
         assert_eq!(total(core::hint::black_box(sizes)), bytes, "{sizes:?}");
     }
+}
+
+#[test]
+fn sizes_a_state_as_its_total_up_to_the_largest() {
+    // The size the macro writes is the total itself, up to `u32::MAX` (finding C04 of the deep
+    // review of block 8 part 1); past it, the same constant fails to compile (`state_bytes`'s
+    // doc test).
+    let cases: [(&[u32], u32); 4] = [
+        (&[], 0),
+        (&[8, 4, 1], 13),
+        (&[u32::MAX], u32::MAX),
+        (&[u32::MAX - 3, 1, 1, 1], u32::MAX),
+    ];
+    for (sizes, bytes) in cases {
+        assert_eq!(
+            state_bytes(core::hint::black_box(sizes)),
+            bytes,
+            "{sizes:?}"
+        );
+    }
+}
+
+#[test]
+#[should_panic(expected = "a state of 4 GiB or more")]
+fn refuses_a_state_one_byte_past_the_largest() {
+    // The panic the macro's constant turns into a compile error, at run time: never a
+    // saturated size (finding C04).
+    let _ = state_bytes(core::hint::black_box(&[u32::MAX, 1]));
+}
+
+#[test]
+#[should_panic(expected = "a state of 4 GiB or more")]
+fn refuses_a_state_whose_sizes_overflow_only_in_32_bits() {
+    let _ = state_bytes(core::hint::black_box(&[u32::MAX - 2, 1, 1, 1, 1]));
 }
 
 #[test]

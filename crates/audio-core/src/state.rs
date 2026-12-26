@@ -570,31 +570,8 @@ pub mod __box_state {
         }
     }
 
-    /// The total of `sizes`, a state's size from its fields', or none past `u32::MAX`: a size
-    /// [`crate::box_state!`] refuses at compile time, so that no state's size saturates.
-    ///
-    /// The macro's refusal is this total matched in a constant, which fails to compile one
-    /// byte past `u32::MAX` (no field kind is wide enough to write such a state in a test):
-    ///
-    /// ```compile_fail,E0080
-    /// const _: u32 = match audio_core::state::__box_state::total(&[u32::MAX, 1]) {
-    ///     Some(bytes) => bytes,
-    ///     None => panic!("a state of 4 GiB or more"),
-    /// };
-    ///
-    /// fn main() {}
-    /// ```
-    ///
-    /// while the largest size compiles:
-    ///
-    /// ```
-    /// const _: u32 = match audio_core::state::__box_state::total(&[u32::MAX - 1, 1]) {
-    ///     Some(bytes) => bytes,
-    ///     None => panic!("a state of 4 GiB or more"),
-    /// };
-    ///
-    /// fn main() {}
-    /// ```
+    /// The total of `sizes`, a state's size from its fields', or none past `u32::MAX`: the
+    /// checked sum [`state_bytes`] refuses on, so that no state's size saturates.
     #[must_use]
     pub const fn total(sizes: &[u32]) -> Option<u32> {
         let mut bytes: u32 = 0;
@@ -607,6 +584,45 @@ pub mod __box_state {
             rest = tail;
         }
         Some(bytes)
+    }
+
+    /// A state's size from its fields' `sizes`, [`total`]'s: the whole of
+    /// [`crate::box_state!`]'s `BYTES`. Use only in a constant.
+    ///
+    /// The macro writes its `BYTES` as this one call, in a constant, so that a state of
+    /// 4 GiB or more fails to compile.
+    ///
+    /// # Panics
+    ///
+    /// When the sizes total more than `u32::MAX`, the largest `BYTES` holds. Evaluated in a
+    /// constant, as the macro writes it, the panic is a compile error.
+    ///
+    /// One byte past `u32::MAX` does not compile, in the constant the macro writes (no field
+    /// kind is wide enough to declare such a state in a test: the widest is 8 bytes):
+    ///
+    /// ```compile_fail,E0080
+    /// const _: u32 = audio_core::state::__box_state::state_bytes(&[u32::MAX, 1]);
+    ///
+    /// fn main() {}
+    /// ```
+    ///
+    /// while the largest size compiles:
+    ///
+    /// ```
+    /// const _: u32 = audio_core::state::__box_state::state_bytes(&[u32::MAX - 1, 1]);
+    ///
+    /// fn main() {}
+    /// ```
+    #[must_use]
+    #[expect(
+        clippy::panic,
+        reason = "evaluated only in the constant box_state! writes, where a panic is a compile error"
+    )]
+    pub const fn state_bytes(sizes: &[u32]) -> u32 {
+        match total(sizes) {
+            Some(bytes) => bytes,
+            None => panic!("a state of 4 GiB or more"),
+        }
     }
 }
 
@@ -1241,12 +1257,9 @@ macro_rules! box_state {
                 ::core::option::Option::None => ::core::panic!("a state version is at least 1"),
             };
 
-            const BYTES: u32 = match $crate::state::__box_state::total(&[
+            const BYTES: u32 = $crate::state::__box_state::state_bytes(&[
                 $(<$kind as $crate::state::Field<$type>>::BYTES),*
-            ]) {
-                ::core::option::Option::Some(bytes) => bytes,
-                ::core::option::Option::None => ::core::panic!("a state of 4 GiB or more"),
-            };
+            ]);
 
             fn write(
                 &self,
