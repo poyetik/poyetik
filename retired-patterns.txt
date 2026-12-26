@@ -212,3 +212,6 @@ retire `old state versions migrate` -- a state of a version its box type does no
 retire `declared maximum size` -- a box's state has an exact size, a held list of events its declared capacity (finding C12 of the deep review of block 8 part 1)
 retire `implemented on a box type itself` -- the split boxes gate names what it read: the word of a self type, no reviewed dispatch type, a dispatch type outside its file, or a self type it cannot read (finding C08 of the deep review of block 8 part 1)
 retire `payload length` -- the size a box's record declares of its state is its state size, one name in the code and the spec (finding C19 of the deep review of block 8 part 1)
+retire `StateRecord` -- a box's state is `StateFields`, the list of fields its record writes, one name in the code and the spec (finding C19 of the deep review of block 8 part 1)
+retire `state::Raw` -- a float held as given is of the field kind `Held`; `host::Raw` keeps its own name (finding C19 of the deep review of block 8 part 1)
+retire `the state ends inside field` -- a record's bytes can end inside a header field as well as a state's, so the refusal says the bytes end inside it (finding C06 of the deep review of block 8 part 1)

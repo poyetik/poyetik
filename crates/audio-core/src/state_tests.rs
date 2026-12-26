@@ -983,6 +983,52 @@ fn tells_a_module_from_a_built_in_box_type_and_one_hash_from_another() {
     );
 }
 
+/// Whether `name` could be a field of a state: a Rust identifier, which
+/// [`crate::box_state!`]'s fields are, made of ASCII letters, digits and underscores, not
+/// starting with a digit.
+fn is_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|rest| rest.is_ascii_alphanumeric() || rest == '_')
+}
+
+#[test]
+fn names_each_header_field_apart_from_every_field_a_state_can_have() {
+    // A truncated record names the field it ends in: a header field's name is never an
+    // identifier, so that it cannot read as a state's field (finding C06's class).
+    assert!(
+        is_identifier("phase"),
+        "the control: a state's field is an identifier"
+    );
+    assert!(
+        is_identifier("_1"),
+        "the control: an underscore opens an identifier"
+    );
+    assert!(
+        !is_identifier("1st"),
+        "the control: a digit does not open one"
+    );
+    for table in [BUILT_IN_HEADER, MODULE_HEADER] {
+        let shared: Vec<&str> = table
+            .iter()
+            .map(|(field, _, _)| *field)
+            .filter(|field| is_identifier(field))
+            .collect();
+        assert_eq!(shared, Vec::<&str>::new());
+        for (at, (field, _, _)) in table.iter().enumerate() {
+            let again: Vec<usize> = table
+                .iter()
+                .enumerate()
+                .filter(|(other, (name, _, _))| *other != at && name == field)
+                .map(|(other, _)| other)
+                .collect();
+            assert_eq!(again, Vec::<usize>::new(), "{field}");
+        }
+    }
+}
+
 #[test]
 fn refuses_a_record_that_ends_inside_each_header_field_naming_it() {
     let bytes = built_in_bytes();
