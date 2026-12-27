@@ -497,48 +497,107 @@ fn reads_the_parts_a_run_of_the_workflow_checks() {
 }
 
 #[test]
+fn checks_a_pull_request_into_the_integration_branch_in_the_default_mode_alone() {
+    use crate::CiMode::{Default, Full};
+    assert_eq!(
+        crate::ci_mode("pull_request", "dev"),
+        Ok(Default),
+        "into the integration branch: the default check's mutants of the changes"
+    );
+    assert_eq!(
+        crate::ci_mode("pull_request", "main"),
+        Ok(Full),
+        "into main: the full check"
+    );
+    for event in ["push", "workflow_dispatch"] {
+        assert_eq!(
+            crate::ci_mode(event, ""),
+            Ok(Full),
+            "{event}: the full check, which has no base branch"
+        );
+        assert_eq!(
+            crate::ci_mode(event, "dev"),
+            Err(format!(
+                "the workflow's {event} has no base branch, but \"dev\" was given"
+            )),
+            "{event}: a base branch refused, never read"
+        );
+    }
+    for base in ["topic", "", "Dev", "dev ", "origin/dev", "main\n"] {
+        assert_eq!(
+            crate::ci_mode("pull_request", base),
+            Err(format!(
+                "the workflow checks a pull request into dev or main, not into \"{base}\""
+            )),
+            "a base outside the closed set refused: {base:?}"
+        );
+    }
+    assert_eq!(
+        crate::ci_mode("schedule", ""),
+        Err("the workflow does not run on \"schedule\"".to_owned())
+    );
+    assert_eq!(
+        [Default, Full].map(crate::CiMode::name),
+        ["default", "full"],
+        "the mode as the workflow reads it"
+    );
+}
+
+#[test]
 fn writes_the_parts_as_the_outputs_of_the_first_job() {
     assert_eq!(
-        crate::ci_outputs(&parts_named("gates bindings-audio-wasm")),
+        crate::ci_outputs(
+            &parts_named("gates bindings-audio-wasm"),
+            crate::CiMode::Full
+        ),
         [
             "parts=[\"gates\",\"bindings-audio-wasm\"]".to_owned(),
             "full=false".to_owned(),
-            "windows=false".to_owned()
+            "windows=false".to_owned(),
+            "mode=full".to_owned()
         ]
     );
     assert_eq!(
-        crate::ci_outputs(&[]),
+        crate::ci_outputs(&[], crate::CiMode::Default),
         [
             "parts=[]".to_owned(),
             "full=false".to_owned(),
-            "windows=false".to_owned()
+            "windows=false".to_owned(),
+            "mode=default".to_owned()
         ],
         "none: no job of the matrix"
     );
     assert_eq!(
-        crate::ci_outputs(&[crate::Part::Windows]),
+        crate::ci_outputs(&[crate::Part::Windows], crate::CiMode::Full),
         [
             "parts=[]".to_owned(),
             "full=false".to_owned(),
-            "windows=true".to_owned()
+            "windows=true".to_owned(),
+            "mode=full".to_owned()
         ],
         "the platform part alone: its job, none of the matrix, no final part"
     );
     assert_eq!(
-        crate::ci_outputs(&parts_named("gates windows")),
+        crate::ci_outputs(&parts_named("gates windows"), crate::CiMode::Full),
         [
             "parts=[\"gates\"]".to_owned(),
             "full=false".to_owned(),
-            "windows=true".to_owned()
+            "windows=true".to_owned(),
+            "mode=full".to_owned()
         ],
         "the platform part beside a part of the matrix"
     );
     assert_eq!(
-        crate::ci_outputs(&crate::nameable_parts()),
-        crate::ci_outputs(&crate::matrix_parts()),
+        crate::ci_outputs(&crate::nameable_parts(), crate::CiMode::Full),
+        crate::ci_outputs(&crate::matrix_parts(), crate::CiMode::Full),
         "every part with the platform part named: the same full run"
     );
-    let [parts, full, windows] = crate::ci_outputs(&crate::matrix_parts());
+    let [parts, full, windows, mode] =
+        crate::ci_outputs(&crate::matrix_parts(), crate::CiMode::Default);
+    assert_eq!(
+        mode, "mode=default",
+        "every part, in the default mode: the mode said apart from the parts"
+    );
     assert_eq!(
         windows, "windows=true",
         "every part: the platform part runs"
@@ -569,15 +628,35 @@ fn cli_prints_the_parts_of_a_run_or_why_not() {
         )
     };
     assert_eq!(
-        run(&["ci-parts", "push", "ci: x\n\n[ci coverage]\n", ""]),
+        run(&["ci-parts", "push", "ci: x\n\n[ci coverage]\n", "", ""]),
         (
             0,
-            "parts=[\"coverage\"]\nfull=false\nwindows=false\n".to_owned(),
+            "parts=[\"coverage\"]\nfull=false\nwindows=false\nmode=full\n".to_owned(),
             String::new()
         )
     );
+    let (code, out, err) = run(&["ci-parts", "pull_request", "", "", "dev"]);
     assert_eq!(
-        run(&["ci-parts", "workflow_dispatch", "", "nope"]),
+        (code, out.lines().skip(1).collect::<Vec<_>>(), err),
+        (
+            0,
+            vec!["full=true", "windows=true", "mode=default"],
+            String::new()
+        ),
+        "a pull request into the integration branch: every part, in the default mode"
+    );
+    assert_eq!(
+        run(&["ci-parts", "pull_request", "", "", "topic"]),
+        (
+            1,
+            String::new(),
+            "error: the workflow checks a pull request into dev or main, not into \"topic\"\n"
+                .to_owned()
+        ),
+        "a pull request into another branch fails the run"
+    );
+    assert_eq!(
+        run(&["ci-parts", "workflow_dispatch", "", "nope", ""]),
         (
             1,
             String::new(),
@@ -587,13 +666,13 @@ fn cli_prints_the_parts_of_a_run_or_why_not() {
         "a part that is none fails the run"
     );
     assert_eq!(
-        run(&["ci-parts", "push", ""]),
+        run(&["ci-parts", "push", "", ""]),
         (
             2,
             String::new(),
-            "error: `ci-parts` takes an event, a commit message and the parts given by hand (see: cargo xtask help)\n"
+            "error: `ci-parts` takes an event, a commit message, the parts given by hand and the base branch of a pull request (see: cargo xtask help)\n"
                 .to_owned()
         ),
-        "three arguments"
+        "four arguments"
     );
 }

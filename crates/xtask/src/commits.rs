@@ -4,7 +4,7 @@ use crate::{
     history::header_prefix,
     parts::{PLATFORM_PARTS, Part, full_parts},
     steps::Failure,
-    workspace::{PACKAGES, RUST_CRATES},
+    workspace::{INTEGRATION_BRANCH, MAIN_BRANCH, PACKAGES, RUST_CRATES},
 };
 
 /// Commit types allowed by the Conventional Commits rule of the project.
@@ -58,9 +58,9 @@ pub fn commit_scopes() -> Vec<&'static str> {
 ///
 /// The scopes were free text up to the branch that brought the rule, and a part renamed
 /// since (`audio-fpenv`, now `fpenv`) leaves its old name in the published history, which
-/// is not rewritten. It is the commit of `main` the branch that renamed it started from, as
-/// every pin of the history gate is a commit of `main`
-/// ([`history_pins`](crate::history::history_pins)).
+/// is not rewritten. It is the commit of `main` the branch that renamed it started from,
+/// which the integration branch holds, as every pin of the history gate is a commit of the
+/// integration branch ([`history_pins`](crate::history::history_pins)).
 pub const SCOPES_SINCE: &str = "8ff0722ec0273e176d23865891563e8bbe8a1c41";
 
 /// Longest allowed commit header, in characters.
@@ -314,14 +314,68 @@ pub fn ci_parts(event: &str, message: &str, input: &str) -> Result<Vec<Part>, St
     }
 }
 
+/// How a run of the workflow checks its parts: each part's steps in the default check or
+/// in the full check ([`part_steps`](crate::parts::part_steps)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CiMode {
+    /// The default check's (`cargo xtask check --part <part>`): the Rust mutants of the
+    /// changes since the merge base with the integration branch only, for a pull request
+    /// into it.
+    Default,
+    /// The full check's (`cargo xtask check --full --part <part>`): every mutant.
+    Full,
+}
+
+impl CiMode {
+    /// Its name, as the workflow's first job gives it and its conditions read it
+    /// ([`WORKFLOW_CONDITIONS`](crate::workflow::WORKFLOW_CONDITIONS)).
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            Self::Full => "full",
+        }
+    }
+}
+
+/// The mode a run of the workflow checks in.
+///
+/// Read from its event (`github.event_name`) and the base branch of its pull request
+/// (`github.base_ref`, which GitHub leaves empty for every other event): the default mode
+/// for a pull request into the integration branch ([`INTEGRATION_BRANCH`]), the full mode
+/// for one into `main` ([`MAIN_BRANCH`]), the branches the checks measure against at the
+/// remote, and for a push or a run by hand.
+///
+/// # Errors
+///
+/// Returns that a pull request's base branch is neither of those two (read exactly, case and
+/// spaces included), that another event is given one, or that the event is not one the
+/// workflow runs on.
+pub fn ci_mode(event: &str, base: &str) -> Result<CiMode, String> {
+    match event {
+        "pull_request" if base == INTEGRATION_BRANCH => Ok(CiMode::Default),
+        "pull_request" if base == MAIN_BRANCH => Ok(CiMode::Full),
+        "pull_request" => Err(format!(
+            "the workflow checks a pull request into {INTEGRATION_BRANCH} or {MAIN_BRANCH}, not \
+             into \"{base}\""
+        )),
+        "push" | "workflow_dispatch" if base.is_empty() => Ok(CiMode::Full),
+        "push" | "workflow_dispatch" => Err(format!(
+            "the workflow's {event} has no base branch, but \"{base}\" was given"
+        )),
+        other => Err(format!("the workflow does not run on \"{other}\"")),
+    }
+}
+
 /// The outputs of the workflow's first job, as GitHub reads them from `$GITHUB_OUTPUT`.
 ///
 /// `parts`, the names of the parts of the matrix among `parts` as a JSON array (the matrix
 /// of the check); `full`, whether they are every part of the matrix (only then does the
-/// final part run); and `windows`, whether the Windows job runs ([`Part::Windows`]): on a
-/// full run, and on a run naming it, which has no final part, so is never a full check.
+/// final part run); `windows`, whether the Windows job runs ([`Part::Windows`]): on a
+/// run of every part, and on a run naming it, which has no final part, so is never a full
+/// check; and `mode`, the name of the mode every part runs in ([`CiMode::name`]).
 #[must_use]
-pub fn ci_outputs(parts: &[Part]) -> [String; 3] {
+pub fn ci_outputs(parts: &[Part], mode: CiMode) -> [String; 4] {
     let matrix: Vec<Part> = matrix_parts()
         .into_iter()
         .filter(|part| parts.contains(part))
@@ -335,6 +389,7 @@ pub fn ci_outputs(parts: &[Part]) -> [String; 3] {
         format!("parts=[{}]", names.join(",")),
         format!("full={full}"),
         format!("windows={}", full || parts.contains(&Part::Windows)),
+        format!("mode={}", mode.name()),
     ]
 }
 

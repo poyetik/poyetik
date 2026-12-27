@@ -15,7 +15,7 @@ fn part_named(name: &str) -> Vec<Step> {
         .into_iter()
         .find(|part| part.name() == name)
         .expect("a part of that name");
-    crate::part_steps(part, FAKE_JOBS)
+    crate::part_steps(part, Mode::Full { jobs: FAKE_JOBS })
 }
 
 /// Every part of the full check, named, with its steps.
@@ -467,7 +467,7 @@ fn repeats_on_windows_the_tests_of_the_workspaces_apart_and_accepts_windows_ther
         [crate::Part::Windows],
         "one platform part"
     );
-    let windows = crate::part_steps(crate::Part::Windows, FAKE_JOBS);
+    let windows = crate::part_steps(crate::Part::Windows, Mode::Full { jobs: FAKE_JOBS });
     assert_eq!(
         command_lines(&windows),
         [
@@ -776,6 +776,91 @@ fn refuses_shards_written_otherwise_than_cargo_mutants_reads_them() {
 }
 
 #[test]
+fn reviews_the_unviable_mutants_the_shards_of_a_partial_run_found() {
+    let reports: Vec<String> = ["s0", "s1"]
+        .iter()
+        .map(|part| crate::shard_unviable_report(part))
+        .collect();
+    let step = [Step {
+        name: "Shards".to_owned(),
+        action: Action::ShardsUnviableGate(Extent::Partial, reports.clone()),
+    }];
+    let one = "crates/a/src/b.rs:3:5: replace f -> T with Default::default()\n";
+    let reviews = "crates/a/src/b.rs: replace f -> T with Default::default() -- T has no Default\n\
+                   crates/a/src/c.rs: replace g -> U with Default::default() -- U has none\n";
+    let with_both = |found: [Option<&str>; 2], reviewed: &str| {
+        let mut fake = Fake::default();
+        for (path, text) in reports.iter().zip(found) {
+            if let Some(text) = text {
+                let _new = fake.files.insert(path.clone(), text.to_owned());
+            }
+        }
+        let _new = fake
+            .files
+            .insert(UNVIABLE_REVIEWED.to_owned(), reviewed.to_owned());
+        run_steps(&step, &mut fake, &mut Vec::new())
+    };
+    let with = |first: Option<&str>, reviewed: &str| with_both([first, None], reviewed);
+    assert_eq!(
+        with_both(
+            [
+                None,
+                Some("crates/a/src/d.rs:2:1: replace h -> V with Default::default()\n")
+            ],
+            reviews
+        ),
+        failed(
+            "Shards: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: \
+             crates/a/src/d.rs: replace h -> V with Default::default()"
+        ),
+        "the first shard's report missing: the second's is read"
+    );
+    assert_eq!(
+        with_both(
+            [
+                Some(one),
+                Some("crates/a/src/d.rs:2:1: replace h -> V with Default::default()\n")
+            ],
+            reviews
+        ),
+        failed(
+            "Shards: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: \
+             crates/a/src/d.rs: replace h -> V with Default::default()"
+        ),
+        "both shards' reports read, the second's after the first's"
+    );
+    assert_eq!(
+        with(Some(one), reviews),
+        Ok(()),
+        "the second shard's report missing: it found none; a review no shard needed is not \
+         stale after a partial run, which the stale reviews step judges against the list"
+    );
+    assert_eq!(with(None, reviews), Ok(()), "no report at all: none found");
+    assert_eq!(
+        with(Some(one), ""),
+        failed(
+            "Shards: unviable mutants must be reviewed in mutants-unviable.txt: not reviewed: \
+             crates/a/src/b.rs: replace f -> T with Default::default()"
+        ),
+        "what a shard found is still reviewed"
+    );
+    let complete = [Step {
+        name: "Shards".to_owned(),
+        action: Action::ShardsUnviableGate(Extent::Complete, reports.clone()),
+    }];
+    let mut fake = Fake::default();
+    let _report = fake.files.insert(reports[0].clone(), one.to_owned());
+    let _reviews = fake
+        .files
+        .insert(UNVIABLE_REVIEWED.to_owned(), reviews.to_owned());
+    assert_eq!(
+        run_steps(&complete, &mut fake, &mut Vec::new()),
+        failed(format!("Shards: cannot read {}: missing", reports[1])),
+        "the control: after a complete run, a report missing is refused"
+    );
+}
+
+#[test]
 fn reviews_the_unviable_mutants_of_every_shard_together() {
     let reports: Vec<String> = ["s0", "s1"]
         .iter()
@@ -783,7 +868,7 @@ fn reviews_the_unviable_mutants_of_every_shard_together() {
         .collect();
     let step = [Step {
         name: "Shards".to_owned(),
-        action: Action::ShardsUnviableGate(reports.clone()),
+        action: Action::ShardsUnviableGate(Extent::Complete, reports.clone()),
     }];
     let with = |first: &str, second: &str, reviewed: &str| {
         let mut fake = Fake::default();
@@ -872,6 +957,7 @@ fn across(parts: &[&str]) -> Step {
     Step {
         name: "u (every shard)".to_owned(),
         action: Action::ShardsUnviableGate(
+            Extent::Complete,
             parts
                 .iter()
                 .map(|part| crate::shard_unviable_report(part))
@@ -904,7 +990,7 @@ fn refuses_a_final_part_that_reads_not_the_gpu_workspace_s_report() {
                     "f".to_owned(),
                     vec![Step {
                         name: "u (every shard)".to_owned(),
-                        action: Action::ShardsUnviableGate(reports),
+                        action: Action::ShardsUnviableGate(Extent::Complete, reports),
                     }],
                 ),
             ],
@@ -1265,10 +1351,13 @@ fn gives_each_half_part_only_its_own_package_s_half() {
         mutation_halves: &[&["src/x.ts"], &["src/y.ts"]],
         ..ORACLE
     };
-    let names: Vec<String> = crate::part_steps(crate::Part::PackageMutation(other, 0), FAKE_JOBS)
-        .into_iter()
-        .map(|step| step.name)
-        .collect();
+    let names: Vec<String> = crate::part_steps(
+        crate::Part::PackageMutation(other, 0),
+        Mode::Full { jobs: FAKE_JOBS },
+    )
+    .into_iter()
+    .map(|step| step.name)
+    .collect();
     assert!(
         !names
             .iter()
@@ -1458,7 +1547,7 @@ fn requires_of_each_part_every_tool_its_steps_start() {
     let mut parts = every_part();
     parts.push((
         "windows".to_owned(),
-        crate::part_steps(crate::Part::Windows, FAKE_JOBS),
+        crate::part_steps(crate::Part::Windows, Mode::Full { jobs: FAKE_JOBS }),
     ));
     for (name, steps) in &parts {
         assert_eq!(unrequired(steps), Vec::<String>::new(), "{name}");
@@ -1522,6 +1611,7 @@ fn wgsl_gate(parts: Vec<(&str, Vec<Step>)>, reports: &[&str]) -> Result<(), Fail
         vec![Step {
             name: "u (every shard)".to_owned(),
             action: Action::ShardsUnviableGate(
+                Extent::Complete,
                 reports
                     .iter()
                     .map(|part| crate::apart_unviable_report(part, crate::ApartWorkspace::Wgsl))
@@ -1694,4 +1784,714 @@ fn reads_a_wgsl_shard_only_from_its_three_arguments() {
     ] {
         assert_eq!(apart_shard(&scope(args)), None, "{args:?}: no shard");
     }
+}
+
+/// The default check's mode, with the fake's jobs.
+const DEFAULT: Mode = Mode::Changes { jobs: FAKE_JOBS };
+
+/// The steps of the part named `name` in the default mode, with the fake's jobs.
+fn default_part(name: &str) -> Vec<Step> {
+    let part = crate::full_parts()
+        .into_iter()
+        .find(|part| part.name() == name)
+        .expect("a part of that name");
+    crate::part_steps(part, DEFAULT)
+}
+
+/// Every part in the default mode, named, with its steps.
+fn every_default_part() -> Vec<(String, Vec<Step>)> {
+    PART_NAMES
+        .iter()
+        .map(|name| ((*name).to_owned(), default_part(name)))
+        .collect()
+}
+
+/// The lines of the part named `name` in the default mode, between its frame's three opening
+/// steps and its closing one.
+fn default_inner(name: &str) -> Vec<String> {
+    let lines = command_lines(&default_part(name));
+    lines
+        .get(3..lines.len().saturating_sub(1))
+        .map(<[String]>::to_vec)
+        .unwrap_or_default()
+}
+
+#[test]
+fn runs_in_each_mutation_part_of_the_default_mode_its_share_of_the_changes() {
+    assert_eq!(
+        default_inner("mutation-3"),
+        [
+            "fresh mutants.out",
+            "rust mutants of the changes (3 jobs), shard 3/12 of the root's"
+        ],
+        "one shard of the root's mutants of the changes"
+    );
+    assert_eq!(
+        default_part("mutation-3")
+            .get(4)
+            .map(|step| step.name.as_str()),
+        Some("Rust mutation testing of the changes (shard 3/12)"),
+        "named after its shard"
+    );
+    assert_eq!(
+        default_inner("mutation-visual"),
+        [
+            "fresh mutants.out",
+            "rust mutants of the changes (3 jobs), gpu",
+            "fresh mutants.out-corpus",
+            "corpus mutants (Changes { jobs: 3 })",
+        ],
+        "the GPU workspace's mutants when the changes reach it, then the corpus's"
+    );
+    assert_eq!(
+        default_part("mutation-visual")
+            .get(4)
+            .map(|step| step.name.as_str()),
+        Some("Rust mutation testing of the changes (GPU workspace)"),
+        "named after its workspace"
+    );
+    assert_eq!(
+        default_inner("mutation-wgsl-2"),
+        [
+            "fresh mutants.out",
+            "rust mutants of the changes (3 jobs), wgsl --shard 2/4 --sharding=round-robin",
+        ],
+        "one shard of the WGSL tools' mutants when the changes reach them"
+    );
+    assert_eq!(
+        default_part("mutation-wgsl-2")
+            .get(4)
+            .map(|step| step.name.as_str()),
+        Some("Rust mutation testing of the changes (WGSL tools workspace) (shard 2/4)"),
+        "named after its workspace and its shard"
+    );
+    let reports = crate::parts::final_reports().join(" ");
+    assert_eq!(
+        default_inner("final"),
+        [
+            "typescript reports gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json".to_owned(),
+            "typescript scope gate of tooling/oracle over mutants.out/shards/stryker-tooling-oracle-mutation-0/mutation.json mutants.out/shards/stryker-tooling-oracle-mutation-1/mutation.json".to_owned(),
+            format!("unviable gate (Partial) over {reports}"),
+            "unviable reviews current".to_owned(),
+            "mutation proof not recorded, a CI part".to_owned(),
+        ],
+        "the oracle's gates over its halves, then the unviable mutants of the parts that \
+         ran, a missing report none found, every review current against the list, and no \
+         record"
+    );
+}
+
+#[test]
+fn reads_and_writes_no_proof_record_in_any_part_of_the_default_mode() {
+    for (name, steps) in every_default_part() {
+        let by_hand: Vec<&str> = steps
+            .iter()
+            .filter(|step| {
+                matches!(
+                    step.action,
+                    Action::RustMutantsOfChanges {
+                        of: crate::Changed::Every,
+                        ..
+                    } | Action::MutationProofRecorded(crate::Invocation::ByHand)
+                )
+            })
+            .map(|step| step.name.as_str())
+            .collect();
+        assert_eq!(
+            by_hand,
+            Vec::<&str>::new(),
+            "{name}: no step that reads or writes the record"
+        );
+    }
+    assert!(
+        check_steps(DEFAULT).iter().any(|step| matches!(
+            step.action,
+            Action::RustMutantsOfChanges {
+                of: crate::Changed::Every,
+                ..
+            }
+        )) && check_steps(DEFAULT)
+            .iter()
+            .any(|step| step.action == Action::MutationProofRecorded(crate::Invocation::ByHand)),
+        "the default check run by hand reads and writes it"
+    );
+}
+
+#[test]
+fn the_parts_run_every_step_of_the_default_check_once() {
+    let preparation = crate::preparation_steps();
+    let default_check = check_steps(DEFAULT);
+    assert_eq!(
+        crate::parts_gate_of(
+            "default check",
+            &default_check,
+            &every_default_part(),
+            &[],
+            &preparation
+        ),
+        Ok(()),
+        "the real parts in the default mode"
+    );
+    assert_eq!(
+        crate::actions::parts_of_the_full_check(&crate::full_parts(), &crate::PLATFORM_PARTS),
+        Ok(()),
+        "the parts gate's step holds both modes"
+    );
+}
+
+#[test]
+fn refuses_a_part_of_the_default_check_that_reads_the_proof_record() {
+    let preparation = crate::preparation_steps();
+    let default_check = check_steps(DEFAULT);
+    let replaced = |name: &str, step: Step| -> Vec<(String, Vec<Step>)> {
+        every_default_part()
+            .into_iter()
+            .map(|(part, steps)| {
+                if part == name {
+                    let kept: Vec<Step> = steps
+                        .into_iter()
+                        .map(|own| {
+                            if matches!(own.action, Action::RustMutantsOfChanges { .. }) {
+                                step.clone()
+                            } else {
+                                own
+                            }
+                        })
+                        .collect();
+                    (part, kept)
+                } else {
+                    (part, steps)
+                }
+            })
+            .collect()
+    };
+    let every = default_check
+        .iter()
+        .find(|step| matches!(step.action, Action::RustMutantsOfChanges { .. }))
+        .cloned()
+        .expect("the default check mutates the changes");
+    assert_eq!(
+        crate::parts_gate_of(
+            "default check",
+            &default_check,
+            &replaced("mutation-visual", every),
+            &[],
+            &preparation
+        )
+        .map_err(|failure| failure.details),
+        Err(vec![
+            "mutation-visual: `Rust mutation testing of the changes` reads the mutation proof \
+             record, which no CI part does"
+                .to_owned(),
+            "`Rust mutation testing of the changes` runs both whole (mutation-visual) and in \
+             pieces"
+                .to_owned(),
+            "the GPU workspace's piece of `Rust mutation testing of the changes` runs in no part"
+                .to_owned(),
+            "the unviable-mutant gate over the shards reads mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-visual/unviable-gpu.txt mutants.out/shards/unviable-mutation-wgsl-0/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-1/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-2/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-3/unviable-wgsl.txt, not the reports of the parts that find unviable mutants: mutants.out/shards/unviable-mutation-0/unviable.txt mutants.out/shards/unviable-mutation-1/unviable.txt mutants.out/shards/unviable-mutation-2/unviable.txt mutants.out/shards/unviable-mutation-3/unviable.txt mutants.out/shards/unviable-mutation-4/unviable.txt mutants.out/shards/unviable-mutation-5/unviable.txt mutants.out/shards/unviable-mutation-6/unviable.txt mutants.out/shards/unviable-mutation-7/unviable.txt mutants.out/shards/unviable-mutation-8/unviable.txt mutants.out/shards/unviable-mutation-9/unviable.txt mutants.out/shards/unviable-mutation-10/unviable.txt mutants.out/shards/unviable-mutation-11/unviable.txt mutants.out/shards/unviable-mutation-wgsl-0/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-1/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-2/unviable-wgsl.txt mutants.out/shards/unviable-mutation-wgsl-3/unviable-wgsl.txt".to_owned(),
+        ]),
+        "a part that runs the whole step, which reads the record, in place of its piece"
+    );
+}
+
+#[test]
+fn refuses_a_final_part_of_the_default_check_that_writes_the_proof_record() {
+    let preparation = crate::preparation_steps();
+    let default_check = check_steps(DEFAULT);
+    let recorded = default_check
+        .iter()
+        .find(|step| matches!(step.action, Action::MutationProofRecorded(_)))
+        .cloned()
+        .expect("the default check records its proof");
+    let by_hand: Vec<(String, Vec<Step>)> = every_default_part()
+        .into_iter()
+        .map(|(part, steps)| {
+            let steps = steps
+                .into_iter()
+                .map(|step| {
+                    if matches!(step.action, Action::MutationProofRecorded(_)) {
+                        recorded.clone()
+                    } else {
+                        step
+                    }
+                })
+                .collect();
+            (part, steps)
+        })
+        .collect();
+    assert_eq!(
+        crate::parts_gate_of("default check", &default_check, &by_hand, &[], &preparation)
+            .map_err(|failure| (failure.summary, failure.details)),
+        Err((
+            "the parts of the default check do not run each of its steps once: 2 problems, \
+             listed above"
+                .to_owned(),
+            vec![
+                "final: `Rust mutation proof recorded for the next default check` is no step \
+                 of the default check"
+                    .to_owned(),
+                "`Rust mutation proof recorded for the next default check` runs in no part"
+                    .to_owned(),
+            ]
+        )),
+        "a final part that would write the record"
+    );
+}
+
+#[test]
+fn refuses_a_wgsl_shard_of_the_default_check_left_out() {
+    let preparation = crate::preparation_steps();
+    let default_check = check_steps(DEFAULT);
+    let unsplit: Vec<(String, Vec<Step>)> = every_default_part()
+        .into_iter()
+        .map(|(part, steps)| {
+            let steps = steps
+                .into_iter()
+                .filter(|step| {
+                    !(part == "mutation-wgsl-1"
+                        && matches!(step.action, Action::RustMutantsOfChanges { .. }))
+                })
+                .collect();
+            (part, steps)
+        })
+        .collect();
+    let every = crate::parts::final_reports();
+    let read: Vec<String> = every
+        .iter()
+        .filter(|report| !report.contains("unviable-mutation-wgsl-1/"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        crate::parts_gate_of("default check", &default_check, &unsplit, &[], &preparation),
+        Err(Failure {
+            summary: "the parts of the default check do not run each of its steps once: 2 \
+                      problems, listed above"
+                .to_owned(),
+            details: vec![
+                "shard 1/4 of `Rust mutation testing of the changes (WGSL tools workspace)` \
+                 runs in no part"
+                    .to_owned(),
+                format!(
+                    "the unviable-mutant gate over the shards reads {}, not the reports of the \
+                     parts that find unviable mutants: {}",
+                    every.join(" "),
+                    read.join(" ")
+                ),
+            ],
+            usage: false,
+        }),
+        "a WGSL shard missing, and so its report"
+    );
+}
+
+#[test]
+fn refuses_a_default_check_whose_root_shards_run_in_no_part() {
+    let preparation = crate::preparation_steps();
+    let default_check = check_steps(DEFAULT);
+    let rootless: Vec<(String, Vec<Step>)> = every_default_part()
+        .into_iter()
+        .map(|(part, steps)| {
+            let steps = steps
+                .into_iter()
+                .filter(|step| {
+                    !matches!(
+                        step.action,
+                        Action::RustMutantsOfChanges {
+                            of: crate::Changed::RootShard(_),
+                            ..
+                        }
+                    )
+                })
+                .collect();
+            (part, steps)
+        })
+        .collect();
+    assert_eq!(
+        crate::parts_gate_of(
+            "default check",
+            &default_check,
+            &rootless,
+            &[],
+            &preparation
+        )
+        .map_err(|failure| failure.details),
+        Err(vec![
+            ROOTLESS.to_owned(),
+            crate::tests::unviable_reads(&crate::tests::final_reports_kept(&|report| {
+                !crate::tests::of_a_root_shard(report)
+            })),
+        ]),
+        "no part mutates the root's changes"
+    );
+}
+
+/// What the parts gate says of the default check whose root shards run in no part.
+const ROOTLESS: &str = "the root's shards of `Rust mutation testing of the changes` run in no part";
+
+#[test]
+fn refuses_a_piece_of_a_workspace_apart_run_in_two_parts() {
+    let preparation = crate::preparation_steps();
+    let default_check = check_steps(DEFAULT);
+    let mut twice = every_default_part();
+    twice.push((
+        "mutation-visual-again".to_owned(),
+        default_part("mutation-visual"),
+    ));
+    let every = crate::parts::final_reports();
+    // Each part's report, by the part's name, in the order of the workspaces' reports.
+    let read: Vec<String> = every
+        .iter()
+        .flat_map(|report| {
+            let again = report
+                .contains("/unviable-mutation-visual/")
+                .then(|| report.replace("mutation-visual/", "mutation-visual-again/"));
+            core::iter::once(report.clone()).chain(again)
+        })
+        .collect();
+    assert_eq!(
+        crate::parts_gate_of("default check", &default_check, &twice, &[], &preparation)
+            .map_err(|failure| failure.details),
+        Err(vec![
+            "the GPU workspace's piece of `Rust mutation testing of the changes` runs in 2 \
+             parts: mutation-visual, mutation-visual-again"
+                .to_owned(),
+            "`Fresh visual corpus mutation report` runs in 2 parts".to_owned(),
+            "`Visual corpus kills every mutant of the CPU reference's code that writes image \
+             bytes` runs in 2 parts"
+                .to_owned(),
+            crate::tests::unviable_reads(&read),
+        ]),
+        "the GPU piece in two parts, with the visual part's other steps"
+    );
+}
+
+#[test]
+fn refuses_a_part_of_the_default_check_running_two_root_shards() {
+    let preparation = crate::preparation_steps();
+    let default_check = check_steps(DEFAULT);
+    let second = default_part("mutation-2")
+        .into_iter()
+        .find(|step| {
+            matches!(
+                step.action,
+                Action::RustMutantsOfChanges {
+                    of: crate::Changed::RootShard(_),
+                    ..
+                }
+            )
+        })
+        .expect("the second root shard");
+    let doubled: Vec<(String, Vec<Step>)> = every_default_part()
+        .into_iter()
+        .map(|(part, mut steps)| {
+            if part == "mutation-1" {
+                let at = steps
+                    .iter()
+                    .position(|step| matches!(step.action, Action::RustMutantsOfChanges { .. }))
+                    .expect("its root shard");
+                steps.insert(at.saturating_add(1), second.clone());
+            }
+            (part, steps)
+        })
+        .collect();
+    assert_eq!(
+        crate::parts_gate_of("default check", &default_check, &doubled, &[], &preparation)
+            .map_err(|failure| (failure.summary, failure.details)),
+        Err((
+            "the parts of the default check do not run each of its steps once: 4 problems, \
+             listed above"
+                .to_owned(),
+            vec![
+                "mutation-1: runs a second shard, whose report would replace the first".to_owned(),
+                "mutation-1: `Rust mutation testing of the changes (shard 2/12)` runs out of \
+                 the order of the default check"
+                    .to_owned(),
+                "shard 2/12 of `Rust mutation testing of the changes` runs in 2 parts: \
+                 mutation-1, mutation-2"
+                    .to_owned(),
+                // Each shard a report: mutation-1's twice, in the order of the shards.
+                crate::tests::unviable_reads(
+                    &crate::parts::final_reports()
+                        .into_iter()
+                        .flat_map(|report| {
+                            let twice = report.contains("/unviable-mutation-1/");
+                            core::iter::repeat_n(report, if twice { 2 } else { 1 })
+                        })
+                        .collect::<Vec<_>>()
+                ),
+            ]
+        )),
+        "two root shards in one part, the second also in its own"
+    );
+}
+
+/// The WGSL tools workspace's piece of the changes' mutants, as the default check names it.
+const WGSL_PIECE: &str = "Rust mutation testing of the changes (WGSL tools workspace)";
+
+/// The default check's parts with the piece of the changes' mutants of `part` replaced by
+/// what `edit` makes of it (none: removed), then the parts `added`.
+fn default_parts_edited(
+    part: &str,
+    edit: &dyn Fn(Step) -> Option<Step>,
+    added: Vec<(String, Vec<Step>)>,
+) -> Vec<(String, Vec<Step>)> {
+    every_default_part()
+        .into_iter()
+        .map(|(name, steps)| {
+            if name != part {
+                return (name, steps);
+            }
+            let steps = steps
+                .into_iter()
+                .filter_map(|step| {
+                    if matches!(step.action, Action::RustMutantsOfChanges { .. }) {
+                        edit(step)
+                    } else {
+                        Some(step)
+                    }
+                })
+                .collect();
+            (name, steps)
+        })
+        .chain(added)
+        .collect()
+}
+
+/// `step`, a WGSL shard of the default check's parts, as the piece `of` named `name`; any
+/// other step as it is.
+fn as_wgsl_piece(step: Step, name: String, of: crate::Changed) -> Step {
+    if let Action::RustMutantsOfChanges { jobs, .. } = step.action {
+        Step {
+            name,
+            action: Action::RustMutantsOfChanges { jobs, of },
+        }
+    } else {
+        step
+    }
+}
+
+/// What the parts gate says of `parts` against the default check.
+fn default_refusal(parts: &[(String, Vec<Step>)]) -> Result<(), Failure> {
+    crate::parts_gate_of(
+        "default check",
+        &check_steps(DEFAULT),
+        parts,
+        &[],
+        &crate::preparation_steps(),
+    )
+}
+
+/// The parts gate's refusal of the default check's parts, listing `problems`.
+fn default_found(problems: &[String]) -> Result<(), Failure> {
+    crate::tests::found(
+        "the parts of the default check do not run each of its steps once",
+        problems,
+    )
+}
+
+#[test]
+fn refuses_a_wgsl_piece_whole_or_twice_in_the_default_check() {
+    let refused = default_refusal;
+    let found = default_found;
+    let whole = default_parts_edited(
+        "mutation-wgsl-0",
+        &|step| {
+            Some(as_wgsl_piece(
+                step,
+                WGSL_PIECE.to_owned(),
+                crate::Changed::Apart(crate::ApartWorkspace::Wgsl, Vec::new()),
+            ))
+        },
+        Vec::new(),
+    );
+    assert_eq!(
+        refused(&whole),
+        found(&[
+            format!("`{WGSL_PIECE}` runs both whole (mutation-wgsl-0) and in shards"),
+            format!("shard 0/4 of `{WGSL_PIECE}` runs in no part"),
+        ]),
+        "the WGSL workspace whole in one part, in shards in the others"
+    );
+    let again = default_parts_edited(
+        "",
+        &Some,
+        vec![(
+            "mutation-wgsl-again".to_owned(),
+            default_part("mutation-wgsl-1"),
+        )],
+    );
+    let read: Vec<String> = crate::parts::final_reports()
+        .iter()
+        .flat_map(|report| {
+            let copy = report
+                .contains("/unviable-mutation-wgsl-1/")
+                .then(|| report.replace("mutation-wgsl-1/", "mutation-wgsl-again/"));
+            core::iter::once(report.clone()).chain(copy)
+        })
+        .collect();
+    assert_eq!(
+        refused(&again),
+        found(&[
+            format!(
+                "shard 1/4 of `{WGSL_PIECE}` runs in 2 parts: mutation-wgsl-1, \
+                 mutation-wgsl-again"
+            ),
+            crate::tests::unviable_reads(&read),
+        ]),
+        "a WGSL shard in two parts"
+    );
+}
+
+#[test]
+fn refuses_wgsl_shards_recounted_or_a_root_shard_missing_in_the_default_check() {
+    let refused = default_refusal;
+    let found = default_found;
+    let recounted = default_parts_edited(
+        "mutation-wgsl-3",
+        &|step| {
+            Some(as_wgsl_piece(
+                step,
+                format!("{WGSL_PIECE} (shard 1/3)"),
+                crate::Changed::Apart(
+                    crate::ApartWorkspace::Wgsl,
+                    ["--shard", "1/3", "--sharding=round-robin"]
+                        .map(str::to_owned)
+                        .to_vec(),
+                ),
+            ))
+        },
+        Vec::new(),
+    );
+    // The reports in the order of the shards, 1/3 before 1/4.
+    let reordered: Vec<String> = crate::parts::final_reports()
+        .into_iter()
+        .filter(|report| !report.contains("/unviable-mutation-wgsl-3/"))
+        .flat_map(|report| {
+            let after = report
+                .contains("/unviable-mutation-wgsl-0/")
+                .then(|| report.replace("mutation-wgsl-0/", "mutation-wgsl-3/"));
+            core::iter::once(report).chain(after)
+        })
+        .collect();
+    assert_eq!(
+        refused(&recounted),
+        found(&[
+            format!("`{WGSL_PIECE}` is split into shards of different counts"),
+            crate::tests::unviable_reads(&reordered),
+        ]),
+        "a WGSL shard of another count"
+    );
+    let unsharded = default_parts_edited("mutation-5", &|_step| None, Vec::new());
+    assert_eq!(
+        refused(&unsharded),
+        found(&[
+            "shard 5/12 of `Rust mutation testing of the changes` runs in no part".to_owned(),
+            crate::tests::unviable_reads(&crate::tests::final_reports_kept(&|report| {
+                !report.contains("/unviable-mutation-5/")
+            })),
+        ]),
+        "one root shard in no part"
+    );
+}
+
+/// A part's step of the changes' mutants that is no piece of the default check's: a root
+/// shard under a name no piece has, or the whole mutation under another name, each refused
+/// as no step of it, and the shard it replaced then run in no part.
+#[test]
+fn refuses_a_step_of_the_changes_mutants_that_is_no_piece() {
+    let preparation = crate::preparation_steps();
+    let default_check = check_steps(DEFAULT);
+    // The whole mutation also reads the mutation proof record, which a piece never does.
+    for (shard, name, of, record) in [
+        (
+            5_usize,
+            "Rust mutation testing of the changes (shard 5/12) again",
+            None,
+            false,
+        ),
+        (
+            6_usize,
+            "Rust mutation testing of the changes, whole",
+            Some(crate::Changed::Every),
+            true,
+        ),
+    ] {
+        let part = format!("mutation-{shard}");
+        let renamed = default_parts_edited(
+            &part,
+            &|step| {
+                if let Action::RustMutantsOfChanges { jobs, of: piece } = step.action {
+                    Some(Step {
+                        name: name.to_owned(),
+                        action: Action::RustMutantsOfChanges {
+                            jobs,
+                            of: of.clone().unwrap_or(piece),
+                        },
+                    })
+                } else {
+                    Some(step)
+                }
+            },
+            Vec::new(),
+        );
+        let report = format!("/unviable-{part}/");
+        assert_eq!(
+            crate::parts_gate_of("default check", &default_check, &renamed, &[], &preparation),
+            crate::tests::found(
+                "the parts of the default check do not run each of its steps once",
+                &record
+                    .then(|| {
+                        format!(
+                            "{part}: `{name}` reads the mutation proof record, which no CI part \
+                             does"
+                        )
+                    })
+                    .into_iter()
+                    .chain([
+                        format!("{part}: `{name}` is no step of the default check"),
+                        format!(
+                            "shard {shard}/12 of `Rust mutation testing of the changes` runs in no \
+                         part"
+                        ),
+                        crate::tests::unviable_reads(&crate::tests::final_reports_kept(&|kept| {
+                            !kept.contains(&report)
+                        })),
+                    ])
+                    .collect::<Vec<_>>(),
+            ),
+            "{name}: no piece of the default check"
+        );
+    }
+}
+
+/// The label each piece of the default check's mutation of the changes ends its name with:
+/// the whole mutation is no piece and has none, nor has a scope of a workspace apart that is
+/// no shard; every other label as the parts' names give it.
+#[test]
+fn labels_each_piece_of_the_changes_mutation_and_no_other() {
+    let fourth = crate::Shard::all().nth(3).expect("a fourth shard");
+    assert_eq!(
+        [
+            crate::Changed::Every,
+            crate::Changed::RootShard(fourth),
+            crate::Changed::Apart(crate::ApartWorkspace::Gpu, Vec::new()),
+            crate::Changed::Apart(crate::ApartWorkspace::Wgsl, Vec::new()),
+            crate::Changed::Apart(crate::ApartWorkspace::Wgsl, crate::parts::shard_scope(2, 4)),
+            crate::Changed::Apart(
+                crate::ApartWorkspace::Wgsl,
+                vec!["--package".to_owned(), "wgsl-test".to_owned()]
+            ),
+        ]
+        .map(|of| crate::parts::piece_label(&of)),
+        [
+            None,
+            Some(" (shard 3/12)".to_owned()),
+            Some(" (GPU workspace)".to_owned()),
+            Some(" (WGSL tools workspace)".to_owned()),
+            Some(" (WGSL tools workspace) (shard 2/4)".to_owned()),
+            None,
+        ],
+        "the whole mutation, then a root shard, each workspace apart whole, a WGSL shard, and \
+         a WGSL scope that is no shard"
+    );
 }

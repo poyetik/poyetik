@@ -474,7 +474,7 @@ fn default_steps_as_full() -> Vec<Step> {
         [
             Action::CorpusMutants(CHANGES_MODE),
             Action::UnviableReviewsCurrent,
-            Action::MutationProofRecorded
+            Action::MutationProofRecorded(crate::Invocation::ByHand)
         ],
         "after the unviable gate and the visual corpus's mutation testing"
     );
@@ -570,7 +570,7 @@ fn the_full_check_differs_only_by_its_mutation_testing() {
     assert!(
         !full.iter().any(|step| matches!(
             step.action,
-            Action::MutationProofRecorded | Action::UnviableReviewsCurrent
+            Action::MutationProofRecorded(_) | Action::UnviableReviewsCurrent
         )),
         "the full check records nothing, and its complete run sees stale reviews"
     );
@@ -1626,7 +1626,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::UnviableGate(_)
         | Action::UnviableReviewsCurrent
         | Action::UnviableOfChangedLines
-        | Action::ShardsUnviableGate(_)
+        | Action::ShardsUnviableGate(..)
         | Action::VersionGate
         | Action::VocabularyGate
         | Action::WorkflowGate
@@ -1642,7 +1642,7 @@ const fn carries_its_problems_alone(action: &Action) -> bool {
         | Action::Bless(_)
         | Action::Conformance
         | Action::WgslFuzz(_)
-        | Action::MutationProofRecorded
+        | Action::MutationProofRecorded(_)
         | Action::FreshDirs(_)
         | Action::FusedBuild
         | Action::OptimizedBuild
@@ -3432,7 +3432,7 @@ fn every_rust_mutation_run_of_the_root_is_followed_by_its_doc_test_pass() {
     );
     for shard in crate::Shard::all() {
         assert!(
-            crate::part_steps(crate::Part::Mutation(shard), jobs)
+            crate::part_steps(crate::Part::Mutation(shard), Mode::Full { jobs })
                 .iter()
                 .any(|step| step.action
                     == Action::RustMutants(crate::workspace_mutants_command(jobs, Some(shard)))),
@@ -3990,7 +3990,18 @@ fn tells_the_steps_that_run_code_on_a_gpu() {
         Action::ApartMutants(crate::ApartWorkspace::Gpu, Vec::new()),
         Action::ApartMutants(crate::ApartWorkspace::Wgsl, Vec::new()),
         Action::DocTests,
-        Action::RustMutantsOfChanges { jobs: FAKE_JOBS },
+        Action::RustMutantsOfChanges {
+            jobs: FAKE_JOBS,
+            of: crate::Changed::Every,
+        },
+        Action::RustMutantsOfChanges {
+            jobs: FAKE_JOBS,
+            of: crate::Changed::Apart(crate::ApartWorkspace::Gpu, Vec::new()),
+        },
+        Action::RustMutantsOfChanges {
+            jobs: FAKE_JOBS,
+            of: crate::Changed::Apart(crate::ApartWorkspace::Wgsl, Vec::new()),
+        },
     ] {
         assert!(action.runs_gpu_code(), "{action:?}");
     }
@@ -4001,6 +4012,10 @@ fn tells_the_steps_that_run_code_on_a_gpu() {
         Action::FusedBuild,
         Action::WgslGate,
         Action::WgslCopiesGate,
+        Action::RustMutantsOfChanges {
+            jobs: FAKE_JOBS,
+            of: crate::Changed::RootShard(crate::Shard::all().next().expect("a first shard")),
+        },
     ] {
         assert!(!action.runs_gpu_code(), "{action:?}");
     }

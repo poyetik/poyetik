@@ -34,8 +34,10 @@ concurrency:
 
 jobs:
   # The parts to check, read by xtask (`cargo xtask ci-parts`): every part for a pull request
-  # or a run by hand given none, else those named. The commit message and the input reach it
-  # through the environment, never written into the script.
+  # or a run by hand given none, else those named; and the mode they run in: the default
+  # check's for a pull request into the integration branch (dev), the full check's for every
+  # other run. The commit message, the input and the base branch reach it through the
+  # environment, never written into the script.
   parts:
     name: The parts to check
     # A push runs the check only when its last commit asks for it with a marker.
@@ -46,6 +48,7 @@ jobs:
       parts: ${{ steps.parts.outputs.parts }}
       full: ${{ steps.parts.outputs.full }}
       windows: ${{ steps.parts.outputs.windows }}
+      mode: ${{ steps.parts.outputs.mode }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,9 +65,10 @@ jobs:
           EVENT: ${{ github.event_name }}
           MESSAGE: ${{ github.event.head_commit.message }}
           PARTS: ${{ inputs.parts }}
-        run: cargo xtask ci-parts "$EVENT" "$MESSAGE" "$PARTS" >> "$GITHUB_OUTPUT"
+          BASE: ${{ github.base_ref }}
+        run: cargo xtask ci-parts "$EVENT" "$MESSAGE" "$PARTS" "$BASE" >> "$GITHUB_OUTPUT"
   check:
-    name: ${{ matrix.part }}
+    name: ${{ matrix.part }} (${{ needs.parts.outputs.mode }})
     needs: parts
     # Only the parts read above, if any.
     if: needs.parts.outputs.parts != '[]'
@@ -199,7 +203,13 @@ jobs:
         run: |
           ls /usr/share/vulkan/icd.d/lvp_icd*.json >/dev/null || { echo "::error::no software GPU: lavapipe's Vulkan driver is not declared (the tests of the workspaces apart need it)"; exit 1; }
 
+      # The part in the mode the first job read: the default check's only when it is exactly
+      # `default`, the full check's on any other value, so that no value runs neither.
+      - name: cargo xtask check --part ${{ matrix.part }}
+        if: needs.parts.outputs.mode == 'default'
+        run: cargo xtask check --part ${{ matrix.part }}
       - name: cargo xtask check --full --part ${{ matrix.part }}
+        if: needs.parts.outputs.mode != 'default'
         run: cargo xtask check --full --part ${{ matrix.part }}
 
       # The unviable mutants of a mutation part (a shard of the root's, or a workspace
@@ -261,7 +271,7 @@ jobs:
       report_only: ${{ needs.parts.outputs.full == 'true' }}
 
   final:
-    name: final
+    name: final (${{ needs.parts.outputs.mode }})
     # Once every part has passed, and only when every part ran: what needs them all.
     needs: [parts, check]
     if: needs.parts.outputs.full == 'true'
@@ -311,5 +321,10 @@ jobs:
           name: coverage-tooling-oracle
           path: tooling/oracle/coverage
 
+      # In the mode the first job read, as every part.
+      - name: cargo xtask check --part final
+        if: needs.parts.outputs.mode == 'default'
+        run: cargo xtask check --part final
       - name: cargo xtask check --full --part final
+        if: needs.parts.outputs.mode != 'default'
         run: cargo xtask check --full --part final

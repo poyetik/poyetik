@@ -46,7 +46,7 @@ use crate::{
         MATH_LAYER_SOURCES, box_dependencies_gate, indirect_math_gate, math_layer_gate,
         named_sources_gate,
     },
-    parts::{PLATFORM_PARTS, Part, full_parts, part_steps, parts_gate, preparation_steps},
+    parts::{PLATFORM_PARTS, Part, full_parts, part_steps, parts_gate_of, preparation_steps},
     preflight::{
         CARGO_CONFIG_FILE, GPU_LOCK, Preflight, RUST_TOOLCHAIN_FILE, TOOL_CONFIGS, WGSL_LOCK,
         apart_manifest_gate, cargo_config_gate, fuzz_versions_gate, mutant_left_gate,
@@ -1246,35 +1246,46 @@ pub(crate) fn unviable_reviews(runner: &mut dyn Runner) -> Result<(), Failure> {
 }
 
 /// Reads the unviable mutants of every shard (`reports`) and checks them together, as after
-/// a complete run.
-pub(crate) fn shards_unviable(runner: &mut dyn Runner, reports: &[String]) -> Result<(), Failure> {
+/// a run of `extent`: after a partial one, a missing report means none found
+/// ([`unviable_file`]).
+pub(crate) fn shards_unviable(
+    runner: &mut dyn Runner,
+    extent: Extent,
+    reports: &[String],
+) -> Result<(), Failure> {
     let mut report = String::new();
     for path in reports {
-        report.push_str(&read_file(runner, path)?);
+        report.push_str(&unviable_file(runner, path, extent)?);
         report.push('\n');
     }
-    unviable_gate(
-        &report,
-        Extent::Complete,
-        &read_file(runner, UNVIABLE_REVIEWED)?,
-    )
+    unviable_gate(&report, extent, &read_file(runner, UNVIABLE_REVIEWED)?)
 }
 
-/// Checks `parts` and the platform parts `platform` against the full check
-/// ([`parts_gate`]); the number of cargo-mutants jobs changes neither.
+/// Checks `parts` and the platform parts `platform` against the full check, then against
+/// the default check, as CI runs each ([`parts_gate_of`]); the number of cargo-mutants jobs
+/// changes neither. Each check's problems are reported, whatever the other's.
 pub(crate) fn parts_of_the_full_check(parts: &[Part], platform: &[Part]) -> Result<(), Failure> {
     let jobs = NonZeroUsize::MIN;
-    let steps = |named: &[Part]| -> Vec<(String, Vec<Step>)> {
+    let steps = |named: &[Part], mode: Mode| -> Vec<(String, Vec<Step>)> {
         named
             .iter()
-            .map(|part| (part.name(), part_steps(*part, jobs)))
+            .map(|part| (part.name(), part_steps(*part, mode)))
             .collect()
     };
-    parts_gate(
-        &check_steps(Mode::Full { jobs }),
-        &steps(parts),
-        &steps(platform),
-        &preparation_steps(),
+    all_of(
+        [
+            ("full check", Mode::Full { jobs }),
+            ("default check", Mode::Changes { jobs }),
+        ]
+        .map(|(check, mode)| {
+            parts_gate_of(
+                check,
+                &check_steps(mode),
+                &steps(parts, mode),
+                &steps(platform, mode),
+                &preparation_steps(),
+            )
+        }),
     )
 }
 
@@ -1778,11 +1789,15 @@ pub(crate) fn run_action(
         Action::WgslFuzz(target) => wgsl_fuzz(runner, *target),
         Action::WgslCopiesGate => crate::wgsl::wgsl_copies(runner),
         Action::CorpusMutants(mode) => corpus_mutants(runner, out, *mode),
-        Action::RustMutantsOfChanges { jobs } => rust_mutants_of_changes(runner, out, *jobs),
+        Action::RustMutantsOfChanges { jobs, of } => {
+            rust_mutants_of_changes(runner, out, *jobs, of)
+        }
         Action::RustMutantsOfChangedLines { jobs, since } => {
             rust_mutants_of_changed_lines(runner, out, *jobs, since)
         }
-        Action::MutationProofRecorded => record_mutation_proof(runner, out, tree.as_ref()),
+        Action::MutationProofRecorded(invocation) => {
+            record_mutation_proof(runner, out, tree.as_ref(), *invocation)
+        }
         Action::Conformance => conformance(runner, out),
         Action::Bless(options) => bless(runner, out, options),
         Action::UnviableGate(extent) => {
@@ -1791,7 +1806,7 @@ pub(crate) fn run_action(
         }
         Action::UnviableReviewsCurrent => unviable_reviews(runner),
         Action::UnviableOfChangedLines => crate::changes::unviable_of_changed_lines(runner, out),
-        Action::ShardsUnviableGate(reports) => shards_unviable(runner, reports),
+        Action::ShardsUnviableGate(extent, reports) => shards_unviable(runner, *extent, reports),
         Action::SplitReportsGate(package, reports) => split_reports(runner, *package, reports),
         Action::SplitScopeGate(package, reports) => split_scope(runner, *package, reports),
         Action::PartsGate => parts_of_the_full_check(&full_parts(), &PLATFORM_PARTS),

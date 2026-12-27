@@ -81,9 +81,9 @@ pub use commit_citations::{
 };
 pub use commits::{
     CI_MARKER, CI_MARKER_EXEMPT, CI_PARTS_MARKER, COMMIT_HEADER_MAX, COMMIT_SCOPE_EXTRAS,
-    COMMIT_TYPES, SCOPES_SINCE, SKIP_MARKER_EXEMPT, ci_marker, ci_outputs, ci_parts,
-    ci_parts_marker, commit_msg_gate, commit_scopes, matrix_parts, nameable_parts, named_parts,
-    skip_marker,
+    COMMIT_TYPES, CiMode, SCOPES_SINCE, SKIP_MARKER_EXEMPT, ci_marker, ci_mode, ci_outputs,
+    ci_parts, ci_parts_marker, commit_msg_gate, commit_scopes, matrix_parts, nameable_parts,
+    named_parts, skip_marker,
 };
 pub use conflicts::{GIT_ATTRIBUTES, MARKER_SIZE, binary_suffixes, conflict_marker_gate};
 pub use constructors::delegating_new_gate;
@@ -131,7 +131,7 @@ pub use math_layer::{
 pub use parts::{
     MUTATION_SHARDS, PLATFORM_PARTS, Part, SHARD_REPORTS, STRYKER_ARTIFACT, Setup, Shard,
     UNVIABLE_ARTIFACT, apart_mutation, apart_unviable_report, full_parts, half_report,
-    half_reports, part_steps, parts_gate, preparation_steps, shard_unviable_report,
+    half_reports, part_steps, parts_gate, parts_gate_of, preparation_steps, shard_unviable_report,
 };
 pub use preflight::{
     BUILT_FROM_SOURCE, CARGO_CONFIG_FILE, Environment, GPU_LOCK, GPU_MANIFEST, GpuDriver, Install,
@@ -173,19 +173,19 @@ pub use runner::{
 };
 pub use rust_source::RustSource;
 pub use steps::{
-    Action, BOOTSTRAP_VARIABLE, Cmd, DOC_CODES_FIXTURE, DOC_TESTS_TARGET, Dir, FUSED_CONFIG,
-    FUSED_PROOF, FUSED_TARGET, FUZZ_OUTPUT, FUZZ_SEED, FUZZ_TARGETS, Failure, FuzzTarget,
-    HOST_MODE_PACKAGES, INCLUDE_IGNORED, MAX_MESSAGE_CHARS, MUTANT_BUILD_CONFIG, MUTANT_FAIL_FAST,
-    MUTANT_MEMORY_LIMIT, MUTANT_NO_TESTS, MUTANT_TEST_RUNNER, MUTANT_TEST_TOOL,
-    MUTANT_TIMEOUT_FLOOR, MUTANT_TIMEOUT_MARGIN, NativePart, OPTIMIZED_CONFIG, OPTIMIZED_PROOF,
-    OPTIMIZED_TARGET, RUNNING_SUBCOMMANDS, Sizing, Step, UNCHECKED_CODE, VISUAL_CONFORMANCE,
-    WGSL_MUTANT_MEMORY_LIMIT, WGSL_MUTANT_TEST_RUNNER, apart_mutants_command,
-    apart_mutants_list_command, bootstrapped, changes_list_command, changes_mutants_command,
-    check_steps, doc_codes_fixture_command, doc_tests_command, fused_command, fused_gate,
-    fuzz_command, fuzz_dirs, gates_steps, host_mode_crates_gate, miri_command, mutant_timeout_args,
-    mutation_preflighted, native_steps, optimized_command, optimized_gate, preflighted,
-    runs_gpu_command, safe_message, scoped_apart_mutants_command, stryker_command, unsafe_crates,
-    workspace_mutants_command,
+    Action, BOOTSTRAP_VARIABLE, Changed, Cmd, DOC_CODES_FIXTURE, DOC_TESTS_TARGET, Dir,
+    FUSED_CONFIG, FUSED_PROOF, FUSED_TARGET, FUZZ_OUTPUT, FUZZ_SEED, FUZZ_TARGETS, Failure,
+    FuzzTarget, HOST_MODE_PACKAGES, INCLUDE_IGNORED, Invocation, MAX_MESSAGE_CHARS,
+    MUTANT_BUILD_CONFIG, MUTANT_FAIL_FAST, MUTANT_MEMORY_LIMIT, MUTANT_NO_TESTS,
+    MUTANT_TEST_RUNNER, MUTANT_TEST_TOOL, MUTANT_TIMEOUT_FLOOR, MUTANT_TIMEOUT_MARGIN, NativePart,
+    OPTIMIZED_CONFIG, OPTIMIZED_PROOF, OPTIMIZED_TARGET, RUNNING_SUBCOMMANDS, Sizing, Step,
+    UNCHECKED_CODE, VISUAL_CONFORMANCE, WGSL_MUTANT_MEMORY_LIMIT, WGSL_MUTANT_TEST_RUNNER,
+    apart_mutants_command, apart_mutants_list_command, bootstrapped, changes_list_command,
+    changes_mutants_command, check_steps, doc_codes_fixture_command, doc_tests_command,
+    fused_command, fused_gate, fuzz_command, fuzz_dirs, gates_steps, host_mode_crates_gate,
+    miri_command, mutant_timeout_args, mutation_preflighted, native_steps, optimized_command,
+    optimized_gate, preflighted, runs_gpu_command, safe_message, scoped_apart_mutants_command,
+    stryker_command, unsafe_crates, workspace_mutants_command,
 };
 pub use supply_chain::{
     AUDIT_CONFIG, CPU_REFERENCE, DENY_CONFIG, DENY_TOML, DEPENDABOT, DEPENDABOT_CONFIG,

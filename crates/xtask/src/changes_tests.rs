@@ -6526,3 +6526,245 @@ fn refuses_a_const_fn_s_default_replacement_until_it_is_reviewed() {
         "reviewed"
     );
 }
+
+/// The step of a CI part that mutates `of`, a piece of the changes, with the fake's jobs.
+fn piece(of: crate::Changed) -> Vec<Step> {
+    vec![Step {
+        name: "Rust mutation testing of the changes (a piece)".to_owned(),
+        action: crate::Action::RustMutantsOfChanges {
+            jobs: FAKE_JOBS,
+            of,
+        },
+    }]
+}
+
+/// The fourth shard of the root's mutants.
+fn fourth_shard() -> crate::Shard {
+    crate::Shard::all().nth(3).expect("a fourth shard")
+}
+
+#[test]
+fn mutates_in_a_ci_part_as_if_no_proof_record_were_kept() {
+    let plan = one_line_change("crates/audio-core/src/plan.rs");
+    let read = format!("read {}", record_path(PROVEN[2]));
+    // The control: by hand, the record leaves out the crate it still proves.
+    let mut by_hand = proven_fake(&proof_record(PROVEN[2]), &plan);
+    let said = mutate_changes(&mut by_hand);
+    assert!(
+        by_hand.ran.contains(&read) && said.contains(&proven_line("audio-hash")),
+        "by hand, the record is read and used: {said}"
+    );
+    for of in [
+        crate::Changed::RootShard(fourth_shard()),
+        crate::Changed::Apart(crate::ApartWorkspace::Gpu, Vec::new()),
+    ] {
+        let mut part = proven_fake(&proof_record(PROVEN[2]), &plan);
+        let mut out = Vec::new();
+        assert_eq!(
+            run_steps(&piece(of.clone()), &mut part, &mut out),
+            Ok(()),
+            "{of:?}: mutated"
+        );
+        let in_part = String::from_utf8(out).expect("UTF-8");
+        assert!(
+            !part.ran.contains(&read) && !in_part.contains("proven by an earlier check"),
+            "{of:?}: in a CI part, the record is never read: {in_part} {:?}",
+            part.ran
+        );
+    }
+    let mut shard = proven_fake(&proof_record(PROVEN[2]), &plan);
+    let _said = run_steps(
+        &piece(crate::Changed::RootShard(fourth_shard())),
+        &mut shard,
+        &mut Vec::new(),
+    );
+    assert_eq!(
+        shard.files.get(CHANGES_DIFF).cloned(),
+        Some(since_base()),
+        "every change since the base mutated, the crate the record proves included"
+    );
+}
+
+#[test]
+fn mutates_in_a_root_shard_its_share_of_the_root_s_changes() {
+    let mut fake = passing();
+    let mut out = Vec::new();
+    assert_eq!(
+        run_steps(
+            &piece(crate::Changed::RootShard(fourth_shard())),
+            &mut fake,
+            &mut out
+        ),
+        Ok(()),
+        "mutated"
+    );
+    let sharded = "cargo mutants --no-config --output=. --cap-lints=true --gitignore=true --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate --cargo-test-arg=--no-tests=warn --workspace --in-diff target/xtask/changes.diff --shard 3/12 --sharding=round-robin --jobs 3 --timeout-multiplier 15 --minimum-test-timeout 60 -- -- --include-ignored";
+    assert!(
+        fake.ran.contains(&sharded.to_owned())
+            && !fake
+                .ran
+                .contains(&changes_mutants_command(FAKE_JOBS).line()),
+        "its shard of the changes' mutants, round-robin: {:?}",
+        fake.ran
+    );
+    for (workspace, dir, source, ..) in APART {
+        let mut reaching = passing();
+        let _change = reaching
+            .files
+            .insert(format!("capture {}", CHANGES.0), one_line_change(source));
+        assert_eq!(
+            run_steps(
+                &piece(crate::Changed::RootShard(fourth_shard())),
+                &mut reaching,
+                &mut Vec::new()
+            ),
+            Ok(()),
+            "{dir}: mutated"
+        );
+        // Its manifest, wherever a command names it: what mutates that workspace alone.
+        let manifest = format!("--manifest-path {dir}/Cargo.toml");
+        assert!(
+            !reaching.ran.iter().any(|line| line.contains(&manifest)),
+            "{workspace:?}: a change that reaches it, left to its own part: {:?}",
+            reaching.ran
+        );
+        let mut own = passing();
+        let _own_change = own
+            .files
+            .insert(format!("capture {}", CHANGES.0), one_line_change(source));
+        assert_eq!(
+            run_steps(
+                &piece(crate::Changed::Apart(workspace, Vec::new())),
+                &mut own,
+                &mut Vec::new()
+            ),
+            Ok(()),
+            "{dir}: its own part mutated"
+        );
+        assert!(
+            own.ran.iter().any(|line| line.contains(&manifest)),
+            "{workspace:?}: the control, its own part naming {manifest}: {:?}",
+            own.ran
+        );
+    }
+    let mut everything = passing();
+    let _changes = everything.files.insert(
+        format!("capture {}", CHANGES.0),
+        one_line_change(crate::RUST_TOOLCHAIN_FILE),
+    );
+    let _said = run_steps(
+        &piece(crate::Changed::RootShard(fourth_shard())),
+        &mut everything,
+        &mut Vec::new(),
+    );
+    assert!(
+        everything
+            .ran
+            .contains(&crate::workspace_mutants_command(FAKE_JOBS, Some(fourth_shard())).line()),
+        "a change that reaches every crate: its shard of every mutant: {:?}",
+        everything.ran
+    );
+}
+
+/// The GPU workspace's mutants, every one, as a part of the default check runs them.
+const GPU_MUTANTS: &str = "cargo mutants --no-config --output=mutants.out/gpu --cap-lints=true \
+                           --cargo-arg=--locked --cargo-arg=--config=profile.test.debug=false \
+                           --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=4294967296\"] \
+                           --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate \
+                           --cargo-test-arg=--no-tests=warn --manifest-path \
+                           crates/visual-gpu/Cargo.toml --in-place -- -- --include-ignored";
+
+/// The second shard of the WGSL tools' mutants, as a part of the default check runs it.
+const WGSL_SHARD_MUTANTS: &str = "cargo mutants --no-config --output=mutants.out/wgsl \
+                                  --cap-lints=true --gitignore=true --cargo-arg=--locked \
+                                  --cargo-arg=--config=profile.test.debug=false \
+                                  --cargo-arg=--config=target.'cfg(target_os = \"linux\")'.runner=[\"prlimit\", \"--as=10737418240\"] \
+                                  --test-tool=nextest --cargo-test-arg=--max-fail=1:immediate \
+                                  --cargo-test-arg=--no-tests=warn \
+                                  --cargo-test-arg=--test-threads=1 --timeout-multiplier 2 \
+                                  --manifest-path tooling/wgsl/Cargo.toml --shard 2/4 \
+                                  --sharding=round-robin -- -- --include-ignored";
+
+#[test]
+fn mutates_in_a_part_of_a_workspace_apart_its_mutants_only_when_the_changes_reach_it() {
+    for (workspace, dir, source, ..) in APART {
+        let scope = if workspace == crate::ApartWorkspace::Wgsl {
+            vec![
+                "--shard".to_owned(),
+                "2/4".to_owned(),
+                "--sharding=round-robin".to_owned(),
+            ]
+        } else {
+            Vec::new()
+        };
+        let steps = piece(crate::Changed::Apart(workspace, scope.clone()));
+        let mut reached = passing();
+        let _change = reached
+            .files
+            .insert(format!("capture {}", CHANGES.0), one_line_change(source));
+        let mut out = Vec::new();
+        assert_eq!(run_steps(&steps, &mut reached, &mut out), Ok(()), "{dir}");
+        let said = String::from_utf8(out).expect("UTF-8");
+        let (pinned, named) = if workspace == crate::ApartWorkspace::Wgsl {
+            (
+                WGSL_SHARD_MUTANTS,
+                "every mutant of the shard 2/4 of the WGSL tools workspace",
+            )
+        } else {
+            (GPU_MUTANTS, "every mutant of the GPU workspace")
+        };
+        assert_eq!(
+            crate::scoped_apart_mutants_command(workspace, &scope).line(),
+            pinned,
+            "{dir}: the command, as written out"
+        );
+        assert!(
+            reached.ran.contains(&pinned.to_owned())
+                && !reached.ran.iter().any(|line| line.contains("--in-diff")),
+            "{dir}: its mutants in its scope, none of the root's: {:?}",
+            reached.ran
+        );
+        assert!(
+            said.lines()
+                .any(|line| line == format!("  {dir} reached: {named}")),
+            "{dir}: said: {said}"
+        );
+        let mut elsewhere = passing();
+        let mut not_reached = Vec::new();
+        assert_eq!(
+            run_steps(&steps, &mut elsewhere, &mut not_reached),
+            Ok(()),
+            "{dir}"
+        );
+        assert!(
+            !elsewhere
+                .ran
+                .iter()
+                .any(|line| line.starts_with("cargo mutants")),
+            "{dir}: a change of the root's crates only mutates nothing here: {:?}",
+            elsewhere.ran
+        );
+        assert!(
+            String::from_utf8(not_reached)
+                .expect("UTF-8")
+                .contains(&format!("  no change reaches {dir}: no mutant to test\n")),
+            "{dir}: said"
+        );
+        let mut unchanged = passing();
+        let _none = unchanged
+            .files
+            .insert(format!("capture {}", CHANGES.0), String::new());
+        let mut no_change = Vec::new();
+        assert_eq!(
+            run_steps(&steps, &mut unchanged, &mut no_change),
+            Ok(()),
+            "{dir}"
+        );
+        assert!(
+            String::from_utf8(no_change).expect("UTF-8").contains(
+                "  no change since abc1230000000000000000000000000000000000 (merge base with @{upstream}): no mutant to test\n"
+            ),
+            "{dir}: no change, said as the default check says it"
+        );
+    }
+}

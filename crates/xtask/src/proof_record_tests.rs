@@ -939,9 +939,54 @@ fn proof_steps() -> Vec<Step> {
         },
         Step {
             name: "Rust mutation proof recorded for the next default check".to_owned(),
-            action: Action::MutationProofRecorded,
+            action: Action::MutationProofRecorded(crate::Invocation::ByHand),
         },
     ]
+}
+
+#[test]
+fn records_no_proof_in_a_ci_part() {
+    // The control: by hand, the same tree is recorded.
+    let mut by_hand = measured();
+    assert_eq!(
+        run_steps(&proof_steps(), &mut by_hand, &mut Vec::new()),
+        Ok(()),
+        "recorded by hand"
+    );
+    assert!(
+        by_hand.files.contains_key(&record_path(PROVEN[2]))
+            && by_hand
+                .ran
+                .iter()
+                .any(|line| line.starts_with("capture git rev-parse --git-common-dir")),
+        "the control looks for where the record goes and writes it"
+    );
+    let mut part = measured();
+    let mut steps = proof_steps();
+    if let Some(last) = steps.last_mut() {
+        last.action = Action::MutationProofRecorded(crate::Invocation::CiPart);
+    }
+    let mut out = Vec::new();
+    assert_eq!(run_steps(&steps, &mut part, &mut out), Ok(()), "passes");
+    assert_eq!(
+        part.files.get(&record_path(PROVEN[2])),
+        None,
+        "a CI part writes no record"
+    );
+    assert!(
+        !part
+            .ran
+            .iter()
+            .any(|line| line.starts_with("capture git rev-parse --git-common-dir")),
+        "nor looks for where one goes: {:?}",
+        part.ran
+    );
+    assert!(
+        String::from_utf8(out)
+            .expect("UTF-8")
+            .contains("  not recorded: a CI part keeps no mutation proof record\n"),
+        "said"
+    );
 }
 
 /// The commit and tree the fake checks out, full object names.

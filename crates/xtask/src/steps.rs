@@ -130,6 +130,33 @@ impl Cmd {
     }
 }
 
+/// What of the changes' mutants a mutation step of the default check runs
+/// ([`Action::RustMutantsOfChanges`]).
+///
+/// Only [`Changed::Every`] reads the mutation proof record: the pieces are made for the CI
+/// parts alone ([`part_steps`](crate::parts::part_steps)), which never read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changed {
+    /// Every mutant the changes reach, in every workspace, the crates a proof record of the
+    /// base still proves left out: the default check run by hand.
+    Every,
+    /// In a CI part, one shard of the mutants the changes reach in the root's workspace.
+    RootShard(Shard),
+    /// In a CI part, the mutants of this workspace apart when the changes reach it, in this
+    /// scope ([`Action::ApartMutants`]'s: none, or one shard).
+    Apart(ApartWorkspace, Vec<String>),
+}
+
+/// Who runs a step of the default check: a developer, by hand, or a CI job, as one of its
+/// parts ([`part_steps`](crate::parts::part_steps)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Invocation {
+    /// By hand: the mutation proof record is written.
+    ByHand,
+    /// As a CI part: no record is written, the runner's tree going with its job.
+    CiPart,
+}
+
 /// What a step does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -166,6 +193,8 @@ pub enum Action {
     RustMutantsOfChanges {
         /// The number of cargo-mutants jobs.
         jobs: NonZeroUsize,
+        /// What of their mutants: every one, or a CI part's piece.
+        of: Changed,
     },
     /// Mutate the CPU reference's code that writes image bytes with the visual corpus's check
     /// as the only test, then require every mutant it missed to be reviewed in
@@ -195,8 +224,9 @@ pub enum Action {
     /// was given them.
     Bless(Vec<String>),
     /// Record the proof of the Rust mutation step of the default check that passed
-    /// ([`ProofRecord`](crate::proof_record::ProofRecord)), when the tree is clean.
-    MutationProofRecorded,
+    /// ([`ProofRecord`](crate::proof_record::ProofRecord)), when the tree is clean and the
+    /// check runs by hand; in a CI part, say that none is kept.
+    MutationProofRecorded(Invocation),
     /// Require every unviable mutant of the last run to be reviewed; after a
     /// [`Extent::Complete`] run, also every review to be current.
     UnviableGate(Extent),
@@ -394,10 +424,11 @@ pub enum Action {
     WorkflowGate,
     /// Require the parts of the full check to run every step of it once ([`parts_gate`](crate::parts::parts_gate)).
     PartsGate,
-    /// Require every unviable mutant of the shards to be reviewed, and every review
-    /// current: [`Action::UnviableGate`] after a complete run, on the reports of every shard
-    /// (these paths), together.
-    ShardsUnviableGate(Vec<String>),
+    /// Require every unviable mutant of the shards to be reviewed: [`Action::UnviableGate`]
+    /// after a run of this extent, on the reports of every shard (these paths), together;
+    /// after a complete run, every review current too, and every report there, while after a
+    /// partial one a missing report means none found (`unviable_file`).
+    ShardsUnviableGate(Extent, Vec<String>),
     /// Require 100% coverage and every mutant killed in the reports of a TypeScript package
     /// whose mutation testing ran in halves: [`Action::TypeScriptReportsGate`] on the
     /// mutation reports of its halves (these paths, in the order of its halves), merged once
@@ -507,7 +538,7 @@ impl Action {
             | Self::RustMutantsOfChangedLines { .. }
             | Self::Conformance
             | Self::Bless(_)
-            | Self::MutationProofRecorded
+            | Self::MutationProofRecorded(_)
             | Self::UnviableGate(_)
             | Self::TypeScriptMutationGate { .. }
             | Self::FreshDirs(_)
@@ -519,7 +550,7 @@ impl Action {
             | Self::ZeroTests
             | Self::DocTests
             | Self::DocCodesChecked
-            | Self::ShardsUnviableGate(_)
+            | Self::ShardsUnviableGate(..)
             | Self::SplitReportsGate(..)
             | Self::SplitScopeGate(..)
             | Self::TreeRecorded
@@ -603,12 +634,12 @@ impl Action {
             | Self::UnviableNamesGate
             | Self::HistoryGate
             | Self::VersionGate
-            | Self::MutationProofRecorded
+            | Self::MutationProofRecorded(_)
             | Self::TreeRecorded
             | Self::TreeUnchanged => vec![Git],
             Self::FreshDirs(_)
             | Self::PartsGate
-            | Self::ShardsUnviableGate(_)
+            | Self::ShardsUnviableGate(..)
             | Self::StrykerConfigGate
             | Self::WgslCopiesGate
             | Self::TypeScriptMutationGate { .. }
@@ -632,10 +663,11 @@ impl Action {
         match self {
             Self::Run(cmd) | Self::ToolGate(cmd) => runs_gpu_command(cmd),
             Self::Coverage(coverage) => coverage.krate.workspace != CargoWorkspace::Root,
+            // A root shard of the changes runs no workspace apart's mutants: its own part does.
+            Self::RustMutantsOfChanges { of, .. } => !matches!(of, Changed::RootShard(_)),
             Self::ApartMutants(..)
             | Self::DocTests
             | Self::WgslFuzz(_)
-            | Self::RustMutantsOfChanges { .. }
             | Self::RustMutantsOfChangedLines { .. } => true,
             Self::WgslGate
             | Self::WgslCopiesGate
@@ -645,7 +677,7 @@ impl Action {
             | Self::CorpusMutants(_)
             | Self::Conformance
             | Self::Bless(_)
-            | Self::MutationProofRecorded
+            | Self::MutationProofRecorded(_)
             | Self::UnviableGate(_)
             | Self::UnviableReviewsCurrent
             | Self::UnviableOfChangedLines
@@ -696,7 +728,7 @@ impl Action {
             | Self::CpuReferenceGate
             | Self::WorkflowGate
             | Self::PartsGate
-            | Self::ShardsUnviableGate(_)
+            | Self::ShardsUnviableGate(..)
             | Self::SplitReportsGate(..)
             | Self::SplitScopeGate(..)
             | Self::TreeRecorded
@@ -735,7 +767,7 @@ impl Action {
             | Self::DocCodesChecked
             | Self::Conformance
             | Self::Bless(..)
-            | Self::MutationProofRecorded
+            | Self::MutationProofRecorded(_)
             | Self::UnviableGate(..)
             | Self::UnviableReviewsCurrent
             | Self::TypeScriptMutationGate { .. }
@@ -2231,7 +2263,19 @@ pub fn apart_mutants_list_command(workspace: ApartWorkspace) -> Cmd {
 /// by [`CHANGES_DIFF`].
 #[must_use]
 pub fn changes_mutants_command(jobs: NonZeroUsize) -> Cmd {
-    tested_mutants_command(&["--workspace", "--in-diff", CHANGES_DIFF], jobs)
+    changes_shard_command(jobs, None)
+}
+
+/// [`changes_mutants_command`], or one shard of it, round-robin as
+/// [`workspace_mutants_command`] shards: a CI part's piece ([`Changed::RootShard`]).
+#[must_use]
+pub(crate) fn changes_shard_command(jobs: NonZeroUsize, shard: Option<Shard>) -> Cmd {
+    let mut args = vec!["--workspace", "--in-diff", CHANGES_DIFF];
+    let sharded = shard.map(|shard| format!("{}/{MUTATION_SHARDS}", shard.index()));
+    if let Some(sharded) = &sharded {
+        args.extend(["--shard", sharded, "--sharding=round-robin"]);
+    }
+    tested_mutants_command(&args, jobs)
 }
 
 /// The cargo-mutants command that lists, one per line, the mutants
@@ -2338,7 +2382,10 @@ pub(crate) fn rust_mutation_steps(mode: Mode) -> Vec<(Role, Step)> {
     let (name, action, extent) = match mode {
         Mode::Changes { jobs } => (
             "Rust mutation testing of the changes",
-            Action::RustMutantsOfChanges { jobs },
+            Action::RustMutantsOfChanges {
+                jobs,
+                of: Changed::Every,
+            },
             Extent::Partial,
         ),
         Mode::Full { jobs } => (
@@ -2361,7 +2408,8 @@ pub(crate) fn rust_mutation_steps(mode: Mode) -> Vec<(Role, Step)> {
     // The mutants of each workspace apart: every one in a full check (in CI, a part of their
     // own beside the root's shards, which they need nothing of: their unviable mutants have a
     // report of their own); in the default check, only when the changes reach one of its
-    // crates, by the changes' own run (`rust_mutants_of_changes`).
+    // crates, by the changes' own run (`rust_mutants_of_changes`), whose pieces the CI parts
+    // split (`part_steps`).
     if matches!(mode, Mode::Full { .. }) {
         let apart = ApartWorkspace::ALL.map(|workspace| {
             let role = match workspace {
@@ -2390,7 +2438,7 @@ pub(crate) fn rust_mutation_steps(mode: Mode) -> Vec<(Role, Step)> {
             Role::AcrossShards,
             Step {
                 name: "Rust mutation proof recorded for the next default check".to_owned(),
-                action: Action::MutationProofRecorded,
+                action: Action::MutationProofRecorded(Invocation::ByHand),
             },
         ));
     }

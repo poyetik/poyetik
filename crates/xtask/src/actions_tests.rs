@@ -10,8 +10,8 @@ use crate::rust_source::TokenKind;
 use crate::steps::Failure;
 use crate::tests::{
     Broken, CHANGES, CHANGES_MODE, FAKE_JOBS, Fake, failed, found, hermetic_git,
-    hermetic_git_ending, one_line_change, own_sources, parts_refused, passing, readmes, scratch,
-    system, unrefused,
+    hermetic_git_ending, one_line_change, own_sources, passing, readmes, scratch, system,
+    unrefused,
 };
 use crate::{
     Action, Cmd, CommandFailure, Dir, Extent, Mode, OnFailure, PACKAGES, Ran, Runner, Step,
@@ -289,6 +289,7 @@ fn reports_rust_files_it_cannot_list() {
             "Rust mutation testing of the changes",
             Action::RustMutantsOfChanges {
                 jobs: NonZeroUsize::MIN,
+                of: crate::Changed::Every,
             },
         ),
     ] {
@@ -567,8 +568,8 @@ fn checks_the_parts_of_the_full_check_as_a_step() {
         .collect();
     assert_eq!(
         crate::actions::parts_of_the_full_check(&without_miri, &[]),
-        parts_refused(&["`Unsafe code under Miri` runs in no part"]),
-        "a part left out"
+        crate::tests::both_parts_refused(&["`Unsafe code under Miri` runs in no part"]),
+        "a part left out, in both checks"
     );
     let without_fuzz: Vec<crate::Part> = crate::full_parts()
         .into_iter()
@@ -576,7 +577,7 @@ fn checks_the_parts_of_the_full_check_as_a_step() {
         .collect();
     assert_eq!(
         crate::actions::parts_of_the_full_check(&without_fuzz, &[crate::Part::Fuzz]),
-        parts_refused(&[
+        crate::tests::both_parts_refused(&[
             "fuzz: `Fresh WGSL fuzzing corpora` runs in no part of the matrix, which a \
              platform part only repeats",
             "fuzz: `WGSL fuzzing of validate: 100000 inputs from every tracked shader` runs in \
@@ -587,8 +588,84 @@ fn checks_the_parts_of_the_full_check_as_a_step() {
             "`WGSL fuzzing of validate: 100000 inputs from every tracked shader` runs in no part",
             "`WGSL fuzzing of kernel: 100000 inputs from every tracked shader` runs in no part",
         ]),
-        "a part left out of the matrix, run as a platform part instead"
+        "a part left out of the matrix, run as a platform part instead, in both checks"
     );
+    // The pieces of the default check's mutation of the changes, through the same step.
+    let without_root: Vec<crate::Part> = crate::full_parts()
+        .into_iter()
+        .filter(|part| !matches!(part, crate::Part::Mutation(_)))
+        .collect();
+    assert_eq!(
+        crate::actions::parts_of_the_full_check(&without_root, &[]),
+        crate::tests::modes_refused(
+            &[
+                "`Rust mutation testing` runs in no part".to_owned(),
+                crate::tests::unviable_reads(&crate::tests::final_reports_kept(&|report| {
+                    !crate::tests::of_a_root_shard(report)
+                })),
+            ],
+            &[
+                "the root's shards of `Rust mutation testing of the changes` run in no part"
+                    .to_owned(),
+                crate::tests::unviable_reads(&crate::tests::final_reports_kept(&|report| {
+                    !crate::tests::of_a_root_shard(report)
+                })),
+            ]
+        ),
+        "the root's shards in no part, in both checks"
+    );
+    let mut doubled = crate::full_parts();
+    let first = *doubled
+        .iter()
+        .find(|part| matches!(part, crate::Part::Mutation(_)))
+        .expect("a root shard");
+    doubled.extend([first, crate::Part::VisualMutation]);
+    assert_eq!(
+        crate::actions::parts_of_the_full_check(&doubled, &[]),
+        crate::tests::modes_refused(
+            &doubled_problems(
+                "`Rust mutation testing`",
+                "`Rust mutation testing (GPU workspace)` runs in 2 parts"
+            ),
+            &doubled_problems(
+                "`Rust mutation testing of the changes`",
+                "the GPU workspace's piece of `Rust mutation testing of the changes` runs in 2 \
+                 parts: mutation-visual, mutation-visual"
+            ),
+        ),
+        "the first root shard and the visual part each twice, in both checks"
+    );
+}
+
+/// What the parts gate says of a check whose mutation step is `mutation`, when the first
+/// root shard's part and the visual part are each given twice, the GPU piece said as
+/// `gpu`.
+fn doubled_problems(mutation: &str, gpu: &str) -> Vec<String> {
+    let every = crate::parts::final_reports();
+    let roots = every
+        .iter()
+        .filter(|report| crate::tests::of_a_root_shard(report))
+        .count();
+    let read: Vec<String> = every
+        .iter()
+        .take(roots)
+        .chain(every.first())
+        .chain(every.get(roots))
+        .chain(every.iter().skip(roots))
+        .cloned()
+        .collect();
+    vec![
+        "two parts are named mutation-0".to_owned(),
+        "mutation-0: runs a second shard, whose report would replace the first".to_owned(),
+        "two parts are named mutation-visual".to_owned(),
+        format!("shard 0/12 of {mutation} runs in 2 parts: mutation-0, mutation-0"),
+        gpu.to_owned(),
+        "`Fresh visual corpus mutation report` runs in 2 parts".to_owned(),
+        "`Visual corpus kills every mutant of the CPU reference's code that writes image \
+         bytes` runs in 2 parts"
+            .to_owned(),
+        crate::tests::unviable_reads(&read),
+    ]
 }
 
 /// A runner whose files all exist but cannot be read.
@@ -2847,7 +2924,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         Action::UnsafeGate => &["unsafe_gate"],
         Action::LibraryLintsGate => &["library_lints_gate", "no_std_portability_gate"],
         Action::UnviableGate(_)
-        | Action::ShardsUnviableGate(_)
+        | Action::ShardsUnviableGate(..)
         | Action::UnviableOfChangedLines => &["unviable_gate"],
         Action::UnviableReviewsCurrent => &["unviable_reviews_gate"],
         Action::VersionGate => VERSION_GATES,
@@ -2872,7 +2949,7 @@ const fn gates_of(action: &Action) -> &'static [&'static str] {
         | Action::Bless(_)
         | Action::Conformance
         | Action::WgslFuzz(_)
-        | Action::MutationProofRecorded
+        | Action::MutationProofRecorded(_)
         | Action::FreshDirs(_)
         | Action::TreeRecorded => &[],
     }
@@ -3296,7 +3373,7 @@ fn needs_prlimit_on_linux_only_whatever_machine_runs_the_tests() {
 #[test]
 fn stops_each_check_at_whichever_call_fails() {
     // The harness of `stops_each_gate_at_whichever_read_fails`, over each mode's whole check
-    // and each part of the full check: the actions no gate rule runs (the coverage, the
+    // and each part, in each mode: the actions no gate rule runs (the coverage, the
     // mutation steps, the tree's state, the reviews of unviable mutants) refuse a call broken
     // too. Each step is run after the one recording the tree, which the steps reading it
     // need, so that each call is broken where that step makes it, not only in the first step
@@ -3305,12 +3382,18 @@ fn stops_each_check_at_whichever_call_fails() {
     for (label, all) in [CHANGES_MODE, Mode::Full { jobs: FAKE_JOBS }]
         .into_iter()
         .map(|mode| (format!("{mode:?}"), check_steps(mode)))
-        .chain(crate::full_parts().into_iter().map(|part| {
-            (
-                format!("part {}", part.name()),
-                crate::part_steps(part, FAKE_JOBS),
-            )
-        }))
+        .chain(
+            [Mode::Full { jobs: FAKE_JOBS }, CHANGES_MODE]
+                .into_iter()
+                .flat_map(|mode| {
+                    crate::full_parts().into_iter().map(move |part| {
+                        (
+                            format!("part {} ({mode:?})", part.name()),
+                            crate::part_steps(part, mode),
+                        )
+                    })
+                }),
+        )
     {
         let recorded = all
             .iter()
@@ -3320,7 +3403,7 @@ fn stops_each_check_at_whichever_call_fails() {
         let reports: Vec<String> = all
             .iter()
             .filter_map(|step| {
-                if let Action::ShardsUnviableGate(reports) = &step.action {
+                if let Action::ShardsUnviableGate(_, reports) = &step.action {
                     Some(reports.clone())
                 } else {
                     None

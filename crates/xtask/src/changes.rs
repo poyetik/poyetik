@@ -13,6 +13,7 @@ use crate::{
     cli::{Revision, file_at},
     licenses::{license_commands, license_gate, shipped_exceptions_gate},
     math_layer::{cargo_packages, dependencies_of, workspace_dependency, workspace_root},
+    parts::Shard,
     preflight::{CARGO_CONFIG_FILE, RUST_TOOLCHAIN_FILE},
     proof_record::{
         MEASURED_BASE, ProofRecord, filtered_files, hidden, mutation_rule, unshown_files,
@@ -23,8 +24,9 @@ use crate::{
     runner::{CommandFailure, Exit, Failed, Runner},
     rust_source::RustSource,
     steps::{
-        Cmd, Dir, Failure, NativePart, all_of, changes_check_command, changes_list_command,
-        changes_mutants_command, gpu_changes_check_command, safe_message, tested_mutants_command,
+        Changed, Cmd, Dir, Failure, NativePart, all_of, changes_check_command,
+        changes_list_command, changes_mutants_command, changes_shard_command,
+        gpu_changes_check_command, safe_message, workspace_mutants_command,
     },
     supply_chain::PNPM_SETTINGS_FILES,
     supply_chain::PNPM_WORKSPACE,
@@ -1733,17 +1735,27 @@ pub(crate) fn shown_whole(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// base ([`usable_proof`]) then leaves out the crates it still proves ([`proven_crates`]),
 /// each the check would otherwise have tested said: every other crate is mutated exactly as
 /// without it.
+///
+/// `of` says which of those mutants: every one ([`Changed::Every`], the default check run by
+/// hand, the only one that reads a proof record), or a CI part's piece, which reads none and
+/// so mutates every crate the changes reach: one shard of the root's mutants, or a workspace
+/// apart's, in its scope, when the changes reach it (said when they do not).
 pub(crate) fn rust_mutants_of_changes(
     runner: &mut dyn Runner,
     out: &mut dyn Write,
     jobs: NonZeroUsize,
+    of: &Changed,
 ) -> Result<(), Failure> {
     shown_whole(runner)?;
     let (base, against) = mutation_base(runner)?;
     runner
         .write(MEASURED_BASE, &format!("{base}\n"))
         .map_err(|error| Failure::from(format!("cannot write {MEASURED_BASE}: {error}")))?;
-    let proof = usable_proof(runner, out, &base)?;
+    let proof = if *of == Changed::Every {
+        usable_proof(runner, out, &base)?
+    } else {
+        None
+    };
     let new = new_rust_files(runner)?;
     let tracked = changed_since(runner, &base)?;
     let changed: Vec<String> = tracked.iter().chain(&new).cloned().collect();
@@ -1818,19 +1830,78 @@ pub(crate) fn rust_mutants_of_changes(
         everything: matches!(reach, Reach::Everything { .. }),
         proven: &proven,
     };
-    root_mutants(runner, out, jobs, &root_changes, root_scoped)?;
-    for workspace in apart {
-        say(
-            out,
-            &format!(
-                "  {} reached: every mutant of the {}",
-                workspace.dir(),
-                workspace.name()
-            ),
-        )?;
-        apart_mutants(runner, out, workspace, &[])?;
+    mutate_reached(runner, out, jobs, of, (&root_changes, root_scoped), &apart)
+}
+
+/// Runs what `of` asks of the changes ([`rust_mutants_of_changes`]): the root's mutants,
+/// or their shard ([`root_mutants`], given its changes and the crates in scope), then
+/// the mutants of each workspace apart the changes reach (`apart`); or one workspace apart's
+/// alone, said not reached when it is not.
+///
+/// # Errors
+///
+/// Returns why the output cannot be written, or why the mutants fail.
+fn mutate_reached(
+    runner: &mut dyn Runner,
+    out: &mut dyn Write,
+    jobs: NonZeroUsize,
+    of: &Changed,
+    (root_changes, root_scoped): (&RootChanges<'_>, Vec<(RustCrate, MutatedPart)>),
+    apart: &[ApartWorkspace],
+) -> Result<(), Failure> {
+    let (shard, reached): (Option<Shard>, Vec<(ApartWorkspace, &[String])>) = match of {
+        Changed::Every => (
+            None,
+            apart
+                .iter()
+                .map(|workspace| (*workspace, &[][..]))
+                .collect(),
+        ),
+        Changed::RootShard(shard) => (Some(*shard), Vec::new()),
+        Changed::Apart(workspace, scope) => {
+            if !apart.contains(workspace) {
+                return say(
+                    out,
+                    &format!("  no change reaches {}: no mutant to test", workspace.dir()),
+                );
+            }
+            return apart_reached(runner, out, *workspace, scope);
+        }
+    };
+    root_mutants(runner, out, jobs, shard, root_changes, root_scoped)?;
+    for (workspace, scope) in reached {
+        apart_reached(runner, out, workspace, scope)?;
     }
     Ok(())
+}
+
+/// Says that the changes reach the workspace apart `workspace`, and the shard of its mutants
+/// `scope` names (`--shard k/n`), then runs its mutants in `scope` ([`apart_mutants`]).
+///
+/// # Errors
+///
+/// Returns why the output cannot be written, or why its mutants fail.
+fn apart_reached(
+    runner: &mut dyn Runner,
+    out: &mut dyn Write,
+    workspace: ApartWorkspace,
+    scope: &[String],
+) -> Result<(), Failure> {
+    // A shard of its mutants named as cargo-mutants takes it (`--shard k/n`).
+    let shard = scope
+        .iter()
+        .skip_while(|arg| *arg != "--shard")
+        .nth(1)
+        .map_or_else(String::new, |shard| format!("the shard {shard} of "));
+    say(
+        out,
+        &format!(
+            "  {} reached: every mutant of {shard}the {}",
+            workspace.dir(),
+            workspace.name()
+        ),
+    )?;
+    apart_mutants(runner, out, workspace, scope)
 }
 
 /// What [`root_mutants`] mutates: the changes since `base` (the tracked and the new files),
@@ -1846,10 +1917,10 @@ struct RootChanges<'changes> {
     proven: &'changes [RustCrate],
 }
 
-/// The mutants of the root's workspace the changes reach ([`rust_mutants_of_changes`]):
-/// every one when they reach every crate and none is proven, else those of `scoped` (the
-/// crates of the root's workspace in scope), through the diff written to [`CHANGES_DIFF`];
-/// nothing when that diff is empty.
+/// The mutants of the root's workspace the changes reach ([`rust_mutants_of_changes`]), or
+/// their `shard` only: every one when they reach every crate and none is proven, else those
+/// of `scoped` (the crates of the root's workspace in scope), through the diff written to
+/// [`CHANGES_DIFF`]; nothing when that diff is empty.
 ///
 /// # Errors
 ///
@@ -1858,12 +1929,13 @@ fn root_mutants(
     runner: &mut dyn Runner,
     out: &mut dyn Write,
     jobs: NonZeroUsize,
+    shard: Option<Shard>,
     changes: &RootChanges<'_>,
     scoped: Vec<(RustCrate, MutatedPart)>,
 ) -> Result<(), Failure> {
     let root = CargoWorkspace::Root;
     if changes.everything && changes.proven.is_empty() {
-        let every = tested_mutants_command(&["--workspace"], jobs);
+        let every = workspace_mutants_command(jobs, shard);
         return mutants_with_doc_tests(runner, out, &every, root);
     }
     let mut tested: Vec<(RustCrate, Option<String>)> = Vec::new();
@@ -1909,7 +1981,7 @@ fn root_mutants(
     runner
         .write(CHANGES_DIFF, &diff)
         .map_err(|error| Failure::from(format!("cannot write {CHANGES_DIFF}: {error}")))?;
-    mutants_with_doc_tests(runner, out, &changes_mutants_command(jobs), root)
+    mutants_with_doc_tests(runner, out, &changes_shard_command(jobs, shard), root)
 }
 
 /// Runs cargo-mutants on the Rust lines changed since the merge base of `HEAD` with `since`

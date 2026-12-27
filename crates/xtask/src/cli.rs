@@ -13,7 +13,7 @@ use crate::{
     },
     apt::apt_install,
     changes::{native_host, native_parts, rust_test_code, spent_base},
-    commits::{ci_outputs, ci_parts, commit_msg_gate},
+    commits::{CiMode, ci_mode, ci_outputs, ci_parts, commit_msg_gate},
     corpus::corpus_steps,
     light::{light_selection, light_steps},
     parts::{PLATFORM_PARTS, Part, full_parts, part_steps},
@@ -32,7 +32,7 @@ use crate::{
 
 /// Usage of the `xtask` command, in the order of its first line.
 pub const USAGE: &str = "\
-usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <arg>...|apt-install|help>
+usage: cargo xtask <check [--full [--part <part>]|--part <part>|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <arg>...|apt-install|help>
   check [--full]        run every quality check, stopping at the first failure;
                         mutation testing covers the changes. Rust: the changes since
                         the merge base with the upstream, origin/dev, origin/main or
@@ -47,7 +47,12 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         the unviable mutants of every mutation part); --part
                         windows, a platform part, which `list --full --parts` does not
                         give, repeats the tests of the workspaces apart on Windows
-                        (CI's full runs, and the runs that name it)
+                        (CI's full runs, and the runs that name it). With --part
+                        <part> alone, that part of the default check, as CI runs it
+                        for a pull request into the integration branch: each
+                        mutation part its piece of the changes' mutants, every
+                        step whatever fails, and the mutation proof record neither
+                        read nor written
   check --gates         run the preflight and the static gates of either mode only,
                         every one whatever fails, their tool runs included (rustdoc,
                         cargo-deny, the frozen JavaScript install, pnpm audit,
@@ -78,8 +83,9 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         they reach, and the WGSL gate when a shader, the gate's own
                         module or the WGSL tools changed; no mutant tested (the gates
                         only build those of the changed lines, for their unviable
-                        reviews) and no fuzzing, which a pull request's full CI run
-                        proves before main; stopping at the first failure
+                        reviews) and no fuzzing, which a pull request's CI run proves
+                        (every mutant on one into main, those of its changes on one
+                        into the integration branch); stopping at the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with
                         --full --parts, the parts of `check --full`
   mutants <target>      run every mutant of one target: a crate (its name), a Rust file
@@ -113,13 +119,17 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         pushed;
                         each pair is a pushed commit and the remote ref it updates
                         (used by the pre-push hook)
-  ci-parts <arg>...     given <event> <message> <parts>, print the parts a run of the
-                        workflow checks, as the outputs of its first job: every part
-                        for a pull_request, the <parts> given by hand for a
-                        workflow_dispatch (empty: every part), those the CI marker
-                        of <message> asks for on a push; windows, the platform part,
-                        may be named too, last, alone or with others (used by the
-                        workflow)
+  ci-parts <arg>...     given <event> <message> <parts> <base>, print the parts a run
+                        of the workflow checks and its mode, as the outputs of its
+                        first job: every part for a pull_request, the <parts> given
+                        by hand for a workflow_dispatch (empty: every part), those
+                        the CI marker of <message> asks for on a push; windows, the
+                        platform part, may be named too, last, alone or with others;
+                        the default mode for a pull_request whose <base> is the
+                        integration branch, the full mode for one whose <base> is
+                        main, any other <base> refused, and the full mode for a
+                        push or a workflow_dispatch, whose <base> is empty (used by
+                        the workflow)
   apt-install           fill the copy of Ubuntu's archive snapshot at
                         /var/cache/poyetik-apt with what it lacks, install the
                         system packages of CI from it, and prove that each package
@@ -803,8 +813,8 @@ pub(crate) enum Task {
     CheckLight,
     /// The list of the checks: those of `check --full` if `true`.
     List(bool),
-    /// One part of the full check.
-    CheckPart(Part),
+    /// One part of the full check if `true`, else of the default check.
+    CheckPart(Part, bool),
     /// The list of the parts of the full check.
     ListParts,
     /// Every mutant of one target.
@@ -818,9 +828,9 @@ pub(crate) enum Task {
     /// Check what is pushed (each object with the remote ref it updates), then every check:
     /// every mutant if a tag is pushed, since a release requires the full check.
     PrePush(Vec<(String, String)>),
-    /// The parts a run of the workflow checks: its event, the last commit's message and
-    /// the parts given by hand.
-    CiParts(String, String, String),
+    /// The parts a run of the workflow checks and its mode: its event, the last commit's
+    /// message, the parts given by hand and the base branch of its pull request.
+    CiParts(String, String, String, String),
     /// The system packages of CI, from the copy of the snapshot ([`apt_install`]).
     AptInstall,
     /// The usage.
@@ -839,7 +849,7 @@ impl Task {
             | Self::CheckGates
             | Self::CheckNative
             | Self::CheckLight
-            | Self::CheckPart(_)
+            | Self::CheckPart(..)
             | Self::Mutants(_)
             | Self::Bless(_)
             | Self::BlessBenchmarks
@@ -909,6 +919,23 @@ pub(crate) fn task(args: &[OsString], runner: &mut dyn Runner) -> Result<Task, F
     command(&args, runner)
 }
 
+/// The part named `name`: a part the full check lists, or a platform part.
+///
+/// # Errors
+///
+/// Returns that no part has that name.
+fn named_part(name: &str) -> Result<Part, String> {
+    full_parts()
+        .into_iter()
+        .chain(PLATFORM_PARTS)
+        .find(|part| part.name() == name)
+        .ok_or_else(|| {
+            format!(
+                "unknown part \"{name}\": neither a part the full check lists nor a platform part"
+            )
+        })
+}
+
 /// Reads the command of `args`, every argument text: the one reader of xtask's command
 /// line, `mutants --changed <revision>` included, whose revision git resolves
 /// ([`revision`]).
@@ -934,14 +961,10 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
         [command, full, flag, name]
             if command == "check" && full == "--full" && flag == "--part" =>
         {
-            full_parts()
-                .into_iter()
-                .chain(PLATFORM_PARTS)
-                .find(|part| part.name() == *name)
-                .map(Task::CheckPart)
-                .ok_or_else(|| {
-                    format!("unknown part \"{name}\": neither a part the full check lists nor a platform part")
-                })
+            named_part(name).map(|part| Task::CheckPart(part, true))
+        }
+        [command, flag, name] if command == "check" && flag == "--part" => {
+            named_part(name).map(|part| Task::CheckPart(part, false))
         }
         [command, options @ ..] if command == "bless" => {
             if options.iter().any(|option| option == SPENT_OPTION) {
@@ -959,11 +982,16 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
             Err("`apt-install` takes no argument".to_owned())
         }
         [command, file] if command == "commit-msg" => Ok(Task::CommitMsg(file.clone())),
-        [command, event, message, parts] if command == "ci-parts" => {
-            Ok(Task::CiParts(event.clone(), message.clone(), parts.clone()))
-        }
+        [command, event, message, parts, base] if command == "ci-parts" => Ok(Task::CiParts(
+            event.clone(),
+            message.clone(),
+            parts.clone(),
+            base.clone(),
+        )),
         [command, ..] if command == "ci-parts" => Err(
-            "`ci-parts` takes an event, a commit message and the parts given by hand".to_owned(),
+            "`ci-parts` takes an event, a commit message, the parts given by hand and the base \
+             branch of a pull request"
+                .to_owned(),
         ),
         [command, flag] if command == "mutants" && flag == CHANGED_LINES => {
             Err(no_revision(runner))
@@ -992,7 +1020,7 @@ fn command(args: &[String], runner: &mut dyn Runner) -> Result<Task, Failure> {
             Err(format!("`{command}` takes no argument"))
         }
         [command, ..] if command == "check" => Err(
-            "`check` takes `--full` (optionally then `--part <part>`), or one of `--gates`, `--native`, `--light`"
+            "`check` takes `--full`, `--part <part>` or both in that order, or one of `--gates`, `--native`, `--light`"
                 .to_owned(),
         ),
         [command, ..] if command == "list" => {
@@ -1059,9 +1087,12 @@ pub fn cli(
         // the push that follows carries the commits, never the working tree.
         Task::CheckNative => native(runner, out),
         Task::CheckLight => light(runner, out),
-        Task::CheckPart(part) => {
-            run_steps_then(&part_steps(part, jobs), runner, out, OnFailure::RunTheRest)
-        }
+        Task::CheckPart(part, full) => run_steps_then(
+            &part_steps(part, mode(full)),
+            runner,
+            out,
+            OnFailure::RunTheRest,
+        ),
         Task::ListParts => full_parts()
             .into_iter()
             .try_for_each(|part| say(out, &part.name())),
@@ -1080,7 +1111,7 @@ pub fn cli(
                 .iter()
                 .any(|(_, remote)| remote.starts_with("refs/tags/"));
             // A tag is a release, which requires the full check; any other push runs the light
-            // check, whose mutants a pull request's full CI run proves before main.
+            // check, whose mutants a pull request's CI run proves.
             pre_push(runner, &commits).and_then(|()| {
                 if release {
                     let mode = mode(true);
@@ -1094,10 +1125,11 @@ pub fn cli(
             let steps = mutants_steps(&target, jobs);
             run_steps(&steps, runner, out)
         }
-        Task::CiParts(event, message, parts) => ci_parts(&event, &message, &parts)
+        Task::CiParts(event, message, parts, base) => ci_parts(&event, &message, &parts)
+            .and_then(|parts| ci_mode(&event, &base).map(|ci| (parts, ci)))
             .map_err(Failure::from)
-            .and_then(|parts| {
-                ci_outputs(&parts)
+            .and_then(|(parts, ci): (Vec<Part>, CiMode)| {
+                ci_outputs(&parts, ci)
                     .iter()
                     .try_for_each(|line| say(out, line))
             }),

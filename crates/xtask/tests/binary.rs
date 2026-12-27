@@ -12,7 +12,7 @@ mod tests {
     use std::process::{Command, Output, Stdio};
 
     /// The first line of the usage.
-    const USAGE: &str = "usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <arg>...|apt-install|help>\n";
+    const USAGE: &str = "usage: cargo xtask <check [--full [--part <part>]|--part <part>|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <arg>...|apt-install|help>\n";
 
     /// Runs the binary with `args`, its stdout and stderr captured.
     fn xtask(args: &[&str]) -> Output {
@@ -246,21 +246,30 @@ mod tests {
 
     #[test]
     fn prints_the_parts_a_run_of_the_workflow_checks() {
-        let refused = xtask(&["ci-parts", "push", "ci: x\n\n[ci gates coverage]\n", ""]);
+        let refused = xtask(&["ci-parts", "push", "ci: x\n\n[ci gates coverage]\n", "", ""]);
         assert_eq!(refused.status.code(), Some(1_i32), "a marker out of order");
         assert!(refused.stdout.is_empty(), "nothing on stdout");
         assert!(
             text(&refused.stderr).starts_with("error: invalid commit message: [ci] asks CI to run"),
             "one line on stderr"
         );
-        let asked = xtask(&["ci-parts", "push", "ci: x\n\n[ci coverage gates]\n", ""]);
+        let asked = xtask(&["ci-parts", "push", "ci: x\n\n[ci coverage gates]\n", "", ""]);
         assert!(asked.status.success(), "the parts asked for");
         assert_eq!(
             text(&asked.stdout),
-            "parts=[\"coverage\",\"gates\"]\nfull=false\nwindows=false\n",
+            "parts=[\"coverage\",\"gates\"]\nfull=false\nwindows=false\nmode=full\n",
             "as the outputs of the workflow's first job"
         );
         assert!(asked.stderr.is_empty(), "nothing on stderr");
+        let into_dev = xtask(&["ci-parts", "pull_request", "", "", "dev"]);
+        assert!(
+            into_dev.status.success() && into_dev.stderr.is_empty(),
+            "a pull request into the integration branch"
+        );
+        assert!(
+            text(&into_dev.stdout).ends_with("\nfull=true\nwindows=true\nmode=default\n"),
+            "every part, in the default mode"
+        );
     }
 
     #[test]

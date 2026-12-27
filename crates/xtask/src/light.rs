@@ -13,8 +13,9 @@
 //! export), their checks, and their coverage with every source measured or reviewed; and the
 //! WGSL gate when a shader, the gate's own module or the WGSL tools changed. It tests no
 //! mutant, Rust or TypeScript, and runs no Miri, no conformance, no fused build, no GPU time
-//! benchmark and no fuzzing of the WGSL tools: a pull request's full CI run proves them before
-//! `main`. So a green light check proves the changed parts' static checks, builds, tests and
+//! benchmark and no fuzzing of the WGSL tools: a pull request's CI run proves them (every
+//! mutant on a pull request into `main`, those of its changes on one into the integration
+//! branch). So a green light check proves the changed parts' static checks, builds, tests and
 //! coverage, and every unviable mutant of their changed lines in those two workspaces reviewed,
 //! but **no mutant killed**.
 //!

@@ -23,7 +23,7 @@ const MIRI_TIMEOUT_LINE: &str = "    timeout-minutes: ${{ matrix.part == 'miri' 
 /// list of refused forms let pass, and more.
 fn workflow_probes() -> Vec<(&'static str, String)> {
     let sink = "      - name: Start an audio server with a null sink\n        run: |\n          pulseaudio --start --exit-idle-time=-1\n          pactl load-module module-null-sink sink_name=null\n          pactl set-default-sink null\n          pactl get-default-sink | grep --quiet --line-regexp null || { echo \"::error::no audio sink: Firefox cannot play live (the runner has no sound card)\"; exit 1; }\n";
-    let check = "      - name: cargo xtask check --full --part ${{ matrix.part }}\n        run: cargo xtask check --full --part ${{ matrix.part }}\n";
+    let check = "      - name: cargo xtask check --full --part ${{ matrix.part }}\n        if: needs.parts.outputs.mode != 'default'\n        run: cargo xtask check --full --part ${{ matrix.part }}\n";
     let final_check = "      - name: cargo xtask check --full --part final\n";
     vec![
         (
@@ -89,7 +89,7 @@ fn workflow_probes() -> Vec<(&'static str, String)> {
             "the check replaced, its line kept as text",
             quality_with(
                 check,
-                "      - name: cargo xtask check --full --part ${{ matrix.part }}\n        env:\n          NOTE: |\n            run: cargo xtask check --full --part ${{ matrix.part }}\n        run: echo skipped\n",
+                "      - name: cargo xtask check --full --part ${{ matrix.part }}\n        if: needs.parts.outputs.mode != 'default'\n        env:\n          NOTE: |\n            run: cargo xtask check --full --part ${{ matrix.part }}\n        run: echo skipped\n",
             ),
         ),
         (
@@ -111,7 +111,7 @@ fn workflow_probes() -> Vec<(&'static str, String)> {
 /// Workflows that differ from [`QUALITY`] in one way each, with what differs: the pins,
 /// the steps, the end of the file, and the forms of the gate this one replaced.
 fn workflow_more_probes() -> Vec<(&'static str, String)> {
-    let check = "      - name: cargo xtask check --full --part ${{ matrix.part }}\n        run: cargo xtask check --full --part ${{ matrix.part }}\n";
+    let check = "      - name: cargo xtask check --full --part ${{ matrix.part }}\n        if: needs.parts.outputs.mode != 'default'\n        run: cargo xtask check --full --part ${{ matrix.part }}\n";
     vec![
         (
             "a short commit",
@@ -514,6 +514,71 @@ fn derives_the_workflow_s_lists_and_reads_its_node_release() {
 }
 
 #[test]
+fn names_each_check_with_the_mode_it_runs_in() {
+    let text = crate::workflow_text();
+    let names: Vec<&str> = text
+        .iter()
+        .map(String::as_str)
+        .filter(|line| line.starts_with("    name: "))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "    name: The parts to check",
+            "    name: ${{ matrix.part }} (${{ needs.parts.outputs.mode }})",
+            "    name: windows",
+            "    name: final (${{ needs.parts.outputs.mode }})",
+        ],
+        "each job of the check named with its mode, so that a run of the default mode never \
+         reads as a full check"
+    );
+}
+
+#[test]
+fn runs_each_part_in_the_mode_the_first_job_reads() {
+    let text = crate::workflow_text();
+    let [.., default_mode, full_mode] = crate::WORKFLOW_CONDITIONS;
+    assert_eq!(
+        [default_mode, full_mode],
+        [
+            "if: needs.parts.outputs.mode == 'default'",
+            "if: needs.parts.outputs.mode != 'default'",
+        ],
+        "the default mode only when the first job reads it, the full mode on any other value"
+    );
+    assert_eq!(
+        crate::CiMode::Default.name(),
+        "default",
+        "the value the conditions compare"
+    );
+    for part in ["${{ matrix.part }}", "final"] {
+        let steps = [
+            format!("      - name: cargo xtask check --part {part}"),
+            format!("        {default_mode}"),
+            format!("        run: cargo xtask check --part {part}"),
+            format!("      - name: cargo xtask check --full --part {part}"),
+            format!("        {full_mode}"),
+            format!("        run: cargo xtask check --full --part {part}"),
+        ];
+        assert!(
+            text.windows(steps.len()).any(|lines| lines == steps),
+            "{part}: the default mode's step, then the full mode's, each under its condition"
+        );
+    }
+    for line in [
+        "      mode: ${{ steps.parts.outputs.mode }}",
+        "          BASE: ${{ github.base_ref }}",
+        "        run: cargo xtask ci-parts \"$EVENT\" \"$MESSAGE\" \"$PARTS\" \"$BASE\" >> \"$GITHUB_OUTPUT\"",
+    ] {
+        assert!(
+            text.contains(&line.to_owned()),
+            "the first job reads the base branch through the environment and gives the mode: \
+             {line}"
+        );
+    }
+}
+
+#[test]
 fn keeps_a_run_skipped_by_the_ci_condition_from_cancelling_a_check() {
     let [_, condition, ..] = crate::WORKFLOW_CONDITIONS;
     let group = crate::workflow_concurrency()
@@ -721,14 +786,19 @@ fn each_job_checks_the_gpu_driver_exactly_when_one_of_its_parts_requires_it() {
             .iter()
             .any(|line| crate::SOFTWARE_GPU.contains(&line.trim()))
     };
+    let threads = core::num::NonZeroUsize::MIN;
     let requires = |parts: &[crate::Part]| {
         parts.iter().any(|part| {
-            crate::part_steps(*part, core::num::NonZeroUsize::MIN)
-                .iter()
-                .any(|step| {
-                    matches!(&step.action, Action::Preflight(preflight, _)
+            [
+                crate::Mode::Full { jobs: threads },
+                crate::Mode::Changes { jobs: threads },
+            ]
+            .into_iter()
+            .flat_map(|mode| crate::part_steps(*part, mode))
+            .any(|step| {
+                matches!(&step.action, Action::Preflight(preflight, _)
                         if preflight.driver() == crate::GpuDriver::Required)
-                })
+            })
         })
     };
     let jobs = [

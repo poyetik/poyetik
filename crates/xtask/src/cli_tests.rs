@@ -738,7 +738,7 @@ fn ignores_a_closed_reader_but_not_other_output_errors() {
 /// tools ([`GATES_PREFLIGHT_RAN`], the one part the commands' test runs), every other
 /// command's every tool ([`PREFLIGHT_RAN`]).
 const fn preflight_ran(task: &super::Task) -> &'static [&'static str] {
-    if matches!(task, super::Task::CheckPart(_)) {
+    if matches!(task, super::Task::CheckPart(..)) {
         &GATES_PREFLIGHT_RAN
     } else {
         &PREFLIGHT_RAN
@@ -1433,6 +1433,56 @@ fn checks_the_conformance_against_the_spent_record() {
     );
 }
 
+#[test]
+fn says_in_its_usage_that_ci_parts_refuses_a_base_it_does_not_check() {
+    let mut help = Vec::new();
+    assert_eq!(
+        run_cli(
+            &["help".to_owned()],
+            &mut passing(),
+            &mut help,
+            &mut Vec::new()
+        ),
+        0,
+        "help succeeds"
+    );
+    let flat = String::from_utf8(help)
+        .expect("UTF-8")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        flat.contains(
+            "the default mode for a pull_request whose <base> is the integration branch, the \
+             full mode for one whose <base> is main, any other <base> refused, and the full \
+             mode for a push or a workflow_dispatch, whose <base> is empty"
+        ),
+        "the modes as `ci_mode` gives them: {flat}"
+    );
+    let mut refused = Vec::new();
+    assert_eq!(
+        run_cli(
+            &[
+                "ci-parts".to_owned(),
+                "pull_request".to_owned(),
+                String::new(),
+                String::new(),
+                "topic".to_owned(),
+            ],
+            &mut passing(),
+            &mut Vec::new(),
+            &mut refused
+        ),
+        1,
+        "another base refused, as the usage says"
+    );
+    assert_eq!(
+        String::from_utf8(refused).expect("UTF-8"),
+        "error: the workflow checks a pull request into dev or main, not into \"topic\"\n",
+        "said"
+    );
+}
+
 /// Whether a command starts a tool of the checks, written apart from
 /// `Task::starts_tools`: the match names every `Task`, so a command added does not
 /// compile here until it is classed.
@@ -1442,7 +1492,7 @@ const fn starts_tools_by_class(task: &super::Task) -> bool {
         | super::Task::CheckGates
         | super::Task::CheckNative
         | super::Task::CheckLight
-        | super::Task::CheckPart(_)
+        | super::Task::CheckPart(..)
         | super::Task::Mutants(_)
         | super::Task::Bless(_)
         | super::Task::BlessBenchmarks
@@ -1476,6 +1526,8 @@ fn refuses_a_shared_target_to_the_commands_that_start_cargo_mutants_alone() {
         (&["check", "--full"][..], true),
         (&["check", "--full", "--part", "mutation-0"][..], true),
         (&["check", "--full", "--part", "mutation-visual"][..], true),
+        (&["check", "--part", "mutation-0"][..], true),
+        (&["check", "--part", "mutation-wgsl-0"][..], true),
         (&["mutants", "audio-core"][..], true),
         (&["mutants", "crates/xtask/src/lib.rs"][..], true),
         (&["mutants", "--changed", "dsp/block-2"][..], true),
@@ -1594,6 +1646,17 @@ fn sizes_every_mutation_and_stryker_run_the_checks_start_by_what_it_runs() {
             };
             (vec!["check", "--full", "--part", *part], kinds)
         })
+        .chain(
+            PART_NAMES
+                .iter()
+                // The root's shards: the fake's change is in the root's crates, which the
+                // pieces of the workspaces apart do not reach (their own test).
+                .filter(|part| {
+                    part.strip_prefix("mutation-")
+                        .is_some_and(|shard| shard.parse::<usize>().is_ok())
+                })
+                .map(|part| (vec!["check", "--part", *part], &["mutants"][..])),
+        )
         .collect();
     let commands: [(Vec<&str>, &[&str]); 9] = [
         (vec!["check"], &["mutants", "stryker"]),
@@ -1636,13 +1699,14 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
     // A law over the closed set of commands: `starts_tools_by_class` names every `Task`,
     // so a command added does not compile here until it is classed, and the count of the
     // commands met holds every class to a command line of its own.
-    let commands: [&[&str]; 19] = [
+    let commands: [&[&str]; 20] = [
         &["check"],
         &["check", "--gates"],
         &["check", "--native"],
         &["check", "--light"],
         &["check", "--full"],
         &["check", "--full", "--part", "gates"],
+        &["check", "--part", "gates"],
         &["mutants", "audio-core"],
         &["mutants", "crates/xtask/src/lib.rs"],
         &["mutants", "apps/roadmap"],
@@ -1653,7 +1717,7 @@ fn every_command_that_starts_tools_runs_the_preflight_first() {
         &["list"],
         &["list", "--full", "--parts"],
         &["commit-msg", "message.txt"],
-        &["ci-parts", "push", "a", ""],
+        &["ci-parts", "push", "a", "", ""],
         &["apt-install"],
         &["help"],
     ];
@@ -2242,11 +2306,12 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
     }
     // Every mention of a base is one of the two phrases built from the constants: with them
     // taken out, no base is named.
-    // The one other `main`, the branch a pull request reaches, named where it is no base.
+    // The other `main`s, the branch a pull request goes into, named where it is no base.
     let rest = words
         .replace(changes.as_str(), "")
         .replace(integration.as_str(), "")
-        .replace("a pull request's full CI run proves before main;", "");
+        .replace("every mutant on one into main,", "")
+        .replace("the full mode for one whose <base> is main,", "");
     let rest = format!(
         " {} ",
         rest.split(|character: char| !(character.is_alphanumeric() || "/@{}".contains(character)))
@@ -2345,7 +2410,7 @@ fn names_every_platform_part_in_the_usage() {
 }
 
 /// The usage error of `check` with other arguments than it takes.
-const CHECK_USAGE: &str = "`check` takes `--full` (optionally then `--part <part>`), or one of `--gates`, `--native`, `--light`";
+const CHECK_USAGE: &str = "`check` takes `--full`, `--part <part>` or both in that order, or one of `--gates`, `--native`, `--light`";
 
 /// The usage error of `list` with other arguments than it takes.
 const LIST_USAGE: &str = "`list` takes no argument but `--full`, then `--parts`";
@@ -2358,7 +2423,8 @@ fn refuses_usage_errors_in_one_line() {
         (vec!["nope", "x"], "unknown command \"nope\""),
         (vec!["check", "x"], CHECK_USAGE),
         (vec!["check", "--full", "x"], CHECK_USAGE),
-        (vec!["check", "--part", "rust"], CHECK_USAGE),
+        (vec!["check", "--part"], CHECK_USAGE),
+        (vec!["check", "--part", "rust", "--full"], CHECK_USAGE),
         (vec!["check", "--full", "--part"], CHECK_USAGE),
         (vec!["check", "x", "--part", "rust"], CHECK_USAGE),
         (vec!["check", "--full", "x", "rust"], CHECK_USAGE),
@@ -2372,6 +2438,10 @@ fn refuses_usage_errors_in_one_line() {
         (
             vec!["check", "--full", "--part", "tooling/config"],
             "unknown part \"tooling/config\": neither a part the full check lists nor a platform part",
+        ),
+        (
+            vec!["check", "--part", "mutation-12"],
+            "unknown part \"mutation-12\": neither a part the full check lists nor a platform part",
         ),
         (vec!["list", "x"], LIST_USAGE),
         (vec!["list", "--full", "--full"], LIST_USAGE),
@@ -2953,9 +3023,9 @@ fn prints_the_problems_of_merged_gates_before_the_lines_that_say_they_are_listed
 #[test]
 fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
     // The synopsis of `check` in the usage's first line, and the forms it allows, each with
-    // the task it reads: `--part` only after `--full`, `--gates`, `--native` and `--light`
-    // only instead of it.
-    let synopsis = "check [--full [--part <part>]|--gates|--native|--light]";
+    // the task it reads: `--part` alone or after `--full`, `--gates`, `--native` and
+    // `--light` only instead of them.
+    let synopsis = "check [--full [--part <part>]|--part <part>|--gates|--native|--light]";
     assert!(
         USAGE
             .lines()
@@ -2972,11 +3042,19 @@ fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
         (&["check", "--full"], super::Task::Check(true)),
         (
             &["check", "--full", "--part", "rust"],
-            super::Task::CheckPart(rust),
+            super::Task::CheckPart(rust, true),
         ),
         (
             &["check", "--full", "--part", "windows"],
-            super::Task::CheckPart(crate::Part::Windows),
+            super::Task::CheckPart(crate::Part::Windows, true),
+        ),
+        (
+            &["check", "--part", "rust"],
+            super::Task::CheckPart(rust, false),
+        ),
+        (
+            &["check", "--part", "windows"],
+            super::Task::CheckPart(crate::Part::Windows, false),
         ),
         (&["check", "--gates"], super::Task::CheckGates),
         (&["check", "--native"], super::Task::CheckNative),

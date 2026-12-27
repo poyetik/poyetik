@@ -233,19 +233,23 @@ pub const SOFTWARE_GPU: [&str; 1] = [
 
 /// The only conditions the check's workflow may hold, exactly.
 ///
-/// The upload of the reports after a failure; the maintainer's decision that a push runs
-/// the check only when its last commit asks for it with a marker, `[ci]` or `[ci <part>…]`
-/// (pull requests and manual runs always run it), held by the job reading the parts; a
-/// check only of the parts it read, if any; the final part only after every part
-/// (`full`, [`ci_outputs`](crate::commits::ci_outputs)), so that a run of some parts is never a full check; and the
-/// Windows part on a full run or a run naming it (`windows`). Any other
-/// condition, or a variant of these, could skip the check without anyone deciding it.
-pub const WORKFLOW_CONDITIONS: [&str; 5] = [
+/// The upload of the reports after a failure; the maintainer's decision that a push runs the check
+/// only when its last commit asks for it with a marker, `[ci]` or `[ci <part>…]` (pull requests and
+/// manual runs always run it), held by the job reading the parts; a check only of the parts it
+/// read, if any; the final part only after every part (`full`,
+/// [`ci_outputs`](crate::commits::ci_outputs)), so that a run of some parts is never a full check;
+/// the Windows part on a full run or a run naming it (`windows`); and each part's step in the mode
+/// the first job gives (`mode`, [`CiMode`](crate::commits::CiMode)): the default mode's only when
+/// it is exactly `default`, the full mode's on any other value, so that no value runs neither. Any
+/// other condition, or a variant of these, could skip the check without anyone deciding it.
+pub const WORKFLOW_CONDITIONS: [&str; 7] = [
     "if: failure()",
     "if: github.event_name != 'push' || contains(github.event.head_commit.message, '[ci]') || contains(github.event.head_commit.message, '[ci ')",
     "if: needs.parts.outputs.parts != '[]'",
     "if: needs.parts.outputs.full == 'true'",
     "if: needs.parts.outputs.windows == 'true'",
+    "if: needs.parts.outputs.mode == 'default'",
+    "if: needs.parts.outputs.mode != 'default'",
 ];
 
 /// The exact concurrency of the workflow.
@@ -414,6 +418,7 @@ pub(crate) fn parts_job(ci: &str, timeout: u32) -> Vec<String> {
         "      parts: ${{ steps.parts.outputs.parts }}".to_owned(),
         "      full: ${{ steps.parts.outputs.full }}".to_owned(),
         "      windows: ${{ steps.parts.outputs.windows }}".to_owned(),
+        "      mode: ${{ steps.parts.outputs.mode }}".to_owned(),
         "    steps:".to_owned(),
         "      - uses: actions/checkout@".to_owned(),
         "        with:".to_owned(),
@@ -430,9 +435,14 @@ pub(crate) fn parts_job(ci: &str, timeout: u32) -> Vec<String> {
         "          EVENT: ${{ github.event_name }}".to_owned(),
         "          MESSAGE: ${{ github.event.head_commit.message }}".to_owned(),
         "          PARTS: ${{ inputs.parts }}".to_owned(),
-        "        run: cargo xtask ci-parts \"$EVENT\" \"$MESSAGE\" \"$PARTS\" >> \"$GITHUB_OUTPUT\"".to_owned(),
+        "          BASE: ${{ github.base_ref }}".to_owned(),
+        "        run: cargo xtask ci-parts \"$EVENT\" \"$MESSAGE\" \"$PARTS\" \"$BASE\" >> \"$GITHUB_OUTPUT\"".to_owned(),
     ]
 }
+
+/// The mode the first job gives, as a job of the check reads it: in its name, so that a
+/// run of the default mode never reads as a full check.
+const MODE_OUTPUT: &str = "${{ needs.parts.outputs.mode }}";
 
 /// The check's workflow, line by line, without its comments and blank lines: each
 /// line using an action ends with `@`, where the workflow pins a full commit hash
@@ -454,10 +464,14 @@ pub(crate) fn parts_job(ci: &str, timeout: u32) -> Vec<String> {
 /// ([`UNVIABLE_ARTIFACT`]), and, when it failed, every report ([`failure_uploads`]). The
 /// job `final` runs only when every part ran, needs every one, downloads their unviable
 /// mutants below [`SHARD_REPORTS`] and runs the final part, which reviews them together:
-/// so a run of some parts never has a final job, and is never a full check.
+/// so a run of some parts never has a final job, and is never a full check. Every part,
+/// the final one included, runs in the mode the first job gives (`part_runs`): the default
+/// check's for a pull request into the integration branch, the full check's for every
+/// other run ([`ci_mode`](crate::commits::ci_mode)), the base branch of a pull request
+/// passed through the environment too.
 #[must_use]
 pub fn workflow_text() -> Vec<String> {
-    let [failure, ci, some, every, windows] = WORKFLOW_CONDITIONS;
+    let [failure, ci, some, every, windows, default_mode, full_mode] = WORKFLOW_CONDITIONS;
     let [parts_timeout, check_timeout, final_timeout] = JOB_TIMEOUTS;
     let each = "${{ matrix.part }}";
     let mut lines = vec!["name: Quality".to_owned()];
@@ -468,7 +482,7 @@ pub fn workflow_text() -> Vec<String> {
     lines.extend(parts_job(ci, parts_timeout));
     lines.extend([
         "  check:".to_owned(),
-        format!("    name: {each}"),
+        format!("    name: {each} ({MODE_OUTPUT})"),
         "    needs: parts".to_owned(),
         format!("    {some}"),
         format!("    runs-on: {RUNNER}"),
@@ -495,9 +509,8 @@ pub fn workflow_text() -> Vec<String> {
         "        run: |".to_owned(),
     ]);
     lines.extend(SOFTWARE_GPU.map(|line| format!("          {line}")));
+    lines.extend(part_runs(each, [default_mode, full_mode]));
     lines.extend([
-        format!("      - name: cargo xtask check --full --part {each}"),
-        format!("        run: cargo xtask check --full --part {each}"),
         "      - uses: actions/upload-artifact@".to_owned(),
         "        with:".to_owned(),
         format!("          name: {UNVIABLE_ARTIFACT}{each}"),
@@ -519,18 +532,33 @@ pub fn workflow_text() -> Vec<String> {
     );
     lines.extend(["          if-no-files-found: ignore".to_owned()]);
     lines.extend(windows_job(windows));
-    lines.extend(final_job(every, final_timeout));
+    lines.extend(final_job(every, final_timeout, [default_mode, full_mode]));
     lines
 }
 
-/// The final job, held by `every` (a full run), within `timeout` minutes: after the parts, the
-/// gates over every part's reports ([`Part::Final`]), never after the Windows job, which is no
-/// part of the gate yet ([`windows_job`]).
-fn final_job(every: &str, timeout: u32) -> Vec<String> {
+/// The steps that run the part `part` in the mode the first job gives: the default check's
+/// under `default_mode`, then the full check's under `full_mode`, the conditions of
+/// [`WORKFLOW_CONDITIONS`] that tell them apart.
+fn part_runs(part: &str, [default_mode, full_mode]: [&str; 2]) -> Vec<String> {
+    vec![
+        format!("      - name: cargo xtask check --part {part}"),
+        format!("        {default_mode}"),
+        format!("        run: cargo xtask check --part {part}"),
+        format!("      - name: cargo xtask check --full --part {part}"),
+        format!("        {full_mode}"),
+        format!("        run: cargo xtask check --full --part {part}"),
+    ]
+}
+
+/// The final job, held by `every` (every part run), within `timeout` minutes: after the
+/// parts, the gates over every part's reports ([`Part::Final`]), in the mode the first job
+/// gives (`modes`, [`part_runs`]), never after the Windows job, which is no part of the gate
+/// yet ([`windows_job`]).
+fn final_job(every: &str, timeout: u32, modes: [&str; 2]) -> Vec<String> {
     let mut lines = Vec::new();
     lines.extend([
         "  final:".to_owned(),
-        format!("    name: {}", Part::Final.name()),
+        format!("    name: {} ({MODE_OUTPUT})", Part::Final.name()),
         "    needs: [parts, check]".to_owned(),
         format!("    {every}"),
         format!("    runs-on: {RUNNER}"),
@@ -549,16 +577,7 @@ fn final_job(every: &str, timeout: u32) -> Vec<String> {
         format!("          path: {SHARD_REPORTS}"),
     ]);
     lines.extend(split_downloads());
-    lines.extend([
-        format!(
-            "      - name: cargo xtask check --full --part {}",
-            Part::Final.name()
-        ),
-        format!(
-            "        run: cargo xtask check --full --part {}",
-            Part::Final.name()
-        ),
-    ]);
+    lines.extend(part_runs(&Part::Final.name(), modes));
     lines
 }
 

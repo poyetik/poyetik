@@ -7,10 +7,10 @@ use core::num::NonZeroUsize;
 use crate::{
     preflight::Windows,
     steps::{
-        Action, Cmd, Failure, Step, preflighted, roles, verdict, windows_tests,
-        workspace_mutants_command,
+        Action, Changed, Cmd, Failure, Invocation, Step, preflighted, roles, verdict,
+        windows_tests, workspace_mutants_command,
     },
-    workspace::{ApartWorkspace, Extent, Mode, PACKAGES, Package, UNVIABLE_REPORT},
+    workspace::{ApartWorkspace, Mode, PACKAGES, Package, UNVIABLE_REPORT},
 };
 
 /// How many shards the Rust mutation testing of the full check is split into in CI, each a
@@ -102,12 +102,14 @@ pub enum Setup {
     ConformanceExport,
 }
 
-/// A part of the full check: what one CI job runs (`cargo xtask check --full --part
-/// <name>`), in parallel with the others.
+/// A part of the full check: what one CI job runs, in parallel with the others.
 ///
-/// Together the parts run every step of the full check once ([`parts_gate`]); the
-/// preparation steps ([`Setup`]) are repeated in the parts that need them, and every part
-/// starts with the tools and the state of the working tree and ends checking it unchanged.
+/// It runs `cargo xtask check --full --part <name>`; in the default mode, the same slice of the
+/// default check (`cargo xtask check --part <name>`, [`part_steps`]). Together the parts run every
+/// step of the full check once, and every step of the default check once in the default mode
+/// ([`parts_gate`], [`parts_gate_of`]); the preparation steps ([`Setup`]) are repeated in the parts
+/// that need them, and every part starts with the tools and the state of the working tree and ends
+/// checking it unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
     /// Formatting, lints, documentation, tests and portability builds.
@@ -250,7 +252,7 @@ fn artifact_report(part: &str, report: &str) -> String {
 
 /// What the final part reads: the unviable mutants of every shard, in order, then each
 /// workspace apart's, in [`ApartWorkspace::ALL`]'s order.
-fn final_reports() -> Vec<String> {
+pub(crate) fn final_reports() -> Vec<String> {
     let mut reports: Vec<String> = Shard::all()
         .map(|shard| shard_unviable_report(&Part::Mutation(shard).name()))
         .collect();
@@ -315,15 +317,21 @@ pub(crate) enum Role {
     AcrossHalves(Package),
 }
 
-/// The steps of `part` of the full check, in the order of the full check, with `jobs`
+/// The steps of `part` in `mode`: of the full check, or of the default check as CI runs
+/// it for a pull request into the integration branch, in the order of that check, with its
 /// cargo-mutants jobs.
+///
+/// In the default mode, each mutation part runs its piece of the changes' mutants
+/// ([`Changed`]), and the final part keeps no mutation proof record ([`Invocation::CiPart`]):
+/// no part reads or writes one, which only the default check run by hand does.
 ///
 /// Its preflight requires a Vulkan driver only when its steps run code on a GPU
 /// ([`preflighted`]).
 #[must_use]
-pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
+pub fn part_steps(part: Part, mode: Mode) -> Vec<Step> {
+    let (Mode::Changes { jobs } | Mode::Full { jobs }) = mode;
     let needs = part.needs();
-    let steps = roles(Mode::Full { jobs })
+    let steps = roles(mode)
         .into_iter()
         .filter_map(|(role, step)| match (role, part) {
             (Role::Frame, _)
@@ -336,10 +344,15 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
                 windows_tests().contains(&step).then_some(step)
             }
             (Role::Proof(owner), _) => (owner == part).then_some(step),
-            (Role::Sharded, Part::Mutation(shard)) => Some(Step {
-                name: format!("{} (shard {}/{MUTATION_SHARDS})", step.name, shard.index()),
-                action: Action::RustMutants(workspace_mutants_command(jobs, Some(shard))),
-            }),
+            (Role::Sharded, Part::Mutation(shard))
+                if matches!(step.action, Action::RustMutants(_)) =>
+            {
+                Some(Step {
+                    name: format!("{} (shard {}/{MUTATION_SHARDS})", step.name, shard.index()),
+                    action: Action::RustMutants(workspace_mutants_command(jobs, Some(shard))),
+                })
+            }
+            (Role::Sharded, _) => piece(&step, part),
             (Role::ShardedApart, Part::WgslMutation(shard)) => Some(Step {
                 name: format!(
                     "{} (shard {}/{WGSL_MUTATION_SHARDS})",
@@ -351,10 +364,7 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
                     shard_scope(shard.index(), WGSL_MUTATION_SHARDS),
                 ),
             }),
-            (Role::AcrossShards, Part::Final) => Some(Step {
-                name: format!("{} (every shard)", step.name),
-                action: Action::ShardsUnviableGate(final_reports()),
-            }),
+            (Role::AcrossShards, Part::Final) => Some(across_shards(step)),
             (Role::Halved(owner), Part::PackageMutation(package, half)) if owner == package => {
                 halved(&step, package, half)
             }
@@ -366,7 +376,6 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
             }
             (
                 Role::EveryShard
-                | Role::Sharded
                 | Role::ShardedApart
                 | Role::AcrossShards
                 | Role::Halved(_)
@@ -381,6 +390,78 @@ pub fn part_steps(part: Part, jobs: NonZeroUsize) -> Vec<Step> {
         Windows::Refused
     };
     preflighted(steps, windows)
+}
+
+/// The piece `part` runs of `whole`, the default check's mutation of the changes
+/// ([`Changed::Every`]): a shard of the root's mutants for a root shard's part, the GPU
+/// workspace's mutants for [`Part::VisualMutation`], a shard of the WGSL tools' for a WGSL
+/// shard's part, each named after `whole` with its [`piece_label`]; none for another part or
+/// another step.
+fn piece(whole: &Step, part: Part) -> Option<Step> {
+    let Action::RustMutantsOfChanges { jobs, .. } = &whole.action else {
+        return None;
+    };
+    let of = match part {
+        Part::Mutation(shard) => Changed::RootShard(shard),
+        Part::VisualMutation => Changed::Apart(ApartWorkspace::Gpu, Vec::new()),
+        Part::WgslMutation(shard) => Changed::Apart(
+            ApartWorkspace::Wgsl,
+            shard_scope(shard.index(), WGSL_MUTATION_SHARDS),
+        ),
+        Part::Rust
+        | Part::Coverage
+        | Part::Miri
+        | Part::Fuzz
+        | Part::Gates
+        | Part::Package(_)
+        | Part::PackageMutation(..)
+        | Part::Final
+        | Part::Windows => return None,
+    };
+    Some(Step {
+        name: format!("{}{}", whole.name, piece_label(&of)?),
+        action: Action::RustMutantsOfChanges { jobs: *jobs, of },
+    })
+}
+
+/// What the name of a piece of the changes' mutation ends with: its shard of the root's
+/// (` (shard <k>/<n>)`), or its workspace apart's label then its shard, if any; `None` for
+/// every mutant, which is no piece, and for a scope that is no shard ([`apart_shard`]).
+pub(crate) fn piece_label(of: &Changed) -> Option<String> {
+    match of {
+        Changed::Every => None,
+        Changed::RootShard(shard) => Some(format!(" (shard {}/{MUTATION_SHARDS})", shard.index())),
+        Changed::Apart(workspace, scope) if scope.is_empty() => Some(workspace.label().to_owned()),
+        Changed::Apart(workspace, scope) => apart_shard(scope)
+            .map(|(index, count)| format!("{} (shard {index}/{count})", workspace.label())),
+    }
+}
+
+/// The step of the final part for `step`, a step run across the shards: the unviable-mutant
+/// gate over the report of every mutation part ([`final_reports`]), named after it with
+/// ` (every shard)`; the mutation proof record not kept ([`Invocation::CiPart`]); any other
+/// step as it is.
+fn across_shards(step: Step) -> Step {
+    if let Action::UnviableGate(extent) = step.action {
+        return Step {
+            name: format!("{} (every shard)", step.name),
+            action: Action::ShardsUnviableGate(extent, final_reports()),
+        };
+    }
+    Step {
+        action: in_a_part(&step.action),
+        ..step
+    }
+}
+
+/// `action` as a CI part runs it: the mutation proof record not kept
+/// ([`Invocation::CiPart`]); any other action as it is.
+pub(crate) fn in_a_part(action: &Action) -> Action {
+    if matches!(action, Action::MutationProofRecorded(_)) {
+        Action::MutationProofRecorded(Invocation::CiPart)
+    } else {
+        action.clone()
+    }
 }
 
 /// The gate `whole`, of the reports of `package`, run over the reports of its halves
@@ -498,22 +579,27 @@ pub(crate) struct Origins {
     /// Each gate run over the halves of a package: the step of the full check it stands
     /// for, the package, and the reports it reads.
     split: Vec<(usize, Package, Vec<String>)>,
+    /// For each mutation of the changes run in pieces ([`Changed`], the default mode's):
+    /// each piece, and its part.
+    pieces: BTreeMap<usize, Vec<(Changed, String)>>,
 }
 
-/// Whether `step`, a step of a part, is `whole`, a step of the full check: the same step,
-/// but that a preflight requires what its part's own steps need ([`preflighted`]).
+/// Whether `step`, a step of a part, is `whole`, a step of the full check: the same step as
+/// a CI part runs it ([`in_a_part`]), but that a preflight requires what its part's own
+/// steps need ([`preflighted`]).
 pub(crate) fn stands_for(whole: &Step, step: &Step) -> bool {
-    whole == step
-        || (whole.name == step.name
-            && matches!(
+    whole.name == step.name
+        && (in_a_part(&whole.action) == step.action
+            || matches!(
                 (&whole.action, &step.action),
                 (Action::Preflight(..), Action::Preflight(..))
             ))
 }
 
-/// Finds what `step`, a step of `part`, stands for in `full`: its index there, recorded in
-/// `origins`, or a problem.
+/// Finds what `step`, a step of `part`, stands for in `full`, the steps of `check`: its index
+/// there, recorded in `origins`, or a problem.
 pub(crate) fn origin(
+    check: &str,
     full: &[Step],
     part: &str,
     step: &Step,
@@ -602,20 +688,159 @@ pub(crate) fn origin(
         origins.split.push((index, *package, reports.clone()));
         return Some(index);
     }
-    if let Action::ShardsUnviableGate(reports) = &step.action
+    if let Action::ShardsUnviableGate(extent, reports) = &step.action
         && let Some(index) = full.iter().position(|of| {
-            of.action == Action::UnviableGate(Extent::Complete)
+            of.action == Action::UnviableGate(*extent)
                 && step.name == format!("{} (every shard)", of.name)
         })
     {
         origins.across.push(reports.clone());
         return Some(index);
     }
-    problems.push(format!(
-        "{part}: `{}` is no step of the full check",
-        step.name
-    ));
+    if let Some(index) = piece_origin(full, part, step, origins, problems) {
+        return Some(index);
+    }
+    problems.push(format!("{part}: `{}` is no step of the {check}", step.name));
     None
+}
+
+/// Finds the default check's mutation of the changes in `full` that `step`, a step of `part`,
+/// runs a piece of ([`piece_label`]): its index there, the piece recorded in `origins`, a
+/// second root shard of `part` a problem; `None` for any other step.
+fn piece_origin(
+    full: &[Step],
+    part: &str,
+    step: &Step,
+    origins: &mut Origins,
+    problems: &mut Vec<String>,
+) -> Option<usize> {
+    let Action::RustMutantsOfChanges { jobs, of } = &step.action else {
+        return None;
+    };
+    let label = piece_label(of)?;
+    let index = full.iter().position(|whole| {
+        whole.action
+            == Action::RustMutantsOfChanges {
+                jobs: *jobs,
+                of: Changed::Every,
+            }
+            && step.name == format!("{}{label}", whole.name)
+    })?;
+    if matches!(of, Changed::RootShard(_)) {
+        if origins.shard_parts.iter().any(|name| name == part) {
+            problems.push(format!(
+                "{part}: runs a second shard, whose report would replace the first"
+            ));
+        }
+        origins.shard_parts.push(part.to_owned());
+    }
+    origins
+        .pieces
+        .entry(index)
+        .or_default()
+        .push((of.clone(), part.to_owned()));
+    Some(index)
+}
+
+/// Reads the steps of `part`, a part of `check` whose steps are `full`, into `origins`: what
+/// each stands for ([`origin`]), each in the order of `check`, none reading the mutation
+/// proof record; every other step a problem.
+fn read_part(
+    check: &str,
+    full: &[Step],
+    (part, steps): (&str, &[Step]),
+    origins: &mut Origins,
+    problems: &mut Vec<String>,
+) {
+    let mut last = None;
+    for step in steps {
+        if matches!(
+            step.action,
+            Action::RustMutantsOfChanges {
+                of: Changed::Every,
+                ..
+            }
+        ) {
+            problems.push(format!(
+                "{part}: `{}` reads the mutation proof record, which no CI part does",
+                step.name
+            ));
+        }
+        let Some(index) = origin(check, full, part, step, origins, problems) else {
+            continue;
+        };
+        if last.is_some_and(|last| last >= index) {
+            problems.push(format!(
+                "{part}: `{}` runs out of the order of the {check}",
+                step.name
+            ));
+        }
+        last = Some(index);
+    }
+}
+
+/// The problems of `name`, a mutation of the changes of the default check, run in `pieces`
+/// (each piece with its part) and whole in the parts of `whole`: never whole and in pieces;
+/// each shard of the root's mutants in exactly one part; each workspace apart's piece in
+/// exactly one part, or each of its shards in exactly one part.
+fn piece_problems(name: &str, whole: &[String], pieces: &[(Changed, String)]) -> Vec<String> {
+    let mut problems = Vec::new();
+    if !whole.is_empty() {
+        problems.push(format!(
+            "`{name}` runs both whole ({}) and in pieces",
+            whole.join(", ")
+        ));
+    }
+    let roots: Vec<(usize, usize, String)> = pieces
+        .iter()
+        .filter_map(|(of, part)| match of {
+            Changed::RootShard(shard) => Some((shard.index(), MUTATION_SHARDS, part.clone())),
+            Changed::Every | Changed::Apart(..) => None,
+        })
+        .collect();
+    if roots.is_empty() {
+        problems.push(format!("the root's shards of `{name}` run in no part"));
+    } else {
+        problems.extend(shard_problems(name, &[], &roots, ["shard", "shards"]));
+    }
+    for workspace in ApartWorkspace::ALL {
+        let (unsharded, sharded): (Vec<_>, Vec<_>) = pieces
+            .iter()
+            .filter_map(|(of, part)| match of {
+                Changed::Apart(at, scope) if *at == workspace => Some((scope, part.clone())),
+                Changed::Every | Changed::RootShard(_) | Changed::Apart(..) => None,
+            })
+            .partition(|(scope, _)| scope.is_empty());
+        let unsharded: Vec<String> = unsharded.into_iter().map(|(_, part)| part).collect();
+        let sharded: Vec<(usize, usize, String)> = sharded
+            .into_iter()
+            .filter_map(|(scope, part)| {
+                apart_shard(scope).map(|(index, count)| (index, count, part))
+            })
+            .collect();
+        let named = format!("{name}{}", workspace.label());
+        if !sharded.is_empty() {
+            problems.extend(shard_problems(
+                &named,
+                &unsharded,
+                &sharded,
+                ["shard", "shards"],
+            ));
+        } else if unsharded.is_empty() {
+            problems.push(format!(
+                "the {}'s piece of `{name}` runs in no part",
+                workspace.name()
+            ));
+        } else if unsharded.len() > 1 {
+            problems.push(format!(
+                "the {}'s piece of `{name}` runs in {} parts: {}",
+                workspace.name(),
+                unsharded.len(),
+                unsharded.join(", ")
+            ));
+        }
+    }
+    problems
 }
 
 /// The problems of a step of the full check run in pieces, each a `noun` (`nouns` for
@@ -721,6 +946,27 @@ fn unviable_reports(full: &[Step], origins: &Origins) -> Vec<String> {
                     .map(move |part| apart_unviable_report(&part, workspace))
             }),
     );
+    // The default mode's pieces of the workspaces apart, each workspace in order, its
+    // unsharded piece first, then its shards in order.
+    for pieces in origins.pieces.values() {
+        for workspace in ApartWorkspace::ALL {
+            let mut found: Vec<(Option<(usize, usize)>, &String)> = pieces
+                .iter()
+                .filter_map(|(of, part)| match of {
+                    Changed::Apart(at, scope) if *at == workspace => {
+                        Some((apart_shard(scope), part))
+                    }
+                    Changed::Every | Changed::RootShard(_) | Changed::Apart(..) => None,
+                })
+                .collect();
+            found.sort();
+            reports.extend(
+                found
+                    .into_iter()
+                    .map(|(_, part)| apart_unviable_report(part, workspace)),
+            );
+        }
+    }
     reports
 }
 
@@ -772,6 +1018,26 @@ pub fn parts_gate(
     platform: &[(String, Vec<Step>)],
     preparation: &[String],
 ) -> Result<(), Failure> {
+    parts_gate_of("full check", full, parts, platform, preparation)
+}
+
+/// [`parts_gate`] for the parts of `check`, named so in its messages, whose steps are `full`.
+///
+/// `check` is the full check, or the default check, whose mutation of the changes runs in
+/// pieces (`piece`, `piece_problems`), and which no part runs whole, since only by hand
+/// does it read the mutation proof record ([`Changed::Every`]).
+///
+/// # Errors
+///
+/// Returns every problem [`parts_gate`] names, and each part that runs the whole mutation of
+/// the changes.
+pub fn parts_gate_of(
+    check: &str,
+    full: &[Step],
+    parts: &[(String, Vec<Step>)],
+    platform: &[(String, Vec<Step>)],
+    preparation: &[String],
+) -> Result<(), Failure> {
     let mut problems = Vec::new();
     let mut origins = Origins {
         whole: vec![Vec::new(); full.len()],
@@ -782,19 +1048,7 @@ pub fn parts_gate(
         if !names.insert(part) {
             problems.push(format!("two parts are named {part}"));
         }
-        let mut last = None;
-        for step in steps {
-            let Some(index) = origin(full, part, step, &mut origins, &mut problems) else {
-                continue;
-            };
-            if last.is_some_and(|last| last >= index) {
-                problems.push(format!(
-                    "{part}: `{}` runs out of the order of the full check",
-                    step.name
-                ));
-            }
-            last = Some(index);
-        }
+        read_part(check, full, (part, steps), &mut origins, &mut problems);
     }
     for (part, steps) in platform {
         if !names.insert(part) {
@@ -813,7 +1067,11 @@ pub fn parts_gate(
             problems.extend(shard_problems(name, whole, halved, ["half", "halves"]));
             continue;
         }
-        let across = if step.action == Action::UnviableGate(Extent::Complete) {
+        if let Some(pieces) = origins.pieces.get(&index) {
+            problems.extend(piece_problems(name, whole, pieces));
+            continue;
+        }
+        let across = if matches!(step.action, Action::UnviableGate(_)) {
             origins.across.len()
         } else {
             0
@@ -863,23 +1121,30 @@ pub fn parts_gate(
         }
     }
     verdict(
-        "the parts of the full check do not run each of its steps once",
+        &format!("the parts of the {check} do not run each of its steps once"),
         problems,
     )
 }
 
-/// The names of the steps of the full check that more than one part may run: those that
-/// prepare ([`Setup`], and the mutation report emptied by every shard) or frame the others,
-/// never a proof.
+/// The names of the steps of either check that more than one part may run.
+///
+/// Those that prepare ([`Setup`], and the mutation report emptied by every shard) or frame
+/// the others, never a proof, the full check's first.
 #[must_use]
 pub fn preparation_steps() -> Vec<String> {
-    roles(Mode::Full {
-        jobs: NonZeroUsize::MIN,
-    })
-    .into_iter()
-    .filter(|(role, _)| matches!(role, Role::Frame | Role::Setup(_) | Role::EveryShard))
-    .map(|(_, step)| step.name)
-    .collect()
+    let jobs = NonZeroUsize::MIN;
+    let mut names: Vec<String> = Vec::new();
+    for (role, step) in roles(Mode::Full { jobs })
+        .into_iter()
+        .chain(roles(Mode::Changes { jobs }))
+    {
+        if matches!(role, Role::Frame | Role::Setup(_) | Role::EveryShard)
+            && !names.contains(&step.name)
+        {
+            names.push(step.name);
+        }
+    }
+    names
 }
 
 #[cfg(test)]

@@ -2781,6 +2781,49 @@ fn over_halves(gate: &str, package: crate::Package, reports: &[String]) -> Strin
     )
 }
 
+/// The line of the record of the mutation proof, as `invocation` keeps it or not.
+fn proof_line(invocation: crate::Invocation) -> String {
+    match invocation {
+        crate::Invocation::ByHand => "mutation proof recorded".to_owned(),
+        crate::Invocation::CiPart => "mutation proof not recorded, a CI part".to_owned(),
+    }
+}
+
+/// The line of the unviable-mutant gate over `reports`, after a run of `extent`: a partial
+/// one's said.
+fn shards_line(extent: crate::Extent, reports: &[String]) -> String {
+    let partial = if extent == crate::Extent::Partial {
+        " (Partial)"
+    } else {
+        ""
+    };
+    format!("unviable gate{partial} over {}", reports.join(" "))
+}
+
+/// The line of a mutation of the changes in `jobs` jobs, `of` them: every mutant, a shard of
+/// the root's, or a workspace apart's, named, then its scope.
+fn changes_line(jobs: NonZeroUsize, of: &crate::Changed) -> String {
+    let piece = match of {
+        crate::Changed::Every => String::new(),
+        crate::Changed::RootShard(shard) => format!(
+            ", shard {}/{} of the root's",
+            shard.index(),
+            crate::MUTATION_SHARDS
+        ),
+        crate::Changed::Apart(workspace, scope) => {
+            let named = match workspace {
+                crate::ApartWorkspace::Gpu => "gpu",
+                crate::ApartWorkspace::Wgsl => "wgsl",
+            };
+            let words: Vec<&str> = core::iter::once(named)
+                .chain(scope.iter().map(String::as_str))
+                .collect();
+            format!(", {}", words.join(" "))
+        }
+    };
+    format!("rust mutants of the changes ({jobs} jobs){piece}")
+}
+
 /// The line of a run of the mutants of `workspace`, in `scope`: the workspace named, then the
 /// command.
 fn apart_mutants_line(workspace: crate::ApartWorkspace, scope: &[String]) -> String {
@@ -2830,9 +2873,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::ApartMutants(workspace, scope) => apart_mutants_line(*workspace, scope),
             Action::WgslGate => "wgsl gate".to_owned(),
             Action::WgslCopiesGate => "wgsl copies gate".to_owned(),
-            Action::RustMutantsOfChanges { jobs } => {
-                format!("rust mutants of the changes ({jobs} jobs)")
-            }
+            Action::RustMutantsOfChanges { jobs, of } => changes_line(*jobs, of),
             Action::CorpusMutants(mode) => format!("corpus mutants ({mode:?})"),
             Action::RustMutantsOfChangedLines { jobs, since } => {
                 format!(
@@ -2841,7 +2882,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
                 )
             }
             Action::UnviableGate(extent) => format!("unviable gate ({extent:?})"),
-            Action::MutationProofRecorded => "mutation proof recorded".to_owned(),
+            Action::MutationProofRecorded(invocation) => proof_line(*invocation),
             Action::Bless(options) => format!("bless {}", super::bless_command(options).line()),
             Action::Conformance => format!("conformance {}", super::conformance_command().line()),
             // A fuzzing step shows its command without the seeds, which it lists when it runs.
@@ -2912,9 +2953,7 @@ pub(crate) fn command_lines(steps: &[Step]) -> Vec<String> {
             Action::WorkflowGate => "workflow gate".to_owned(),
             Action::PartsGate => "parts gate".to_owned(),
             Action::CorpusSourcesGate => "corpus sources gate".to_owned(),
-            Action::ShardsUnviableGate(reports) => {
-                format!("unviable gate over {}", reports.join(" "))
-            }
+            Action::ShardsUnviableGate(extent, reports) => shards_line(*extent, reports),
             Action::TreeRecorded => "tree recorded".to_owned(),
             Action::TreeUnchanged => "tree unchanged".to_owned(),
         })
@@ -3342,6 +3381,66 @@ pub(crate) fn parts_refused(problems: &[&str]) -> Result<(), Failure> {
             .map(|problem| (*problem).to_owned())
             .collect::<Vec<_>>(),
     )
+}
+
+/// The refusal of the parts gate's step when the parts miss `problems` in both checks, the
+/// full one's and the default one's, each listed.
+pub(crate) fn both_parts_refused(problems: &[&str]) -> Result<(), Failure> {
+    let problems: Vec<String> = problems
+        .iter()
+        .map(|problem| (*problem).to_owned())
+        .collect();
+    crate::steps::all_of([
+        found(
+            "the parts of the full check do not run each of its steps once",
+            &problems,
+        ),
+        found(
+            "the parts of the default check do not run each of its steps once",
+            &problems,
+        ),
+    ])
+}
+
+/// The refusal of the parts gate's step when the parts miss `full` in the full check and
+/// `default` in the default check, each listed.
+pub(crate) fn modes_refused(full: &[String], default: &[String]) -> Result<(), Failure> {
+    crate::steps::all_of([
+        found(
+            "the parts of the full check do not run each of its steps once",
+            full,
+        ),
+        found(
+            "the parts of the default check do not run each of its steps once",
+            default,
+        ),
+    ])
+}
+
+/// What the parts gate says when the parts that find unviable mutants report `read`, in
+/// their order, instead of every report the final part reads.
+pub(crate) fn unviable_reads(read: &[String]) -> String {
+    format!(
+        "the unviable-mutant gate over the shards reads {}, not the reports of the parts that \
+         find unviable mutants: {}",
+        crate::parts::final_reports().join(" "),
+        read.join(" ")
+    )
+}
+
+/// The reports the final part reads that `kept` keeps, in its order.
+pub(crate) fn final_reports_kept(kept: &dyn Fn(&str) -> bool) -> Vec<String> {
+    crate::parts::final_reports()
+        .into_iter()
+        .filter(|report| kept(report))
+        .collect()
+}
+
+/// Whether `report` is the unviable report of a root shard's part (`mutation-<n>`).
+pub(crate) fn of_a_root_shard(report: &str) -> bool {
+    report
+        .split_once("/unviable-mutation-")
+        .is_some_and(|(_, rest)| rest.starts_with(|first: char| first.is_ascii_digit()))
 }
 
 /// A commit, a tree and a base of the proof record tests: full object names.

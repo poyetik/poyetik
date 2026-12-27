@@ -10,7 +10,7 @@ use crate::{
     coverage::{TreeState, tree_state},
     preflight::{RUST_TOOLCHAIN_FILE, toolchain_channel},
     runner::Runner,
-    steps::{Cmd, Dir, Failure, add_untracked, remedied, safe_message},
+    steps::{Cmd, Dir, Failure, Invocation, add_untracked, remedied, safe_message},
     workspace::UNVIABLE_REVIEWED,
 };
 
@@ -871,10 +871,16 @@ pub(crate) fn proof_to_record(
     })))
 }
 
+/// Why a CI part records no proof ([`record_mutation_proof`]).
+pub(crate) const CI_PART_UNRECORDED: &str = "a CI part keeps no mutation proof record";
+
 /// Records the proof of the Rust mutation step of the default check that just passed
 /// ([`Action::MutationProofRecorded`](crate::steps::Action::MutationProofRecorded)), for the next default check against the same base
 /// ([`ProofRecord`]), when [`proof_to_record`] gives one, so that the commit recorded is
 /// exactly the state the mutants were killed in.
+///
+/// A CI part keeps none ([`Invocation::CiPart`]): it says so ([`CI_PART_UNRECORDED`]) and
+/// succeeds, reading nothing, so that only the default check run by hand writes a record.
 ///
 /// The record is optional: when the tree cannot be recorded, or the environment refuses
 /// (the tree, the base measured or the tools cannot be read, git's common directory cannot
@@ -889,9 +895,13 @@ pub(crate) fn record_mutation_proof(
     runner: &mut dyn Runner,
     out: &mut dyn Write,
     recorded: Option<&TreeState>,
+    invocation: Invocation,
 ) -> Result<(), Failure> {
     // A reason quotes paths, which may hold any character: said escaped and bounded.
     let not_recorded = |reason: &str| safe_message(&format!("  not recorded: {reason}"));
+    if invocation == Invocation::CiPart {
+        return say(out, &not_recorded(CI_PART_UNRECORDED));
+    }
     let record = match proof_to_record(runner, recorded) {
         Ok(Recordable::Record(record)) => record,
         Ok(Recordable::Not(reason)) => return say(out, &not_recorded(&reason)),
