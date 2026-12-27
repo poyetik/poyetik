@@ -397,6 +397,20 @@ fn refuses_bytes_past_the_last_field() {
         );
     }
     assert_eq!(Nothing::read(&[0]), Err(StateError::Trailing { extra: 1 }));
+    // A refused field before the bytes past the last one: the field, met first (finding L1
+    // of the light review of the fixes of block 8 part 1).
+    let mut bytes = every_bytes();
+    if let Some(on) = bytes.get_mut(12) {
+        *on = 2;
+    }
+    bytes.push(0);
+    assert_eq!(
+        Every::read(&bytes),
+        Err(StateError::OutOfRange {
+            field: "on",
+            value: 2
+        })
+    );
 }
 
 #[test]
@@ -427,6 +441,49 @@ fn leaves_the_buffer_untouched_when_a_later_field_is_refused() {
         })
     );
     assert_eq!(out, vec![0x5A; EVERY_BYTES]);
+}
+
+/// [`every`] with one flushed field holding a value its kind refuses, and that refusal: a
+/// subnormal and a non-finite value in each width.
+fn refused_values() -> [(Every, StateError); 4] {
+    let mut phase_subnormal = every();
+    phase_subnormal.phase = Binary64::from_bits(1);
+    let mut phase_infinite = every();
+    phase_infinite.phase = Binary64::from_bits(0x7FF0_0000_0000_0000);
+    let mut memory_subnormal = every();
+    memory_subnormal.memory = Binary32::from_bits(0x8000_0001);
+    let mut memory_infinite = every();
+    memory_infinite.memory = Binary32::from_bits(0xFF80_0000);
+    [
+        (
+            phase_subnormal,
+            StateError::Subnormal {
+                field: "phase",
+                bits: super::FloatBits::Binary64(1),
+            },
+        ),
+        (
+            phase_infinite,
+            StateError::NonFinite {
+                field: "phase",
+                bits: super::FloatBits::Binary64(0x7FF0_0000_0000_0000),
+            },
+        ),
+        (
+            memory_subnormal,
+            StateError::Subnormal {
+                field: "memory",
+                bits: super::FloatBits::Binary32(0x8000_0001),
+            },
+        ),
+        (
+            memory_infinite,
+            StateError::NonFinite {
+                field: "memory",
+                bits: super::FloatBits::Binary32(0xFF80_0000),
+            },
+        ),
+    ]
 }
 
 #[test]
@@ -1803,7 +1860,8 @@ const EVERY_DRAWS: [(&str, Draw); 10] = [
 
 /// Whether [`Every`] reads `draws` seeded records as their fields' draws say (the first
 /// refused field's error, or the state, written back to the same bytes), a record cut short
-/// as truncated in the field it ends in and one with a byte more as trailing; with the count
+/// as truncated in the field it ends in and one with a byte more as trailing, a refused one
+/// by its refusal however it is lengthened or cut past its refused field; with the count
 /// of each field's refusals, `flags` letting the flag's draw refuse.
 fn reads_every_mixture(draws: u32, flags: bool) -> (bool, [u32; 10]) {
     let mut generator = crate::tests::splitmix::Draws::new();
@@ -1836,6 +1894,14 @@ fn reads_every_mixture(draws: u32, flags: bool) -> (bool, [u32; 10]) {
             }
         }
         let cut = usize::try_from(generator.next() % 48).unwrap_or(0);
+        if let Some((index, error)) = first {
+            let mut longer = bytes.clone();
+            longer.push(0xA5);
+            kept &= Every::read(&longer) == Err(error);
+            if ends.get(index).is_some_and(|&(end, _)| cut >= end) {
+                kept &= Every::read(bytes.get(..cut).unwrap_or_default()) == Err(error);
+            }
+        }
         if first.is_none() {
             let field = ends
                 .iter()
@@ -1942,36 +2008,33 @@ fn writes_a_state_by_its_fields_first_and_a_record_by_its_size_first() {
     // A refused field into a buffer of the wrong size: a state names the field, since its
     // writer sums the encoded fields' lengths, and a record names the size, which its header
     // and its state's declared size give before any field is encoded; both leave the buffer
-    // as it was (finding C24 of the deep review of block 8 part 1).
-    let mut refused = every();
-    refused.memory = Binary32::from_bits(1);
-    for len in [
-        0,
-        EVERY_BYTES.saturating_sub(1),
-        EVERY_BYTES.saturating_add(1),
-    ] {
-        let (result, out) = written(&refused, len);
-        assert_eq!(
-            result,
-            Err(StateError::Subnormal {
-                field: "memory",
-                bits: super::FloatBits::Binary32(1)
-            }),
-            "{len}"
-        );
-        assert_eq!(out, vec![0x5A; len]);
+    // as it was (finding C24 of the deep review of block 8 part 1), for a subnormal and a
+    // non-finite value in each width (finding L1 of the light review of its fixes).
+    for (refused, error) in refused_values() {
+        for len in [
+            0,
+            EVERY_BYTES.saturating_sub(1),
+            EVERY_BYTES,
+            EVERY_BYTES.saturating_add(1),
+        ] {
+            let (result, out) = written(&refused, len);
+            assert_eq!(result, Err(error), "{len}");
+            assert_eq!(out, vec![0x5A; len]);
+        }
     }
-    for len in [0_usize, 85, 87] {
-        let mut out = vec![0x5A; len];
-        assert_eq!(
-            write_box_record(&refused, &built_in(), &mut out),
-            Err(StateError::OtherSize {
-                given: u64::try_from(len).unwrap_or(u64::MAX),
-                exact: 86
-            }),
-            "{len}"
-        );
-        assert_eq!(out, vec![0x5A; len]);
+    for (refused, _) in refused_values() {
+        for len in [0_usize, 85, 87] {
+            let mut out = vec![0x5A; len];
+            assert_eq!(
+                write_box_record(&refused, &built_in(), &mut out),
+                Err(StateError::OtherSize {
+                    given: u64::try_from(len).unwrap_or(u64::MAX),
+                    exact: 86
+                }),
+                "{len}"
+            );
+            assert_eq!(out, vec![0x5A; len]);
+        }
     }
 }
 
@@ -2008,6 +2071,12 @@ fn refuses_through_a_record_every_refusal_of_its_state() {
                 read_box_record::<Every>(&record, &built_in()),
                 Err(refusal),
                 "{name}"
+            );
+            record.push(0xA5);
+            assert_eq!(
+                read_box_record::<Every>(&record, &built_in()),
+                Err(refusal),
+                "{name}, a byte longer"
             );
             refusals = refusals.saturating_add(1);
         }
@@ -2056,12 +2125,16 @@ fn refuses_a_state_outside_its_domain_after_its_kinds_both_ways() {
         count: 10,
         level: Binary64::new(0.5),
     };
+    for len in [0, 11, 12, 13, 24] {
+        let (result, out) = written(&outside, len);
+        assert_eq!(
+            result,
+            Err(StateError::OutOfDomain { field: "count" }),
+            "{len} bytes"
+        );
+        assert_eq!(out, vec![0x5A; len], "{len} bytes");
+    }
     let mut out = [0x5A_u8; 12];
-    assert_eq!(
-        outside.write(&mut out),
-        Err(StateError::OutOfDomain { field: "count" })
-    );
-    assert_eq!(out, [0x5A_u8; 12]);
     let both = Bounded {
         count: 10,
         level: Binary64::from_bits(1),
