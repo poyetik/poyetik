@@ -470,6 +470,56 @@ fn reads_the_macros_a_library_crate_exports_from_any_of_its_sources() {
     );
 }
 
+/// The exported names gate over the empty roots and one more source of audio-core, `text`.
+fn names_with_source(text: &str) -> Result<(), Failure> {
+    let mut sources = roots("", "");
+    sources.push((
+        "crates/audio-core/src/object.rs".to_owned(),
+        text.to_owned(),
+    ));
+    exported_names_gate(&parsed(&sources), &crate::SHARED_NAMES_REVIEWED)
+}
+
+/// The refusal of a `#[macro_export]` at line 1 of audio-core's `object.rs` whose macro's
+/// name is not read.
+const MACRO_UNREAD: &str = "crates/audio-core/src/object.rs:1: a `#[macro_export]` not \
+                            followed by `macro_rules! name`, whose exported name is not read";
+
+#[test]
+fn refuses_an_unsafe_before_neither_a_function_nor_a_trait() {
+    // `unsafe` before a word that neither qualifies a function nor is `trait` opens no item
+    // the gate reads: refused, never the word two tokens on read as the name.
+    assert_eq!(
+        names("pub unsafe impl Marker {}", ""),
+        names_refused(&[
+            "crates/audio-core/src/lib.rs:1: a `pub` whose exported name is not read: export \
+             by a named item, `pub use` or `pub extern crate`"
+        ]),
+        "an `unsafe impl`"
+    );
+}
+
+#[test]
+fn refuses_a_hash_after_macro_export_that_opens_no_attribute() {
+    // A `#` that opens no attribute ends the attributes after `#[macro_export]`: the macro
+    // after it is not taken as the exported one.
+    assert_eq!(
+        names_with_source("#[macro_export]\n# x\nmacro_rules! param { () => {}; }"),
+        names_refused(&[MACRO_UNREAD]),
+        "a `#` before no `[`"
+    );
+}
+
+#[test]
+fn refuses_macro_rules_without_a_name_after_macro_export() {
+    // `macro_rules!` followed by anything but an identifier names no macro.
+    assert_eq!(
+        names_with_source("#[macro_export]\nmacro_rules! (x) { () => {}; }"),
+        names_refused(&[MACRO_UNREAD]),
+        "a group where the name goes"
+    );
+}
+
 #[test]
 fn accepts_names_one_crate_exports() {
     for (core, host, what) in [
