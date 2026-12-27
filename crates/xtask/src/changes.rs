@@ -1022,6 +1022,20 @@ pub(crate) fn new_rust_files(runner: &mut dyn Runner) -> Result<Vec<String>, Fai
 ///
 /// Returns why git cannot list them.
 pub(crate) fn untracked_read(runner: &mut dyn Runner) -> Result<Vec<String>, Failure> {
+    untracked_read_within(runner, LISTING_BYTES)
+}
+
+/// [`untracked_read`] with its listings in batches of commands of at most `limit` bytes
+/// ([`listing_batches`]): [`LISTING_BYTES`] for the checks, a smaller bound for a test that
+/// needs two batches matching one path whatever paths the checks read.
+///
+/// # Errors
+///
+/// Returns why git cannot list them.
+pub(crate) fn untracked_read_within(
+    runner: &mut dyn Runner,
+    limit: usize,
+) -> Result<Vec<String>, Failure> {
     let mut data: Vec<&str> = Vec::new();
     for root in RUST_CRATES.iter().flat_map(|krate| krate.test_data) {
         if !data.contains(root) {
@@ -1034,7 +1048,7 @@ pub(crate) fn untracked_read(runner: &mut dyn Runner) -> Result<Vec<String>, Fai
         (code_sources(), "list the untracked code"),
         (data, "list the untracked test data and settings"),
     ] {
-        for batch in listing_batches(&paths) {
+        for batch in listing_batches(&paths, limit) {
             let found = git_output(
                 runner,
                 &[&UNTRACKED_LISTING[..], &["--"], &batch].concat(),
@@ -1060,9 +1074,9 @@ pub(crate) fn untracked_read(runner: &mut dyn Runner) -> Result<Vec<String>, Fai
 pub(crate) const LISTING_BYTES: usize = crate::MAX_MESSAGE_CHARS / 2;
 
 /// `paths` in batches, in their order, each listed by one command of [`UNTRACKED_LISTING`]
-/// of at most [`LISTING_BYTES`] bytes, as `git` and its arguments are written separated by
-/// spaces; a path too long for any batch is listed alone.
-pub(crate) fn listing_batches<'path>(paths: &[&'path str]) -> Vec<Vec<&'path str>> {
+/// of at most `limit` bytes ([`LISTING_BYTES`] for the checks), as `git` and its arguments
+/// are written separated by spaces; a path too long for any batch is listed alone.
+pub(crate) fn listing_batches<'path>(paths: &[&'path str], limit: usize) -> Vec<Vec<&'path str>> {
     let opening = UNTRACKED_LISTING
         .iter()
         .chain(&["--"])
@@ -1074,7 +1088,7 @@ pub(crate) fn listing_batches<'path>(paths: &[&'path str]) -> Vec<Vec<&'path str
     for &path in paths {
         let added = bytes.saturating_add(1).saturating_add(path.len());
         match batches.last_mut() {
-            Some(batch) if added <= LISTING_BYTES => {
+            Some(batch) if added <= limit => {
                 batch.push(path);
                 bytes = added;
             }

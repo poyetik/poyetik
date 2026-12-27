@@ -5136,28 +5136,28 @@ fn lists_the_untracked_files_in_batches_under_half_a_message() {
     let filling = "f".repeat(room);
     let tail = "x".repeat(room - 2);
     assert_eq!(
-        listing_batches(&[]),
+        listing_batches(&[], LISTING_BYTES),
         Vec::<Vec<&str>>::new(),
         "nothing, no command"
     );
     assert_eq!(
-        listing_batches(&[filling.as_str()]),
+        listing_batches(&[filling.as_str()], LISTING_BYTES),
         vec![vec![filling.as_str()]],
         "a batch exactly at the limit"
     );
     assert_eq!(
-        listing_batches(&["a", tail.as_str()]),
+        listing_batches(&["a", tail.as_str()], LISTING_BYTES),
         vec![vec!["a", tail.as_str()]],
         "two paths filling it exactly: `a`, a space, and the rest"
     );
     assert_eq!(
-        listing_batches(&["ab", tail.as_str()]),
+        listing_batches(&["ab", tail.as_str()], LISTING_BYTES),
         vec![vec!["ab"], vec![tail.as_str()]],
         "one byte over: the next batch"
     );
     let long = "l".repeat(LISTING_BYTES);
     assert_eq!(
-        listing_batches(&["a", long.as_str(), "b"]),
+        listing_batches(&["a", long.as_str(), "b"], LISTING_BYTES),
         vec![vec!["a"], vec![long.as_str()], vec!["b"]],
         "a path too long for any batch, alone, the order kept"
     );
@@ -5176,9 +5176,46 @@ fn lists_the_untracked_files_in_batches_under_half_a_message() {
         "the paths' characters and bytes"
     );
     assert_eq!(
-        listing_batches(&[first.as_str(), second.as_str()]),
+        listing_batches(&[first.as_str(), second.as_str()], LISTING_BYTES),
         vec![vec![first.as_str()], vec![second.as_str()]],
         "split by bytes, not characters"
+    );
+}
+
+#[test]
+fn lists_once_a_path_two_batches_match() {
+    // A file under two directories the checks read, `conformance/visual/` and `conformance/`,
+    // is listed once however the batches fall: with a bound of 0 bytes every path is a batch
+    // of its own, so two listings match it, whatever paths the checks read and however many.
+    let (deeper, wider) = ("conformance/visual/", "conformance/");
+    let read: Vec<&str> = crate::RUST_CRATES
+        .iter()
+        .flat_map(|krate| krate.test_data)
+        .copied()
+        .collect();
+    assert_eq!(
+        (read.contains(&deeper), read.contains(&wider)),
+        (true, true),
+        "both directories are test data the checks read"
+    );
+    assert_eq!(
+        crate::changes::listing_batches(&[deeper, wider], 0),
+        vec![vec![deeper], vec![wider]],
+        "the two directories in two batches"
+    );
+    let dir = scratch("listed-once");
+    std::fs::write(dir.join("Cargo.toml"), "[package]\n").expect("a file");
+    let _init = hermetic_git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    let _add = hermetic_git(&dir, &["add", "Cargo.toml"]);
+    let _commit = hermetic_git(&dir, &["commit", "--quiet", "-m", "first"]);
+    let file = "conformance/visual/cases/wip.json";
+    std::fs::create_dir_all(dir.join("conformance/visual/cases")).expect("a directory");
+    std::fs::write(dir.join(file), "x\n").expect("untracked test data");
+    let mut runner = system(dir.path());
+    assert_eq!(
+        crate::changes::untracked_read_within(&mut runner, 0).map_err(|failure| failure.summary),
+        Ok(vec![file.to_owned()]),
+        "listed once, though two listings match it"
     );
 }
 
