@@ -2177,3 +2177,48 @@ fn refuses_a_state_outside_its_domain_after_its_kinds_both_ways() {
     assert_eq!(inside.write(&mut written), Ok(()));
     assert_eq!(Bounded::read(&written), Ok(inside));
 }
+
+/// [`built_in`]'s record of a [`Bounded`] holding `count` and a level of 0.5, written by hand:
+/// [`built_in_bytes`]'s header with [`Bounded`]'s state version, 1, and size, 12.
+fn bounded_record(count: u32) -> Vec<u8> {
+    let mut bytes = vec![0x01, 0x00, 0x00];
+    bytes.extend([0x06, 0x00, 0x00, 0x00]);
+    bytes.extend(*b"every~");
+    bytes.extend([0x07, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x20]);
+    bytes.extend(mode_bytes());
+    bytes.extend([0x44, 0xAC, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00]);
+    bytes.extend(count.to_le_bytes());
+    bytes.extend([0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE0, 0x3F]);
+    bytes
+}
+
+#[test]
+fn refuses_a_state_outside_its_domain_through_a_record_both_ways() {
+    // The domain's refusal through each wrapper, as by the state alone, a refused write
+    // leaving its buffer as it was, and the edge inside written and read as its bytes
+    // (finding L2 of the light review of the fixes of block 8 part 1).
+    assert_eq!(
+        read_box_record::<Bounded>(&bounded_record(10), &built_in()),
+        Err(StateError::OutOfDomain { field: "count" })
+    );
+    let outside = Bounded {
+        count: 10,
+        level: Binary64::new(0.5),
+    };
+    let mut out = vec![0x5A; 50];
+    assert_eq!(
+        write_box_record(&outside, &built_in(), &mut out),
+        Err(StateError::OutOfDomain { field: "count" })
+    );
+    assert_eq!(out, vec![0x5A; 50]);
+    let inside = Bounded {
+        count: 9,
+        level: Binary64::new(0.5),
+    };
+    assert_eq!(write_box_record(&inside, &built_in(), &mut out), Ok(()));
+    assert_eq!(out, bounded_record(9));
+    assert_eq!(
+        read_box_record::<Bounded>(&bounded_record(9), &built_in()),
+        Ok(inside)
+    );
+}
