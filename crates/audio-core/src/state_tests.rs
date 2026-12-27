@@ -386,14 +386,12 @@ fn refuses_bytes_that_end_inside_each_field_naming_it() {
 
 #[test]
 fn refuses_bytes_past_the_last_field() {
-    for extra in [1, 2, 8] {
+    for (extra, count) in [(1, 1_u64), (2, 2), (8, 8)] {
         let mut bytes = every_bytes();
         bytes.extend(core::iter::repeat_n(0, extra));
         assert_eq!(
             Every::read(&bytes),
-            Err(StateError::Trailing {
-                extra: u64::try_from(extra).unwrap_or(0)
-            })
+            Err(StateError::Trailing { extra: count })
         );
     }
     assert_eq!(Nothing::read(&[0]), Err(StateError::Trailing { extra: 1 }));
