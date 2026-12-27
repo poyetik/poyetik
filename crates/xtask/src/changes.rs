@@ -34,7 +34,7 @@ use crate::{
     workspace::{
         ApartWorkspace, CHANGES_DIFF, CHECKED_OUT, CargoWorkspace, CrateRole, Extent,
         GPU_CHANGES_DIFF, GPU_CHECKED_OUT, GPU_WORKSPACE, INTEGRATION_BASES, INTEGRATION_BRANCH,
-        MAIN_BASES, MAIN_BRANCH, MUTATION_BASES, REMOTE, RUST_CRATES, RustCrate, UNVIABLE_REVIEWED,
+        MAIN_BRANCH, MUTATION_BASES, REMOTE, RUST_CRATES, RustCrate, UNVIABLE_REVIEWED,
         code_sources, mutation_jobs, package_jsons,
     },
 };
@@ -239,43 +239,15 @@ fn holds(
     }
 }
 
-/// `bases` as a choice in words: `a`, `a or b`, `a, b or c`.
-fn either(bases: &[&str]) -> String {
-    match bases.split_last() {
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, before)) => format!("{} or {last}", before.join(", ")),
-        None => String::new(),
-    }
-}
-
-/// The merge base of `HEAD` with the first of [`MAIN_BASES`] git resolves, and that base's
-/// name: where what reached `main` is read, `reading` (said when there is none): the
-/// algorithm versions spent alone ([`spent_base`]).
-///
-/// # Errors
-///
-/// Returns that none could be resolved, with why each could not.
-pub(crate) fn main_base(
-    runner: &mut dyn Runner,
-    reading: &str,
-) -> Result<(String, &'static str), Failure> {
-    merge_base(
-        runner,
-        &MAIN_BASES,
-        &format!(
-            "no merge base with {} to read {reading} from (fetch or create one of them)",
-            either(&MAIN_BASES)
-        ),
-    )
-}
-
-/// The merge base where the algorithm versions spent are read ([`main_base`]).
+/// The merge base where the algorithm versions spent are read ([`integration_base`]): a
+/// version is spent when it reaches the integration branch (`spec/engine-design.md`,
+/// decision 29).
 ///
 /// # Errors
 ///
 /// Returns that none could be resolved, with why each could not.
 pub(crate) fn spent_base(runner: &mut dyn Runner) -> Result<(String, &'static str), Failure> {
-    main_base(runner, "the algorithm versions spent")
+    integration_base(runner, "the algorithm versions spent")
 }
 
 /// The diff git would show for `path`, a new file holding `text`, added whole; nothing for

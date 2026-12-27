@@ -503,7 +503,7 @@ filter = 'binary_id(=xtask) & test(=changes::tests::narrows_a_change_of_the_work
 priority = -1
 
 [[profile.default.overrides]]
-filter = 'binary_id(=xtask) & test(=changes::tests::reads_the_versions_spent_where_real_git_says_main_is)'
+filter = 'binary_id(=xtask) & test(=changes::tests::reads_the_versions_spent_where_real_git_says_dev_is)'
 priority = -1
 
 [[profile.default.overrides]]

@@ -95,8 +95,10 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
   bless [<option>...]   rewrite conformance/references.json from the current renders,
                         conformance/algorithms.json from the current box types and
                         engine, and conformance/live-references.json from the live
-                        vector's renders (decision 29): runs `audio-cli bless conformance
-                        --spent <record>`, the spent record (at the merge base with
+                        vector's renders (decision 29): runs `audio-cli bless
+                        conformance --spent <record>`, the spent record (at the merge
+                        base with origin/dev, unless origin/main is ahead of it (then
+                        origin/main) or the two have diverged (then none), else
                         origin/main, else main), then the options as given, every one
                         but --spent, which audio-cli's help lists
                         (see: cargo run -p audio-cli -- help)
@@ -532,12 +534,13 @@ pub fn mutants_steps(target: &Target, jobs: NonZeroUsize) -> Vec<Step> {
 pub const CONFORMANCE_RECORD: &str = "conformance/algorithms.json";
 
 /// Where [`bless_step`] and the conformance check write the record at the merge base of
-/// [`MAIN_BASES`](crate::workspace::MAIN_BASES), for `audio-cli bless --spent` and `audio-cli check --spent`:
-/// `null` when the merge base has none.
+/// [`INTEGRATION_BASES`](crate::workspace::INTEGRATION_BASES), for `audio-cli bless --spent` and
+/// `audio-cli check --spent`: `null` when the merge base has none.
 pub const SPENT_RECORD: &str = "target/xtask/spent-algorithms.json";
 
-/// The one option of `audio-cli bless` that `cargo xtask bless` gives itself, and refuses
-/// from its user: the record at the merge base of [`MAIN_BASES`](crate::workspace::MAIN_BASES).
+/// The one option of `audio-cli bless` that `cargo xtask bless` gives itself, and refuses from its
+/// user: the record at the merge base of
+/// [`INTEGRATION_BASES`](crate::workspace::INTEGRATION_BASES).
 pub const SPENT_OPTION: &str = "--spent";
 
 /// The exit code of a usage error, in every command-line tool of the repository.
@@ -546,14 +549,14 @@ pub(crate) const USAGE_EXIT: i32 = 2;
 /// The only way to change the reference hashes: renders every conformance case.
 ///
 /// It rewrites `conformance/references.json`, and what they were blessed under,
-/// [`CONFORMANCE_RECORD`], and the live vector's hashes beside them; `audio-cli bless`
-/// refuses a reference changed under the same versions but for the cases of
-/// `--case-changed`, a changed hash of the live vector but with `--live-changed`, a lower
-/// version, a box type's outputs changed at a version spent (one the record at the merge base of [`MAIN_BASES`](crate::workspace::MAIN_BASES)
-/// holds: successive changes on a branch share one new version until it reaches `main`),
-/// a battery change but with `--battery-changed`, and a directory without both files but
-/// with `--from-nothing` (`spec/engine-design.md`, decision 29). The commit must explain
-/// why they changed.
+/// [`CONFORMANCE_RECORD`], and the live vector's hashes beside them; `audio-cli bless` refuses a
+/// reference changed under the same versions but for the cases of `--case-changed`, a changed hash
+/// of the live vector but with `--live-changed`, a lower version, a box type's outputs changed at a
+/// version spent (one the record at the merge base of
+/// [`INTEGRATION_BASES`](crate::workspace::INTEGRATION_BASES) holds: successive changes on a branch
+/// share one new version until it reaches the integration branch), a battery change but with
+/// `--battery-changed`, and a directory without both files but with `--from-nothing`
+/// (`spec/engine-design.md`, decision 29). The commit must explain why they changed.
 ///
 /// `options` are passed on to `audio-cli bless` unread, after its `--spent`: its parser
 /// is their one source, so an option it refuses is refused after the preflight and its
@@ -604,8 +607,9 @@ pub fn file_at(runner: &mut dyn Runner, base: &str, path: &str) -> Result<Option
     git_output(runner, &["show", &format!("{base}:{path}")], &doing).map(Some)
 }
 
-/// Writes the record at the merge base of [`MAIN_BASES`](crate::workspace::MAIN_BASES) to [`SPENT_RECORD`] (`null` when
-/// the merge base has none), and says where it was read.
+/// Writes the record at the merge base of
+/// [`INTEGRATION_BASES`](crate::workspace::INTEGRATION_BASES) to [`SPENT_RECORD`] (`null` when the
+/// merge base has none), and says where it was read.
 ///
 /// # Errors
 ///
@@ -628,11 +632,11 @@ pub(crate) fn write_spent(runner: &mut dyn Runner, out: &mut dyn Write) -> Resul
 }
 
 /// The command of the native conformance check, once the record at the merge base of
-/// [`MAIN_BASES`](crate::workspace::MAIN_BASES) is in [`SPENT_RECORD`].
+/// [`INTEGRATION_BASES`](crate::workspace::INTEGRATION_BASES) is in [`SPENT_RECORD`].
 ///
 /// It checks every case against its reference, and every fingerprint against that record's
 /// at the versions both hold, so that a record written other than by bless (a conflict
-/// resolved by hand) cannot give a version spent on `main` other bits.
+/// resolved by hand) cannot give a version spent on the integration branch other bits.
 #[must_use]
 pub fn conformance_command() -> Cmd {
     Cmd::new(

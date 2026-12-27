@@ -185,12 +185,14 @@ pub enum Action {
         since: Revision,
     },
     /// Check the conformance references natively: read the record at the merge base of
-    /// [`MAIN_BASES`](crate::workspace::MAIN_BASES), then run [`conformance_command`](crate::cli::conformance_command), which also compares the
+    /// [`INTEGRATION_BASES`](crate::workspace::INTEGRATION_BASES), then run
+    /// [`conformance_command`](crate::cli::conformance_command), which also compares the
     /// fingerprints with it.
     Conformance,
-    /// Bless the conformance references ([`bless_step`](crate::cli::bless_step)): read the record at the merge base
-    /// of [`MAIN_BASES`](crate::workspace::MAIN_BASES), then run `audio-cli bless` with it as the versions spent and
-    /// these options, as `cargo xtask bless` was given them.
+    /// Bless the conformance references ([`bless_step`](crate::cli::bless_step)): read the record
+    /// at the merge base of [`INTEGRATION_BASES`](crate::workspace::INTEGRATION_BASES), then run
+    /// `audio-cli bless` with it as the versions spent and these options, as `cargo xtask bless`
+    /// was given them.
     Bless(Vec<String>),
     /// Record the proof of the Rust mutation step of the default check that passed
     /// ([`ProofRecord`](crate::proof_record::ProofRecord)), when the tree is clean.

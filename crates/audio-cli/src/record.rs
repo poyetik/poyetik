@@ -85,9 +85,10 @@ pub(crate) fn current_fingerprints(_mode: DefaultMode<'_>) -> Fingerprints {
 /// of `base` (the spent record, `--spent`) at the versions it spent replacing them, for
 /// the box types still registered, with `now`'s added.
 ///
-/// A version spent on `main` keeps `main`'s bits (`spec/engine-design.md`, decision 29), so
-/// a replaced record that gave one other bits (a conflict resolved by hand) is mended by the
-/// bless of the new version that change needs, which `check` then accepts against `main`.
+/// A version spent on the integration branch keeps its bits there (`spec/engine-design.md`,
+/// decision 29), so a replaced record that gave one other bits (a conflict resolved by hand)
+/// is mended by the bless of the new version that change needs, which `check` then accepts
+/// against the spent record.
 pub(crate) fn blessed(
     cases: BTreeMap<String, Versions>,
     now: &Fingerprints,
@@ -256,9 +257,10 @@ pub(crate) fn record_problems(
 
 /// The problems `check` reports of `record` against `base`, the spent record: a box
 /// type whose fingerprint differs from the one `base` holds at the same version, a version
-/// spent on `main` given other bits (`spec/engine-design.md`, decision 29), whatever way
-/// `record` was written (a conflict resolved by hand included). None when `base` is none or
-/// its fingerprints were computed with another battery: a battery change is blessed apart
+/// spent on the integration branch given other bits (`spec/engine-design.md`, decision 29),
+/// whatever way `record` was written (a conflict resolved by hand included). None when
+/// `base` is none or its fingerprints were computed with another battery: a battery change
+/// is blessed apart
 /// (and [`spent_skipped`] says so).
 pub(crate) fn spent_problems(record: &Record, base: Option<&Record>) -> Vec<String> {
     let Some(base) = base.filter(|base| base.fingerprint_battery == record.fingerprint_battery)
@@ -292,16 +294,17 @@ pub(crate) fn spent_problems(record: &Record, base: Option<&Record>) -> Vec<Stri
         .collect()
 }
 
-/// The line `check` prints when it cannot compare `record` with `base`, the record on
-/// `main`: their fingerprints were computed with other batteries, so no version can be
-/// compared, until the battery change reaches `main` (`spec/engine-design.md`, decision
-/// 29). It reports no problem: it says that this comparison did not run.
+/// The line `check` prints when it cannot compare `record` with `base`, the spent record:
+/// their fingerprints were computed with other batteries, so no version can be compared,
+/// until the battery change reaches the integration branch (`spec/engine-design.md`,
+/// decision 29). It reports no problem: it says that this comparison did not run.
 pub(crate) fn spent_skipped(record: &Record, base: Option<&Record>) -> Option<String> {
     base.filter(|base| base.fingerprint_battery != record.fingerprint_battery)
         .map(|base| {
             format!(
                 "{status} the spent record: its fingerprints were computed with battery {}, \
-                 these with battery {} (compared once the battery change reaches main)",
+                 these with battery {} (compared once the battery change reaches the \
+                 integration branch)",
                 base.fingerprint_battery,
                 record.fingerprint_battery,
                 status = Status::Skipped
@@ -319,7 +322,8 @@ fn changed_bits(name: &str, version: u32, hint: Hint<'_>) -> String {
 }
 
 /// Which algorithm versions are spent: a version whose fingerprint may never change
-/// (`spec/engine-design.md`, decision 29: a number is spent when it reaches `main`).
+/// (`spec/engine-design.md`, decision 29: a number is spent when it reaches the integration
+/// branch).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Spent<'record> {
     /// Every version of the record `bless` replaces: `audio-cli bless` alone, which knows
@@ -327,7 +331,7 @@ pub(crate) enum Spent<'record> {
     Replaced,
     /// The versions of the record at the merge base (`--spent`, which `cargo xtask bless`
     /// gives), none when it had no record: a version first blessed on the branch may be
-    /// blessed again with other bits, until it reaches `main`.
+    /// blessed again with other bits, until it reaches the integration branch.
     Base(Option<&'record Record>),
 }
 

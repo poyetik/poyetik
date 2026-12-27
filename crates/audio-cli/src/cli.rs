@@ -56,8 +56,9 @@ usage: audio-cli <command>
                       versions but for each case named, a lower version, a
                       box type's outputs changed at a spent version (those of
                       <record>, the spent record, which cargo xtask bless
-                      writes: a file holding null when main has none; else
-                      those of <dir>/algorithms.json), another battery
+                      writes: a file holding null when the integration
+                      branch has none; else those of
+                      <dir>/algorithms.json), another battery
                       but with --battery-changed (then no reference, version,
                       render rules or render hash may change), and a
                       directory missing either file but with --from-nothing
@@ -1808,8 +1809,8 @@ fn read_earlier<T: DeserializeOwned>(
     }
 }
 
-/// Reads `path`, the spent record (`--spent`): `algorithms.json` as `main` holds it, or
-/// `null` when `main` has none, as `writer`, the command of `cargo xtask` that runs this
+/// Reads `path`, the spent record (`--spent`): `algorithms.json` as the integration branch
+/// holds it, or `null` when it has none, as `writer`, the command of `cargo xtask` that runs this
 /// one, writes it first.
 ///
 /// # Errors

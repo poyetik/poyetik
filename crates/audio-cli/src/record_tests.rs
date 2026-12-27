@@ -157,16 +157,16 @@ fn records_the_current_engine_and_keeps_the_fingerprints_of_its_battery() {
         record(&[], &[("osc~", 2, "new")]).fingerprints,
         "another battery's fingerprints are not kept"
     );
-    // A version spent on main keeps main's print: a record that gave it other bits (a
-    // conflict resolved by hand) is mended by the bless of the new version, which check
-    // then accepts against main.
+    // A version spent on the integration branch keeps its print there: a record that gave it
+    // other bits (a conflict resolved by hand) is mended by the bless of the new version,
+    // which check then accepts against the spent record.
     let branch = record(&[], &[("osc~", 1, "other")]);
     let main = record(&[], &[("osc~", 1, "spent"), ("gone~", 1, "x")]);
     let mended = blessed(cases.clone(), &now, Some(&branch), Some(&main));
     assert_eq!(
         mended.fingerprints,
         record(&[], &[("osc~", 1, "spent"), ("osc~", 2, "new")]).fingerprints,
-        "main's prints at the versions it spent, for the box types still registered"
+        "the spent record's prints at the versions it spent, for the box types still registered"
     );
     assert_eq!(
         spent_problems(&mended, Some(&main)),
@@ -915,7 +915,7 @@ fn refuses_render_rules_below_either_record() {
             PLAIN
         ),
         ["LOWER    render rules version 3: below version 4 already recorded"],
-        "below the rules on main, though not below the replaced record's"
+        "below the rules on the integration branch, though not below the replaced record's"
     );
     assert_eq!(
         refused(
@@ -926,7 +926,7 @@ fn refuses_render_rules_below_either_record() {
             PLAIN
         ),
         Vec::<String>::new(),
-        "at the rules on main"
+        "at the rules on the integration branch"
     );
 }
 
@@ -959,7 +959,7 @@ fn refuses_a_reference_whose_case_the_record_does_not_hold() {
 }
 
 #[test]
-fn refuses_other_bits_than_main_at_a_version_both_records_hold() {
+fn refuses_other_bits_than_the_spent_record_at_a_version_both_records_hold() {
     let main = record(
         &[],
         &[("osc~", 1, "one"), ("osc~", 2, "two"), ("dac~", 1, "d")],
@@ -1017,7 +1017,7 @@ fn refuses_other_bits_than_main_at_a_version_both_records_hold() {
 }
 
 #[test]
-fn says_when_the_record_on_main_cannot_be_compared_with() {
+fn says_when_the_spent_record_cannot_be_compared_with() {
     let here = record(&[], &[("osc~", 1, "one")]);
     let older = Record {
         fingerprint_battery: 1,
@@ -1027,10 +1027,10 @@ fn says_when_the_record_on_main_cannot_be_compared_with() {
         spent_skipped(&here, Some(&older)),
         Some(
             "skipped  the spent record: its fingerprints were computed with battery 1, these \
-             with battery 2 (compared once the battery change reaches main)"
+             with battery 2 (compared once the battery change reaches the integration branch)"
                 .to_owned()
         ),
-        "another battery on main"
+        "another battery on the integration branch"
     );
     assert_eq!(spent_skipped(&here, Some(&here)), None, "the same battery");
     assert_eq!(spent_skipped(&here, None), None, "no spent record");

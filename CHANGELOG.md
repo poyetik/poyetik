@@ -13,7 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Decision 29 of `spec/engine-design.md` (the maintainer's decision): an algorithm version is spent when it reaches the integration branch `dev`, whose changes are never undone (it only moves forward, but for a hotfix's rebase onto `main`, which replays its commits unchanged), or `main` in a clone with no `dev`, not when it reaches `main`. `cargo xtask bless` and the conformance check read the spent record (`SPENT_RECORD`) at the merge base with the integration branch, so a version on `dev` not yet on `main` is spent and is never blessed again with other bits; `audio-cli check` says a battery change is compared once it reaches the integration branch.
 - **Breaking (`xtask`):** `MUTATION_BASES` holds one more base, `origin/dev`, tried after the branch's upstream and before `origin/main`, so that xtask measures against the integration branch, `dev`, when the remote has one; and the light check's and the native check's selections, the history gate's pins, the released changelog sections and the names the Breaking, Changed and Removed entries cite are read at the merge base with `INTEGRATION_BASES` (the remote's `dev` first, never a local one, which a stale ref would put far back), since what `dev` holds is final.
+
+### Removed
+
+- **Breaking (`xtask`):** `MAIN_BASES`, what the light check's and the native check's selections, the history gate's pins, the algorithm versions spent (the spent record `cargo xtask bless` and the conformance check read), the released sections of the changelog and the names its entries cite were read against: each is read at the merge base with the integration branch instead.
 
 ## [0.49.3] - 2026-12-30
 

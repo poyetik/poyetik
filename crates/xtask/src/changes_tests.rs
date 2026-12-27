@@ -7,9 +7,9 @@ use std::path::Path;
 use crate::tests::{
     CHANGES, COMMON_DIR, DEV_HOLDS_MAIN, DEV_MUTATION_BASE, FAKE_JOBS, Fake, HERMETIC, HOST,
     INTEGRATION_BASE, INTEGRATION_REFS, LINKER, LISTED, MAIN_BASE, MERGE_BASE, NEW_RUST_FILES,
-    PROVEN, SPENT_BASE, UNTRACKED, diff_since, failed, fake_revision, fixture_metadata,
-    hermetic_git, mutate_changes, one_line_change, passing, proof_record, record_path,
-    revision_answers, rust_mutation_of_changes, scratch, since_base, system, with_integration_refs,
+    PROVEN, UNTRACKED, diff_since, failed, fake_revision, fixture_metadata, hermetic_git,
+    mutate_changes, one_line_change, passing, proof_record, record_path, revision_answers,
+    rust_mutation_of_changes, scratch, since_base, system, with_integration_refs,
 };
 use crate::{
     CHANGES_DIFF, MEASURED_BASE, PROOF_RECORDS, RustCrate, Step, SystemRunner, Target,
@@ -73,7 +73,7 @@ fn falls_back_to_origin_dev_then_origin_main_then_main() {
         (vec!["main"], "main"),
     ] {
         let mut fake = passing();
-        for removed in [MERGE_BASE.0, DEV_MUTATION_BASE.0, SPENT_BASE.0] {
+        for removed in [MERGE_BASE.0, DEV_MUTATION_BASE.0] {
             let _removed = fake.files.remove(&format!("capture {removed}"));
         }
         for base in &resolved {
@@ -109,7 +109,7 @@ fn falls_back_to_origin_dev_then_origin_main_then_main() {
         );
     }
     let mut none = passing();
-    for removed in [MERGE_BASE.0, DEV_MUTATION_BASE.0, SPENT_BASE.0] {
+    for removed in [MERGE_BASE.0, DEV_MUTATION_BASE.0] {
         let _removed = none.files.remove(&format!("capture {removed}"));
     }
     assert_eq!(
@@ -1684,62 +1684,66 @@ fn reports_why_the_changes_cannot_be_mutated() {
 }
 
 #[test]
-fn reads_the_versions_spent_at_origin_main_then_main() {
+fn reads_the_versions_spent_at_origin_dev_then_origin_main_then_main() {
+    let mut fake = passing();
+    assert_eq!(
+        crate::changes::spent_base(&mut fake).map_err(|failure| failure.summary),
+        Ok((
+            "fed4560000000000000000000000000000000000".to_owned(),
+            "origin/dev"
+        )),
+        "origin/dev, holding origin/main"
+    );
+    assert_eq!(
+        fake.ran,
+        [
+            format!("capture {}", INTEGRATION_REFS.0),
+            format!("capture {}", DEV_HOLDS_MAIN.0),
+            format!("capture {}", INTEGRATION_BASE.0),
+        ],
+        "origin/dev first, never the upstream"
+    );
     let mut fallen_back = passing();
-    let _origin = fallen_back
-        .files
-        .remove(&format!("capture {}", SPENT_BASE.0));
-    let _main = fallen_back.files.insert(
-        "capture git merge-base HEAD main".to_owned(),
-        "fed4560000000000000000000000000000000000\n".to_owned(),
+    with_integration_refs(
+        &mut fallen_back,
+        &["refs/heads/main", "refs/remotes/origin/main"],
     );
     assert_eq!(
         crate::changes::spent_base(&mut fallen_back).map_err(|failure| failure.summary),
         Ok((
-            "fed4560000000000000000000000000000000000".to_owned(),
-            "main"
+            "cab7890000000000000000000000000000000000".to_owned(),
+            "origin/main"
         )),
-        "main, when origin/main does not resolve"
+        "origin/main, when origin/dev does not exist"
     );
+    let mut none = passing();
+    with_integration_refs(&mut none, &[]);
     assert_eq!(
-        fallen_back.ran,
-        [
-            "capture git merge-base HEAD origin/main",
-            "capture git merge-base HEAD main"
-        ],
-        "origin/main first, never the upstream"
-    );
-    let mut neither = passing();
-    let _unresolved = neither.files.remove(&format!("capture {}", SPENT_BASE.0));
-    assert_eq!(
-        crate::changes::spent_base(&mut neither).map(|_base| ()),
+        crate::changes::spent_base(&mut none).map(|_base| ()),
         failed(
-            "no merge base with origin/main or main to read the algorithm versions spent from \
-             (fetch or create one of them)\n\
-             `git merge-base HEAD origin/main` exited with code 1: failed\n\
-             `git merge-base HEAD main` exited with code 1: failed"
+            "no merge base with origin/dev, origin/main or main to read the algorithm versions \
+             spent from (fetch or create one of them)"
         ),
-        "neither: why each could not be used"
+        "none: said"
     );
 }
 
 #[test]
-fn reads_the_versions_spent_where_real_git_says_main_is() {
+fn reads_the_versions_spent_where_real_git_says_dev_is() {
     let dir = scratch("spent-base");
     let (remote, clone) = (dir.join("remote.git"), dir.join("clone"));
-    std::fs::create_dir_all(&clone).expect("the clone's directory");
+    std::fs::create_dir_all(clone.join("conformance")).expect("the clone's directories");
     let _bare = hermetic_git(&dir, &["init", "--quiet", "--bare", "remote.git"]);
     let _init = hermetic_git(&clone, &["init", "--quiet", "--initial-branch=main"]);
-    let commit = |message: &str| {
-        let _commit = hermetic_git(
-            &clone,
-            &["commit", "--quiet", "--allow-empty", "-m", message],
-        );
+    let record = |text: &str, message: &str| {
+        std::fs::write(clone.join(crate::CONFORMANCE_RECORD), text).expect("the record");
+        let _add = hermetic_git(&clone, &["add", "."]);
+        let _commit = hermetic_git(&clone, &["commit", "--quiet", "-m", message]);
         hermetic_git(&clone, &["rev-parse", "HEAD"])
             .trim()
             .to_owned()
     };
-    let on_main = commit("on main");
+    let on_main = record("{\"osc~\": 1}\n", "version 1 on main");
     let _remote = hermetic_git(
         &clone,
         &[
@@ -1749,27 +1753,42 @@ fn reads_the_versions_spent_where_real_git_says_main_is() {
             remote.to_str().expect("UTF-8 path"),
         ],
     );
-    let _pushed = hermetic_git(&clone, &["push", "--quiet", "origin", "main"]);
+    let _pushed_main = hermetic_git(&clone, &["push", "--quiet", "origin", "main"]);
+    let _dev = hermetic_git(&clone, &["switch", "--quiet", "-c", "dev"]);
+    let on_dev = record("{\"osc~\": 2}\n", "version 2 on dev, not yet on main");
+    let _pushed_dev = hermetic_git(&clone, &["push", "--quiet", "origin", "dev"]);
     let _branch = hermetic_git(&clone, &["switch", "--quiet", "-c", "work"]);
-    let pushed = commit("pushed on the branch");
+    let pushed = record("{\"osc~\": 3}\n", "version 3 pushed on the branch");
     let _upstream = hermetic_git(&clone, &["push", "--quiet", "-u", "origin", "work"]);
-    let _local = commit("not pushed");
     let mut runner = system(clone.clone());
     assert_eq!(
         crate::changes::mutation_base(&mut runner).map_err(|failure| failure.summary),
         Ok((pushed, "@{upstream}")),
-        "the changes are measured from the upstream, ahead of main"
+        "the changes are measured from the upstream, ahead of dev"
     );
+    assert_eq!(
+        crate::changes::spent_base(&mut runner).map_err(|failure| failure.summary),
+        Ok((on_dev.clone(), "origin/dev")),
+        "the versions spent are those on dev, never the upstream's nor only main's"
+    );
+    assert_eq!(
+        crate::file_at(&mut runner, &on_dev, crate::CONFORMANCE_RECORD)
+            .map_err(|failure| failure.summary),
+        Ok(Some("{\"osc~\": 2}\n".to_owned())),
+        "version 2, on dev only, counts as spent"
+    );
+    let _gone = hermetic_git(&clone, &["push", "--quiet", "origin", "--delete", "dev"]);
     assert_eq!(
         crate::changes::spent_base(&mut runner).map_err(|failure| failure.summary),
         Ok((on_main.clone(), "origin/main")),
-        "the versions spent are those on main, never the upstream's"
+        "a remote without dev: origin/main"
     );
     let _forgotten = hermetic_git(&clone, &["remote", "remove", "origin"]);
+    let _local_dev = hermetic_git(&clone, &["branch", "--quiet", "-D", "dev"]);
     assert_eq!(
         crate::changes::spent_base(&mut runner).map_err(|failure| failure.summary),
         Ok((on_main, "main")),
-        "without origin/main, main"
+        "a clone with no remote: main"
     );
 }
 
@@ -1834,8 +1853,8 @@ fn reads_the_integration_branch_where_real_git_says_dev_is() {
     );
     assert_eq!(
         crate::changes::spent_base(&mut runner).map_err(|failure| failure.summary),
-        Ok((on_main.clone(), "origin/main")),
-        "the versions spent are those on main, never dev's"
+        Ok((on_dev.clone(), "origin/dev")),
+        "the versions spent are those on dev, as everything final"
     );
     let _unset = hermetic_git(&clone, &["branch", "--quiet", "--unset-upstream"]);
     assert_eq!(
@@ -2067,9 +2086,9 @@ enum Reads<'a> {
 }
 
 /// Runs each reader of the integration base in `clone`, the light selection, the native
-/// parts and the history gate's pins, through real git ([`GitAlone`]), and asserts what each
-/// read and how it ended, as `reads` says: a reader reading its base itself
-/// (`git merge-base HEAD origin/dev`) shows in the git it ran.
+/// parts, the history gate's pins and the versions spent, through real git
+/// ([`GitAlone`]), and asserts what each read and how it ended, as `reads` says: a reader
+/// reading its base itself (`git merge-base HEAD origin/dev`) shows in the git it ran.
 fn assert_each_reader_reads(clone: &Path, reads: &Reads<'_>) {
     const ASKED: &str = "the integration refs listed";
     let listed = INTEGRATION_REFS.0.to_owned();
@@ -2150,6 +2169,18 @@ fn assert_each_reader_reads(clone: &Path, reads: &Reads<'_>) {
         "the history gate's pins, none of them in the clone's history"
     );
     assert_eq!(history.ran, then(&log), "the history gate: {ASKED} first");
+    let mut spent = GitAlone::at(clone);
+    assert_eq!(
+        crate::changes::spent_base(&mut spent).map_err(|failure| failure.summary),
+        match reads {
+            Reads::At { base, against, .. } => Ok(((*base).to_owned(), *against)),
+            Reads::Diverged => Err(refusal("the algorithm versions spent")
+                .map_err(|failure| failure.summary)
+                .expect_err("a refusal")),
+        },
+        "the versions spent"
+    );
+    assert_eq!(spent.ran, then(&[]), "the versions spent: {ASKED} first");
 }
 
 /// A changelog whose released sections are `released`, below an `[Unreleased]` holding
@@ -2216,8 +2247,9 @@ fn reads_what_is_final_at_main_where_real_git_has_dev_behind_it() {
         )),
         "the section main released is kept, though dev does not hold it"
     );
+    let (spent, _against) = crate::changes::spent_base(&mut runner).expect("a base");
     assert_eq!(
-        crate::file_at(&mut runner, &released, crate::CONFORMANCE_RECORD)
+        crate::file_at(&mut runner, &spent, crate::CONFORMANCE_RECORD)
             .map_err(|failure| failure.summary),
         Ok(Some("{\"osc~\": 2}\n".to_owned())),
         "version 2, on main, counts as spent"

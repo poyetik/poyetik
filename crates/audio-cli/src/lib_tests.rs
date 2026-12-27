@@ -2863,7 +2863,7 @@ fn hinted(kind: HintKind) -> Vec<Hinted> {
         ],
         HintKind::BatteryAlone => battery_alone_rows(),
         HintKind::SpentBits => vec![row(
-            "other bits than main at a spent version",
+            "other bits than the integration branch at a spent version",
             Hint::SpentBits { name: "osc~" },
             |memory| {
                 memory.main = Some(edited(&main_record(memory), other_osc_bits));
@@ -3632,7 +3632,7 @@ fn every_hint_is_followed_from_a_state_that_gives_it() {
 }
 
 #[test]
-fn check_command_compares_the_fingerprints_with_the_record_on_main() {
+fn check_command_compares_the_fingerprints_with_the_spent_record() {
     let mut memory = committed();
     assert_eq!(
         xtask(&mut memory, "check", &[]).0,
@@ -3660,7 +3660,7 @@ fn check_command_compares_the_fingerprints_with_the_record_on_main() {
     assert_eq!(
         result,
         Err("conformance failed in conf: 1 problem(s)".to_owned()),
-        "a version spent on main given other bits"
+        "a version spent on the integration branch given other bits"
     );
     assert!(
         out.ends_with(
@@ -3700,7 +3700,7 @@ fn check_command_compares_the_fingerprints_with_the_record_on_main() {
 /// A spent record of another battery cannot be compared with: check says so, in a line
 /// that is no problem, and says nothing when it compares.
 #[test]
-fn check_command_says_when_it_cannot_compare_with_the_record_on_main() {
+fn check_command_says_when_it_cannot_compare_with_the_spent_record() {
     let mut memory = committed();
     let ok = RenderFormat::ALL
         .map(|format| format!("ok       sine {format} {}\n", sine_hash(format)))
@@ -3726,10 +3726,11 @@ fn check_command_says_when_it_cannot_compare_with_the_record_on_main() {
             Ok(()),
             format!(
                 "{ok}skipped  the spent record: its fingerprints were computed with battery 1, \
-                 these with battery 2 (compared once the battery change reaches main)\n"
+                 these with battery 2 (compared once the battery change reaches the integration \
+                 branch)\n"
             )
         ),
-        "another battery on main: not compared, and said"
+        "another battery on the integration branch: not compared, and said"
     );
     assert_eq!(
         xtask(&mut memory, "check", &[]),

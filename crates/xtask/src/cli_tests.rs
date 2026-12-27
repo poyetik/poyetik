@@ -6,9 +6,9 @@ use std::io;
 
 use crate::tests::{
     Broken, CHANGES_MODE, Fake, GIT_DIR, HERMETIC, INTEGRATION_BASE, MERGE_BASE, PART_NAMES,
-    PUSH_STATUS, REVISION, SPENT_BASE, command_lines, elapsed, expected_checks, failed,
-    fake_revision, hermetic_git, hermetic_git_refusal, one_mutant, passing, revision_answers,
-    run_cli, scratch, system,
+    PUSH_STATUS, REVISION, command_lines, elapsed, expected_checks, failed, fake_revision,
+    hermetic_git, hermetic_git_refusal, one_mutant, passing, revision_answers, run_cli, scratch,
+    system,
 };
 use crate::{
     Action, BestEffort, Failure, PACKAGES, Step, SystemRunner, UNVIABLE_REPORT, UNVIABLE_REVIEWED,
@@ -875,19 +875,32 @@ fn bless_benchmarks_counts_and_rewrites_the_baseline() {
     );
 }
 
-/// A passing fake: its spent base resolves ([`SPENT_BASE`]).
+/// A passing fake: its spent base resolves ([`INTEGRATION_BASE`]).
 fn blessing() -> Fake {
     passing()
 }
 
+/// How the fake lists the branches of the integration bases, as
+/// [`INTEGRATION_REFS`](crate::tests::INTEGRATION_REFS) says (held equal by
+/// `checks_the_conformance_against_the_spent_record`).
+const INTEGRATION_LISTED: &str = "capture git for-each-ref --format=%(refname) \
+                                  refs/remotes/origin/dev refs/remotes/origin/main \
+                                  refs/heads/main";
+
+/// How the fake asks whether the integration branch holds `main`, as
+/// [`DEV_HOLDS_MAIN`](crate::tests::DEV_HOLDS_MAIN) says (held equal with
+/// [`INTEGRATION_LISTED`]).
+const HOLDS_LISTED: &str = "capture git merge-base --is-ancestor refs/remotes/origin/main \
+                            refs/remotes/origin/dev";
+
 /// How the fake lists the record of the conformance references at its merge base.
 const RECORD_AT_BASE: &str = "capture git ls-tree --name-only \
-                              cab7890000000000000000000000000000000000 -- \
+                              fed4560000000000000000000000000000000000 -- \
                               conformance/algorithms.json";
 
 /// How the fake shows the record of the conformance references at its merge base.
 const SHOW_RECORD: &str =
-    "capture git show cab7890000000000000000000000000000000000:conformance/algorithms.json";
+    "capture git show fed4560000000000000000000000000000000000:conformance/algorithms.json";
 
 /// The command `cargo xtask bless` runs, without options.
 const BLESS_RAN: &str = "cargo run --package audio-cli --locked --quiet -- bless conformance \
@@ -1199,7 +1212,9 @@ fn bless_renders_and_rewrites_the_references() {
             PREFLIGHT_RAN.as_slice(),
             MUTANT_LEFT_RAN.as_slice(),
             &[
-                "capture git merge-base HEAD origin/main",
+                INTEGRATION_LISTED,
+                HOLDS_LISTED,
+                "capture git merge-base HEAD refs/remotes/origin/dev",
                 RECORD_AT_BASE,
                 SHOW_RECORD,
                 "write target/xtask/spent-algorithms.json",
@@ -1218,7 +1233,7 @@ fn bless_renders_and_rewrites_the_references() {
         String::from_utf8(out).expect("utf-8"),
         "▶ [1/3] Tools and platform\n  done in 1.5 s\n▶ [2/3] No mutant left in place in the GPU \
          workspace\n  done in 1.5 s\n▶ [3/3] Bless conformance references\n  spent: its versions \
-         at cab7890000000000000000000000000000000000 (merge base with origin/main)\n  done in \
+         at fed4560000000000000000000000000000000000 (merge base with origin/dev)\n  done in \
          1.5 s\n✔ all 3 checks passed in 4.5 s\n",
         "progress"
     );
@@ -1266,7 +1281,7 @@ fn bless_renders_and_rewrites_the_references() {
     assert!(
         String::from_utf8(named_out)
             .expect("utf-8")
-            .contains("  spent: none at cab7890000000000000000000000000000000000"),
+            .contains("  spent: none at fed4560000000000000000000000000000000000"),
         "said"
     );
 }
@@ -1274,21 +1289,21 @@ fn bless_renders_and_rewrites_the_references() {
 #[test]
 fn blesses_only_with_the_record_at_the_merge_base() {
     let mut cases: Vec<(Fake, &str)> = Vec::new();
-    // The upstream of the branch resolves (MERGE_BASE), neither origin/main nor main: the
-    // versions pushed on the branch are not spent.
+    // The upstream of the branch resolves (MERGE_BASE), none of origin/dev, origin/main and
+    // main: the versions pushed on the branch are not spent.
     let mut baseless = passing();
-    let _main = baseless.files.remove(&format!("capture {}", SPENT_BASE.0));
+    crate::tests::with_integration_refs(&mut baseless, &[]);
     cases.push((
         baseless,
-        "error: Bless conformance references: no merge base with origin/main or main to read \
-         the algorithm versions spent from (fetch or create one of them)\n",
+        "error: Bless conformance references: no merge base with origin/dev, origin/main or \
+         main to read the algorithm versions spent from (fetch or create one of them)\n",
     ));
     let mut unlisted = blessing();
     unlisted.broken = Some(RECORD_AT_BASE.trim_start_matches("capture ").to_owned());
     cases.push((
         unlisted,
         "error: Bless conformance references: cannot read conformance/algorithms.json at the \
-         merge base cab7890000000000000000000000000000000000: ",
+         merge base fed4560000000000000000000000000000000000: ",
     ));
     let mut unshown = blessing();
     drop(unshown.files.insert(
@@ -1298,7 +1313,7 @@ fn blesses_only_with_the_record_at_the_merge_base() {
     cases.push((
         unshown,
         "error: Bless conformance references: cannot read conformance/algorithms.json at the \
-         merge base cab7890000000000000000000000000000000000: ",
+         merge base fed4560000000000000000000000000000000000: ",
     ));
     let mut unwritable = blessing();
     drop(
@@ -1339,7 +1354,7 @@ const CONFORMANCE_RAN: &str = "cargo run --package audio-cli --locked --quiet --
                                conformance --spent target/xtask/spent-algorithms.json";
 
 #[test]
-fn checks_the_conformance_against_the_record_on_main() {
+fn checks_the_conformance_against_the_spent_record() {
     let step = Step {
         name: "Conformance (native)".to_owned(),
         action: Action::Conformance,
@@ -1360,9 +1375,20 @@ fn checks_the_conformance_against_the_record_on_main() {
         "checked"
     );
     assert_eq!(
+        [INTEGRATION_LISTED, HOLDS_LISTED].map(str::to_owned),
+        [
+            crate::tests::INTEGRATION_REFS.0,
+            crate::tests::DEV_HOLDS_MAIN.0
+        ]
+        .map(|line| format!("capture {line}")),
+        "the fake's answers, as written here"
+    );
+    assert_eq!(
         fake.ran,
         [
-            "capture git merge-base HEAD origin/main",
+            INTEGRATION_LISTED,
+            HOLDS_LISTED,
+            "capture git merge-base HEAD refs/remotes/origin/dev",
             RECORD_AT_BASE,
             SHOW_RECORD,
             "write target/xtask/spent-algorithms.json",
@@ -1377,8 +1403,8 @@ fn checks_the_conformance_against_the_record_on_main() {
     );
     assert!(
         String::from_utf8(out).expect("utf-8").contains(
-            "  spent: its versions at cab7890000000000000000000000000000000000 (merge base with \
-             origin/main)\n"
+            "  spent: its versions at fed4560000000000000000000000000000000000 (merge base with \
+             origin/dev)\n"
         ),
         "said"
     );
@@ -1394,11 +1420,11 @@ fn checks_the_conformance_against_the_record_on_main() {
         "the check's failure"
     );
     let mut baseless = passing();
-    let _main = baseless.files.remove(&format!("capture {}", SPENT_BASE.0));
+    crate::tests::with_integration_refs(&mut baseless, &[]);
     assert_eq!(
         run_steps(core::slice::from_ref(&step), &mut baseless, &mut Vec::new())
             .map_err(|failure| failure.summary),
-        Err("Conformance (native): no merge base with origin/main or main to read the algorithm versions spent from (fetch or create one of them)".to_owned()),
+        Err("Conformance (native): no merge base with origin/dev, origin/main or main to read the algorithm versions spent from (fetch or create one of them)".to_owned()),
         "no spent record to compare with: the step fails"
     );
     assert!(
@@ -2211,20 +2237,15 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
         "the merge base with {dev}, unless {main} is ahead of it (then {main}) or the two have \
          diverged (then none), else {main}, else {local}"
     );
-    let spent = format!(
-        "at the merge base with {})",
-        crate::MAIN_BASES.map(named).join(", else ")
-    );
-    for phrase in [&changes, &integration, &spent] {
+    for phrase in [&changes, &integration] {
         assert!(words.contains(phrase.as_str()), "{phrase}");
     }
-    // Every mention of a base is one of the three phrases built from the constants: with them
+    // Every mention of a base is one of the two phrases built from the constants: with them
     // taken out, no base is named.
     // The one other `main`, the branch a pull request reaches, named where it is no base.
     let rest = words
         .replace(changes.as_str(), "")
         .replace(integration.as_str(), "")
-        .replace(spent.as_str(), "")
         .replace("a pull request's full CI run proves before main;", "");
     let rest = format!(
         " {} ",
@@ -2236,19 +2257,18 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
     for base in crate::MUTATION_BASES
         .iter()
         .chain(&crate::INTEGRATION_BASES)
-        .chain(&crate::MAIN_BASES)
     {
         let base = named(base);
         assert!(
             !rest.contains(&format!(" {base} ")),
-            "{base} named outside a phrase built from MUTATION_BASES, INTEGRATION_BASES or \
-             MAIN_BASES: {rest}"
+            "{base} named outside a phrase built from MUTATION_BASES or INTEGRATION_BASES: \
+             {rest}"
         );
     }
     assert_eq!(
         words.matches(integration.as_str()).count(),
-        2,
-        "--native and --light each name the integration bases: {words}"
+        3,
+        "--native, --light and bless each name the integration bases: {words}"
     );
     assert!(
         words.contains(&format!("at {} with", crate::apt::TREE)),

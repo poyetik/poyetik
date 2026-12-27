@@ -1139,10 +1139,10 @@ fn runs_every_step_and_reports_success() {
     // The zero tests step captures the IR build of each package that builds a module.
     // The conformance export empties the visual corpus's export directory too. The math layer
     // step captures the root's resolved metadata, for the walk of its graph.
-    // Each reading of the integration base (the history gate and the released sections) lists
-    // its branches and asks whether the integration branch holds main, two captures each
-    // (counted on a run, 2026-12-27).
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 88 + 4, 4);
+    // Each reading of the integration base (the history gate, the released sections and the
+    // conformance's spent record) lists its branches and asks whether the integration branch
+    // holds main, two captures each (counted on a run, 2026-12-27).
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 88 + 6, 4);
     let vendored = vendored_operations();
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
