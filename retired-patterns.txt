@@ -216,3 +216,4 @@ retire `StateRecord` -- a box's state is `StateFields`, the list of fields its r
 retire `state::Raw` -- a float held as given is of the field kind `Held`; `host::Raw` keeps its own name (finding C19 of the deep review of block 8 part 1)
 retire `the state ends inside field` -- a record's bytes can end inside a header field as well as a state's, so the refusal says the bytes end inside it (finding C06 of the deep review of block 8 part 1)
 retire `the borrow checker holds it` -- the borrow checker holds what a split body is lent, while a cell is refused by `Sync`, a `static mut` by `forbid(unsafe_code)` and an atomic type by the split boxes gate (finding C01 of the deep review of block 8 part 1)
+retire `holds no allocator` -- audio-core declares `extern crate alloc`: what keeps a `Vec` out of its state reader is that state.rs has none in scope, and in a `const fn` that a non-const method cannot be called (E0015) (finding C17 of the deep review of block 8 part 1)
