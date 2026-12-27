@@ -260,9 +260,9 @@ fn refuses_a_citation_its_reader_cannot_key() {
                 "commit 2b2b2b2: it cites `D1`, `D4` bare, which reads as a finding of a review \
                  it does not name: write a decision as `decision D15`"
                     .to_owned(),
-                "commit 3c3c3c3: it cites `2a2b3c4d`, which names no commit of main (a branch's \
-                 is rewritten by a rebase): name a change by its subject, or by its date and its \
-                 content"
+                "commit 3c3c3c3: it cites `2a2b3c4d`, which names no commit of the integration \
+                 branch (a branch's is rewritten by a rebase): name a change by its subject, or by \
+                 its date and its content"
                     .to_owned(),
                 "commit 4d4d4d4: it cites the findings `D6-2` before naming their deep review in \
                  full: name it at its first finding, as `finding B04-1 of the fourth deep review \
@@ -358,9 +358,9 @@ fn reads_no_message_dependabot_signs_and_every_other_alike() {
     let refused = Err(Failure::from(
         "the history breaks the citation rules: commit 1a1a1a1: it cites \
          `25f51f6b1bf4e18876107cece836f4f77ac17c8c`, \
-         `cfdb7ed4ccc7c7dce37759eae89dc5674b469b39`, which names no commit of main (a \
-         branch's is rewritten by a rebase): name a change by its subject, or by its date \
-         and its content"
+         `cfdb7ed4ccc7c7dce37759eae89dc5674b469b39`, which names no commit of the integration \
+         branch (a branch's is rewritten by a rebase): name a change by its subject, or by its \
+         date and its content"
             .to_owned(),
     ));
     for (message, what) in [
@@ -405,8 +405,8 @@ fn reads_github_s_merge_only_as_the_commit_checked_out() {
         crate::citations_gate(&log(&["docs: plain", &merge]), &main),
         Err(Failure::from(format!(
             "the history breaks the citation rules: commit 2b2b2b2: it cites `{SECOND}`, which \
-             names no commit of main (a branch's is rewritten by a rebase): name a change by its \
-             subject, or by its date and its content"
+             names no commit of the integration branch (a branch's is rewritten by a rebase): \
+             name a change by its subject, or by its date and its content"
         ))),
         "anywhere else"
     );

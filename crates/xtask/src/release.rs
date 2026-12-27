@@ -4,7 +4,7 @@ use alloc::collections::BTreeSet;
 
 use crate::{
     actions::git_output,
-    changes::main_base,
+    changes::integration_base,
     cli::file_at,
     history::BREAKING_ENTRY,
     preflight::NODE_FLOOR,
@@ -211,8 +211,9 @@ pub(crate) fn unreleased(changelog: &str) -> &str {
 
 /// Checks that every section released in `at_base` is in `changelog` byte for byte.
 ///
-/// `at_base` is the changelog at the merge base with `main`: a released section is never
-/// edited, so that the release notes of a version are what reached `main` (a section a
+/// `at_base` is the changelog at the merge base with the integration branch: a released
+/// section is never edited, so that the release notes of a version are what reached the
+/// integration branch, whose changes are never undone (a section a
 /// version commit adds is new, and accepted). `base` is the merge base's commit and the
 /// branch it was found with, named in the messages with the command that shows the
 /// sections as released.
@@ -259,7 +260,8 @@ pub fn released_sections_gate(
     verdict("the released changelog sections", problems)
 }
 
-/// Reads the changelog at the merge base with `main` ([`main_base`]), then checks that
+/// Reads the changelog at the merge base with the integration branch ([`integration_base`]),
+/// then checks that
 /// `changelog` keeps its released sections ([`released_sections_gate`]).
 ///
 /// # Errors
@@ -267,7 +269,7 @@ pub fn released_sections_gate(
 /// Returns why there is no merge base, why git cannot give the changelog there, or a
 /// released section edited.
 pub(crate) fn released_sections(runner: &mut dyn Runner, changelog: &str) -> Result<(), Failure> {
-    let (base, against) = main_base(runner, "the released changelog sections")?;
+    let (base, against) = integration_base(runner, "the released changelog sections")?;
     let at_base = file_at(runner, &base, CHANGELOG)?;
     released_sections_gate(at_base.as_deref(), changelog, (&base, against))
 }
@@ -904,17 +906,17 @@ pub fn breaking_spellings_gate(changelog: &str) -> Result<(), Failure> {
 /// Checks that every breaking entry of `[Unreleased]` names something the last version has,
 /// and says each name it cites that the last version lacks in an entry under `### Added`.
 ///
-/// `[Unreleased]` describes the change from the last version, whose version commit is the
-/// merge base with `main` (`base`, found with `against`): a breaking entry changes what that
-/// version holds, so at least one name it cites (of each code span, the last identifier before any
-/// `<` or `(`, the part a tagged entry names, `**Breaking (<part>):**`, apart: it says where
-/// the break is, a part every version holds, never what breaks, `untagged`) is in `found`, the names git finds as words in the tree of `base`. An entry citing
-/// only names that version never had breaks nothing released. Every other name it cites is new
-/// in the release (what replaces the old, a variant gained), so an entry under `### Added` cites
-/// it too: what the branch adds is said where a reader of the release looks for it, never only
-/// among what breaks. The test is by word, anywhere in the tree: a name the version held in
-/// another sense passes, which only review sees; a code span with no identifier (a number, an
-/// address) names nothing.
+/// `[Unreleased]` describes the change from the last version, whose version commit is the merge
+/// base with the integration branch (`base`, found with `against`): a breaking entry changes what
+/// that version holds, so at least one name it cites (of each code span, the last identifier before
+/// any `<` or `(`, the part a tagged entry names, `**Breaking (<part>):**`, apart: it says where
+/// the break is, a part every version holds, never what breaks, `untagged`) is in `found`, the
+/// names git finds as words in the tree of `base`. An entry citing only names that version never
+/// had breaks nothing released. Every other name it cites is new in the release (what replaces the
+/// old, a variant gained), so an entry under `### Added` cites it too: what the branch adds is said
+/// where a reader of the release looks for it, never only among what breaks. The test is by word,
+/// anywhere in the tree: a name the version held in another sense passes, which only review sees; a
+/// code span with no identifier (a number, an address) names nothing.
 ///
 /// # Errors
 ///
@@ -966,13 +968,13 @@ pub fn breaking_names_gate(
 
 /// Checks that every removed entry of `[Unreleased]` names only what the last version has.
 ///
-/// `[Unreleased]` describes the change from the last version, whose version commit is the
-/// merge base with `main` (`base`, found with `against`): an entry under `### Removed`
-/// removes what that version held, so every name it cites (`removed_entries`) is in
-/// `found`, the names git finds as words in the tree of `base`. A name only the branch
-/// held, added then removed before the release, is no change of the release: its entry
-/// belongs to another kind, or nowhere. The test is by word, anywhere in the tree: a name
-/// the version held in another sense passes, which only review sees.
+/// `[Unreleased]` describes the change from the last version, whose version commit is the merge
+/// base with the integration branch (`base`, found with `against`): an entry under `### Removed`
+/// removes what that version held, so every name it cites (`removed_entries`) is in `found`, the
+/// names git finds as words in the tree of `base`. A name only the branch held, added then removed
+/// before the release, is no change of the release: its entry belongs to another kind, or nowhere.
+/// The test is by word, anywhere in the tree: a name the version held in another sense passes,
+/// which only review sees.
 ///
 /// # Errors
 ///
@@ -1007,15 +1009,15 @@ pub fn removed_names_gate(
 /// Checks that every changed or fixed entry of `[Unreleased]` names something the last
 /// version has.
 ///
-/// `[Unreleased]` describes the change from the last version, whose version commit is the
-/// merge base with `main` (`base`, found with `against`): an entry under `### Changed` or
-/// `### Fixed` (the breaking ones apart, [`breaking_names_gate`]) says by name what it
-/// changes as that version has it, so at least one name it cites is in `found`, the names
-/// git finds as words in the tree of `base`, those of a span naming `cargo xtask check` apart.
-/// An entry citing none, or only names that version never had, describes what the release
-/// adds: it belongs to an entry under `### Added`. Its other names may be new (what the change adds to what it changes), and
-/// the test is by word, anywhere in the tree: an entry that changes one thing the version
-/// held and one it did not passes, which only review sees.
+/// `[Unreleased]` describes the change from the last version, whose version commit is the merge
+/// base with the integration branch (`base`, found with `against`): an entry under `### Changed` or
+/// `### Fixed` (the breaking ones apart, [`breaking_names_gate`]) says by name what it changes as
+/// that version has it, so at least one name it cites is in `found`, the names git finds as words
+/// in the tree of `base`, those of a span naming `cargo xtask check` apart. An entry citing none,
+/// or only names that version never had, describes what the release adds: it belongs to an entry
+/// under `### Added`. Its other names may be new (what the change adds to what it changes), and the
+/// test is by word, anywhere in the tree: an entry that changes one thing the version held and one
+/// it did not passes, which only review sees.
 ///
 /// # Errors
 ///
@@ -1045,7 +1047,8 @@ pub fn changed_names_gate(
     verdict("the changed and fixed entries of the changelog", problems)
 }
 
-/// Searches the tree of the merge base with `main` ([`main_base`]) for the names the
+/// Searches the tree of the merge base with the integration branch ([`integration_base`]) for
+/// the names the
 /// breaking, the removed, the changed and the fixed entries of `changelog` cite, then checks
 /// each entry ([`breaking_names_gate`], [`removed_names_gate`], [`changed_names_gate`]);
 /// nothing to search when there is no such entry (entries citing no name are judged too). The
@@ -1066,7 +1069,7 @@ pub(crate) fn breaking_names(runner: &mut dyn Runner, changelog: &str) -> Result
         return Ok(());
     }
     let names: BTreeSet<String> = entries.into_iter().flat_map(|(_, names)| names).collect();
-    let (base, against) = main_base(runner, "the names the changelog's entries cite")?;
+    let (base, against) = integration_base(runner, "the names the changelog's entries cite")?;
     // One alternation, which git searches many times faster than as many patterns: a name holds
     // letters, digits and `_` alone ([`cited_names`]), none of them an operator of the pattern.
     let searched: Vec<&str> = core::iter::once(CHANGELOG_TITLE)

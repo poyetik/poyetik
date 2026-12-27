@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `INTEGRATION_BASES`, where xtask reads what is final: the integration branch, `dev`, as the remote holds it (`REMOTE`, `INTEGRATION_BRANCH`), else `main` as the remote holds it, else as this clone does (`MAIN_BRANCH`); `dev` is read unless `main`, as the remote holds it, is ahead of it, `main` then, and nothing when they have diverged, the error naming the command that shows both; a branch is passed over only when it does not exist, never for a failure of git; and git is asked each branch by its full ref (`refs/remotes/origin/dev`), so that a local branch or a tag named like it (`origin/dev`, `main`), which git would read for its short name, is never read in its place.
+
+### Changed
+
+- **Breaking (`xtask`):** `MUTATION_BASES` holds one more base, `origin/dev`, tried after the branch's upstream and before `origin/main`, so that xtask measures against the integration branch, `dev`, when the remote has one; and the light check's and the native check's selections, the history gate's pins, the released changelog sections and the names the Breaking, Changed and Removed entries cite are read at the merge base with `INTEGRATION_BASES` (the remote's `dev` first, never a local one, which a stale ref would put far back), since what `dev` holds is final.
+
 ## [0.49.3] - 2026-12-30
 
 ### Fixed

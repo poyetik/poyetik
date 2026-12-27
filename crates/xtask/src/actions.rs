@@ -7,7 +7,7 @@ use std::io;
 use std::io::Write;
 
 use crate::{
-    changes::{licenses, main_base, rust_mutants_of_changed_lines, rust_mutants_of_changes},
+    changes::{integration_base, licenses, rust_mutants_of_changed_lines, rust_mutants_of_changes},
     citations::{citation_gate, citation_sources},
     cli::{bless, conformance},
     commit_citations::{
@@ -162,14 +162,15 @@ pub(crate) fn is_deletion(object: &str) -> bool {
     [40, 64].contains(&object.len()) && object.bytes().all(|byte| byte == b'0')
 }
 
-/// Reads the history of `main` and checks the gate's pins in it ([`pins_gate`]), then
+/// Reads the history of the integration branch ([`integration_base`]) and checks the gate's
+/// pins in it ([`pins_gate`]), then
 /// reads the history of `HEAD` and checks it, how its messages cite ([`citations_gate`]),
 /// that each commit marked `!` says what it breaks ([`breaking_marks_gate`], reading the
-/// changelog of each and of its parent), that no commit after the merge base with `main`
+/// changelog of each and of its parent), that no commit after that merge base
 /// edits a released section of the changelog ([`released_history_gate`]), and that no
 /// tracked file names one of its commits by its hash ([`commit_hashes_gate`]).
 pub(crate) fn history(runner: &mut dyn Runner) -> Result<(), Failure> {
-    let (base, against) = main_base(runner, "the commits the history gate is pinned to")?;
+    let (base, against) = integration_base(runner, "the commits the history gate is pinned to")?;
     let ancestors = runner.capture(&pins_command(&base)).map_err(|failure| {
         Failure::from(format!("cannot read the history of {against}: {failure}"))
     })?;
@@ -650,7 +651,8 @@ pub(crate) fn stryker_configs(runner: &mut dyn Runner) -> Result<(), Failure> {
 /// that they agree, that every line of `[Unreleased]` has a shape its gates read
 /// ([`unreleased_shape_gate`]), that it holds one entry per change
 /// ([`duplicate_entries_gate`]) and writes every breaking one as the gates read it
-/// ([`breaking_spellings_gate`]), that the released sections are as on main, that each
+/// ([`breaking_spellings_gate`]), that the released sections are as the integration branch
+/// holds them, that each
 /// breaking entry cites something the last version has ([`breaking_names`]), and that
 /// every pin more than one file states is its source's ([`tied_versions_gate`]).
 fn versions(runner: &mut dyn Runner) -> Result<(), Failure> {

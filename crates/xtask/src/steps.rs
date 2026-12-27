@@ -219,9 +219,10 @@ pub enum Action {
     /// Require every disabled TypeScript mutant to be reviewed, and every review to be
     /// current.
     EquivalentGate,
-    /// Require one project version everywhere, consistent with a well-formed changelog
-    /// (its format; the changelog entry of each change is the [`Action::HistoryGate`]'s),
-    /// whose released sections are as `main` holds them ([`released_sections_gate`](crate::release::released_sections_gate)).
+    /// Require one project version everywhere, consistent with a well-formed changelog (its format;
+    /// the changelog entry of each change is the [`Action::HistoryGate`]'s), whose released
+    /// sections are as the integration branch holds them
+    /// ([`released_sections_gate`](crate::release::released_sections_gate)).
     VersionGate,
     /// Empty each of these directories (relative to the root), creating them if needed:
     /// what a later step reads there is then produced by this run only.
@@ -2861,7 +2862,8 @@ pub(crate) fn consistency_steps() -> Vec<(Role, Step)> {
     gates.extend(text_steps());
     gates.extend([
         Step {
-            name: "One version everywhere, changelog well formed, released sections as on main"
+            name: "One version everywhere, changelog well formed, released sections as the \
+                   integration branch holds them"
                 .to_owned(),
             action: Action::VersionGate,
         },
@@ -3221,10 +3223,10 @@ pub fn gates_steps() -> Vec<Step> {
 /// A part of `cargo xtask check --native`: what CI's runner cannot prove, run on this
 /// machine.
 ///
-/// CI runs on `x86_64` Linux, with no GPU of its own; each part runs only when a change
-/// since `main` reaches a crate it runs ([`NativePart::runs`]), and every part when what
-/// decides xtask's checks or builds xtask changes (`changes::native_reached`), selected by
-/// `changes::native_parts`.
+/// CI runs on `x86_64` Linux, with no GPU of its own; each part runs only when a change since the
+/// merge base with the integration branch reaches a crate it runs ([`NativePart::runs`]), and every
+/// part when what decides xtask's checks or builds xtask changes (`changes::native_reached`),
+/// selected by `changes::native_parts`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NativePart {
     /// Every test of the root workspace on this machine's architecture: the floating-point

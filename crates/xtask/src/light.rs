@@ -4,7 +4,8 @@
 //! It runs the static gates of the checks ([`gates_steps`]), among them the build of each
 //! mutant of the root's and the GPU workspace's lines changed since the merge base, none
 //! tested, which refuses an unviable one left unreviewed, and the formatting and lints of each
-//! workspace; then, for the Rust crates the changes since `main` reach ([`reached_crates`]),
+//! workspace; then, for the Rust crates the changes since their merge base with the
+//! integration branch reach ([`reached_crates`]),
 //! their builds for the targets the full check builds them for (the libraries' portability, the
 //! native code of each architecture), their tests, their doc tests with each `compile_fail`
 //! code checked, and their coverage; and, for the TypeScript packages they reach
@@ -39,7 +40,7 @@ use std::io::Write;
 use crate::{
     actions::{crates_metadata, read_file, say},
     changes::{
-        Closures, Reach, changed_since, crate_builds, inputs_changed, main_base, reach,
+        Closures, Reach, changed_since, crate_builds, inputs_changed, integration_base, reach,
         say_versions_alone, widening_paths,
     },
     dependencies::{NPM_FIELDS, WORKSPACE_SCOPE},
@@ -281,7 +282,8 @@ pub(crate) fn package_uses(
         .collect()
 }
 
-/// The crates and packages the changes since the merge base with `main` reach ([`reached_crates`],
+/// The crates and packages the changes since the merge base with the integration branch
+/// ([`integration_base`]) reach ([`reached_crates`],
 /// [`reached_packages`]), each said on `out` with the path that reaches it, or that none is; and
 /// whether the WGSL gate runs: a tracked `.wgsl` file or the gate's own module
 /// ([`GATE_SOURCE`](crate::wgsl::GATE_SOURCE)) changed, each said, or a crate of the WGSL tools
@@ -297,7 +299,7 @@ pub(crate) fn light_selection(
     runner: &mut dyn Runner,
     out: &mut dyn Write,
 ) -> Result<(BTreeSet<&'static str>, Vec<Package>, bool), Failure> {
-    let (base, against) = main_base(runner, "the changes of the light check")?;
+    let (base, against) = integration_base(runner, "the changes of the light check")?;
     let changed = changed_since(runner, &base)?;
     let builds = crate_builds(&crates_metadata(runner)?)?;
     // A Cargo file or a `package.json` changed in the versions of the workspaces' own crates

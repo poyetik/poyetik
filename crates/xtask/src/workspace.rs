@@ -1164,21 +1164,55 @@ pub(crate) const GPU_CHECKED_OUT: &str = "mutants.out-check/gpu";
 /// What the changes of the default check are measured against, in order.
 ///
 /// The merge base of `HEAD` with the first of these that git resolves: the branch's
-/// upstream first, so that before a push the changes are what the push adds; then
-/// `origin/main`, then `main`, for a branch without an upstream. With none of them, the
-/// check fails and says to run `--full`.
-pub const MUTATION_BASES: [&str; 3] = ["@{upstream}", "origin/main", "main"];
+/// upstream first, so that before a push the changes are what the push adds; then the
+/// integration branch as the remote holds it (`origin/dev`), then `origin/main`, then
+/// `main`, for a branch without an upstream, so that a branch is measured against the
+/// integration branch when the remote has one ([`INTEGRATION_BASES`] says why no local
+/// `dev`). With none of them, the check fails and says to run `--full`.
+pub const MUTATION_BASES: [&str; 4] = ["@{upstream}", "origin/dev", "origin/main", "main"];
 
-/// What reached `main` is read against, in order.
+/// What the integration branch holds is read against, in order.
 ///
-/// What reached `main`: the algorithm versions spent (`spec/engine-design.md`, decision 29:
-/// a version number is spent when it reaches `main`) and the released sections of the
-/// changelog ([`released_sections_gate`](crate::release::released_sections_gate)).
+/// Pull requests merge into the integration branch, `dev`, and `main` moves only by a
+/// fast-forward to a commit of it: what `dev` holds is final, since the remote refuses
+/// its rewrites. So a version commit on `dev` is released as far as the checks go: its
+/// changelog sections are kept ([`released_sections_gate`](crate::release::released_sections_gate)),
+/// its names are the last version's (the Breaking, Changed and Removed gates), its commits
+/// may be pinned and cited (the history gate), and the light and native checks select what
+/// changed since it.
+///
+/// The merge base of `HEAD` with the first of these that exists: `dev` as the remote holds it, else
+/// `main` as the remote holds it (a remote without an integration branch), else `main` as this
+/// clone does (a clone with no remote); `dev` unless `main`, as the remote holds it, is ahead of
+/// it, `main` then, and none when they have diverged (`integration_base`, which passes over a
+/// branch only when it does not exist). No local `dev`: a local branch left behind its remote would
+/// put the base far back and widen every check, or hide what the integration branch already holds.
+/// Never the branch's upstream, unlike [`MUTATION_BASES`], which answer another question (what
+/// changed): a version pushed on a branch has not reached the integration branch, and successive
+/// changes on that branch share it. The algorithm versions spent alone are read against
+/// [`MAIN_BASES`].
+pub const INTEGRATION_BASES: [&str; 3] = ["origin/dev", "origin/main", "main"];
+
+/// What reached `main` is read against, in order: the algorithm versions spent alone.
+///
+/// The algorithm versions spent (`spec/engine-design.md`, decision 29: a version number is
+/// spent when it reaches `main`); everything else the checks read of what is final is read
+/// against the integration branch ([`INTEGRATION_BASES`]).
 /// The merge base of `HEAD` with the first of these that git resolves: `main` as the
 /// remote holds it, else as this clone does. Never the branch's upstream, unlike
 /// [`MUTATION_BASES`], which answer another question (what changed): a version pushed on a
 /// branch has not reached `main`, and successive changes on that branch share it.
 pub const MAIN_BASES: [&str; 2] = ["origin/main", "main"];
+/// The remote the branches of [`INTEGRATION_BASES`] are read at.
+pub const REMOTE: &str = "origin";
+
+/// The integration branch, which pull requests merge into, the first of
+/// [`INTEGRATION_BASES`] at [`REMOTE`].
+pub const INTEGRATION_BRANCH: &str = "dev";
+
+/// The branch that moves only by a fast-forward to a commit of [`INTEGRATION_BRANCH`], the
+/// second of [`INTEGRATION_BASES`] at [`REMOTE`] and the third in this clone.
+pub const MAIN_BRANCH: &str = "main";
 
 /// Stryker's incremental file, relative to its package.
 ///

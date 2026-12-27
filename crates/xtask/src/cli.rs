@@ -35,10 +35,11 @@ pub const USAGE: &str = "\
 usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list [--full [--parts]]|mutants <target>|bless [<option>...]|bless-benchmarks|commit-msg <file>|pre-push [pair...]|ci-parts <arg>...|apt-install|help>
   check [--full]        run every quality check, stopping at the first failure;
                         mutation testing covers the changes. Rust: the changes since
-                        the merge base with the upstream, origin/main or main; the
-                        crates an earlier default check of that base proved, unchanged
-                        since, are skipped (its mutation proof record, which --full
-                        never reads). TypeScript: since the last local Stryker run.
+                        the merge base with the upstream, origin/dev, origin/main or
+                        main; the crates an earlier default check of that base
+                        proved, unchanged since, are skipped (its mutation proof
+                        record, which --full never reads). TypeScript: since the last
+                        local Stryker run.
                         With --full, every mutant, as CI does, and every check runs
                         whatever fails, then every failure is reported. With --full
                         --part <part>, only that part, as one CI job runs it (the
@@ -55,27 +56,30 @@ usage: cargo xtask <check [--full [--part <part>]|--gates|--native|--light]|list
                         merge base, none tested; the loaded-files gate builds the
                         workspace; the network needed): part of every targeted check
   check --native        run here what CI's x86_64 Linux runner cannot, on
-                        aarch64-apple-darwin only (another host is a usage error),
-                        on committed work only: each part a change since the merge
-                        base with origin/main, else main, reaches, every part when what
-                        decides xtask's checks changes (its sources, the unviable
-                        reviews, the Cargo configuration, its build) (Rust tests:
-                        every test of the root workspace on this machine's
-                        architecture; audio: the audio conformance; visual: the
-                        visual conformance; WGSL: the WGSL tools workspace's tests;
-                        GPU: the GPU workspace's tests, time and mutants), stopping
-                        at the first failure; on an idle machine, for the GPU's time
+                        aarch64-apple-darwin only (another host is a usage error), on
+                        committed work only: each part a change since the merge base
+                        with origin/dev, unless origin/main is ahead of it (then
+                        origin/main) or the two have diverged (then none), else
+                        origin/main, else main, reaches, every part when what decides
+                        xtask's checks changes (its sources, the unviable reviews, the
+                        Cargo configuration, its build) (Rust tests: every test of the
+                        root workspace on this machine's architecture; audio: the
+                        audio conformance; visual: the visual conformance; WGSL: the
+                        WGSL tools workspace's tests; GPU: the GPU workspace's tests,
+                        time and mutants), stopping at the first failure; on an idle
+                        machine, for the GPU's time
   check --light         what the pre-push hook runs: the static gates, the formatting
-                        and lints of each workspace, then the builds, tests, doc
-                        tests and coverage of the crates the tracked files changed
-                        since the merge base with origin/main, else main, reach, and
-                        of every crate depending on them, and the checks and
-                        coverage of the TypeScript packages they reach, and the WGSL
-                        gate when a shader, the gate's own module or the WGSL tools
-                        changed; no mutant tested (the gates only build those of the
-                        changed lines, for their unviable reviews) and no fuzzing,
-                        which a pull request's full CI run proves before main;
-                        stopping at the first failure
+                        and lints of each workspace, then the builds, tests, doc tests
+                        and coverage of the crates the tracked files changed since the
+                        merge base with origin/dev, unless origin/main is ahead of it
+                        (then origin/main) or the two have diverged (then none), else
+                        origin/main, else main, reach, and of every crate depending on
+                        them, and the checks and coverage of the TypeScript packages
+                        they reach, and the WGSL gate when a shader, the gate's own
+                        module or the WGSL tools changed; no mutant tested (the gates
+                        only build those of the changed lines, for their unviable
+                        reviews) and no fuzzing, which a pull request's full CI run
+                        proves before main; stopping at the first failure
   list [--full]         list the checks of `check` (or `check --full`), in order; with
                         --full --parts, the parts of `check --full`
   mutants <target>      run every mutant of one target: a crate (its name), a Rust file
@@ -781,12 +785,14 @@ pub(crate) enum Task {
     CheckGates,
     /// What CI's runner cannot prove, on this machine, on committed work only: the opening
     /// gates, then the refusal of changes not committed the pre-push hook's check makes
-    /// ([`committed`]), then the parts of [`native_steps`] the changes since `main` reach
+    /// ([`committed`]), then the parts of [`native_steps`] the changes since the merge base
+    /// with the integration branch reach
     /// ([`native_parts`]), read once the preflight passed, since reading them runs cargo;
     /// none reached, it says so ([`NOTHING_NATIVE`]) and runs nothing more.
     CheckNative,
     /// What the pre-push hook runs: the opening gates, then the steps of the light check
-    /// ([`light_steps`]) for the crates and packages the changes since `main` reach
+    /// ([`light_steps`]) for the crates and packages the changes since the merge base with
+    /// the integration branch reach
     /// ([`light_selection`]), read once the preflight passed, since reading them runs cargo;
     /// stopping at the first failure. It tests no mutant: its gates build those of the
     /// changed lines only, for their unviable reviews.

@@ -275,7 +275,7 @@ const DEFAULT_CHECK_NAMES: &[&str] = &[
     "Every new of a crate is one call to a function mutation testing reaches",
     "Every reason of the registers NAMED_REGISTERS lists names what exists",
     "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
-    "One version everywhere, changelog well formed, released sections as on main",
+    "One version everywhere, changelog well formed, released sections as the integration branch holds them",
     "Commit messages, and a changelog entry for each change of behavior",
     "CI runs exactly the workflows xtask defines",
     "The parts of CI run every check of the full check once",
@@ -1139,7 +1139,10 @@ fn runs_every_step_and_reports_success() {
     // The zero tests step captures the IR build of each package that builds a module.
     // The conformance export empties the visual corpus's export directory too. The math layer
     // step captures the root's resolved metadata, for the walk of its graph.
-    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 88, 4);
+    // Each reading of the integration base (the history gate and the released sections) lists
+    // its branches and asks whether the integration branch holds main, two captures each
+    // (counted on a run, 2026-12-27).
+    let (tools, emptied, listed, captured, written) = (crate::TOOLS.len(), 17, 37, 88 + 4, 4);
     let vendored = vendored_operations();
     // Three of the commands are the doc tests' with their error codes checked: the
     // fixture's, then each workspace's; one per package another uses is its build, prepared
@@ -1441,7 +1444,7 @@ fn release_gate_runs_on_the_real_files() {
     assert_eq!(
         run_steps(&check_steps(CHANGES_MODE), &mut fake, &mut Vec::new())
             .map_err(|failure| failure.summary),
-        Err("One version everywhere, changelog well formed, released sections as on main: the versions and the changelog: 2 problems, listed above".to_owned()),
+        Err("One version everywhere, changelog well formed, released sections as the integration branch holds them: the versions and the changelog: 2 problems, listed above".to_owned()),
         "release gate failure is named"
     );
     for path in [CARGO_TOML.to_owned(), CHANGELOG.to_owned()]
@@ -1459,7 +1462,7 @@ fn release_gate_runs_on_the_real_files() {
         assert_eq!(
             run_steps(&release, &mut without, &mut Vec::new()),
             failed(format!(
-                "One version everywhere, changelog well formed, released sections as on main: \
+                "One version everywhere, changelog well formed, released sections as the integration branch holds them: \
                  cannot read {path}: missing"
             )),
             "missing {path}"
@@ -1917,7 +1920,7 @@ fn names_a_failed_step_once_as_the_user_reads_it() {
 }
 
 #[test]
-fn checks_the_pins_in_the_history_of_main() {
+fn checks_the_pins_in_the_history_of_the_integration_branch() {
     let mut unpinned = passing();
     let listed = unpinned.files.insert(
         format!("capture {}", PINS_LISTED.0),
@@ -1934,7 +1937,7 @@ fn checks_the_pins_in_the_history_of_main() {
         run_steps(&check_steps(CHANGES_MODE), &mut unpinned, &mut Vec::new()),
         Err(Failure {
             summary: "Commit messages, and a changelog entry for each change of behavior: the \
-                      history gate is pinned to commits main does not hold: 2 problems, listed \
+                      history gate is pinned to commits the integration branch does not hold: 2 problems, listed \
                       above"
                 .to_owned(),
             details: ["SCOPES_SINCE", "BREAKING_SINCE"]
@@ -1942,7 +1945,7 @@ fn checks_the_pins_in_the_history_of_main() {
                     format!(
                         "{name} names 8ff0722ec0273e176d23865891563e8bbe8a1c41, which is not in \
                          the history of fed4560000000000000000000000000000000000 (merge base \
-                         with origin/main): pin a commit main holds"
+                         with origin/dev): pin a commit the integration branch holds"
                     )
                 })
                 .to_vec(),
@@ -1956,7 +1959,7 @@ fn checks_the_pins_in_the_history_of_main() {
         run_steps(&check_steps(CHANGES_MODE), &mut unread, &mut Vec::new()),
         failed(
             "Commit messages, and a changelog entry for each change of behavior: cannot read \
-             the history of origin/main: `git log --format=%H \
+             the history of origin/dev: `git log --format=%H \
              fed4560000000000000000000000000000000000` exited with code 1: failed"
         ),
         "a history git cannot list"
@@ -3580,7 +3583,7 @@ fn runs_the_static_gates_of_the_full_check_alone() {
             "Every new of a crate is one call to a function mutation testing reaches",
             "Every reason of the registers NAMED_REGISTERS lists names what exists",
             "Every source of the CPU reference mutated against the visual corpus or left out with its reason",
-            "One version everywhere, changelog well formed, released sections as on main",
+            "One version everywhere, changelog well formed, released sections as the integration branch holds them",
             "Commit messages, and a changelog entry for each change of behavior",
             "CI runs exactly the workflows xtask defines",
             "The parts of CI run every check of the full check once",

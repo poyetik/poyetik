@@ -42,10 +42,10 @@ pub const BREAKING_ENTRY: &str = "- **Breaking";
 /// [`SCOPES_SINCE`], [`CHANGELOG_SINCE`], [`BREAKING_SINCE`], [`CITATIONS_SINCE`], then
 /// each of [`CI_MARKER_EXEMPT`] and of [`SKIP_MARKER_EXEMPT`].
 ///
-/// Each must be a commit of `main` ([`pins_gate`]): a branch's commits may be rewritten
-/// before its merge (a fix folded in, its version commit made again on top), so a pin to a
-/// commit only a branch holds may name, after the merge, a commit the history of `main`
-/// does not hold.
+/// Each must be a commit of the integration branch ([`pins_gate`]): a branch's commits may
+/// be rewritten before its merge (a fix folded in, its version commit made again on top),
+/// so a pin to a commit only a branch holds may name, after the merge, a commit the history
+/// of the integration branch does not hold.
 #[must_use]
 pub fn history_pins() -> Vec<(&'static str, &'static str)> {
     [
@@ -68,7 +68,7 @@ pub fn pins_command(base: &str) -> Cmd {
 
 /// Checks that every pin of `pins` (a constant's name, its commit) is a commit of
 /// `ancestors`, the history of `base`, the merge base of `HEAD` with `against`, one of
-/// [`MAIN_BASES`](crate::workspace::MAIN_BASES) (the output of [`pins_command`]).
+/// [`INTEGRATION_BASES`](crate::workspace::INTEGRATION_BASES) (the output of [`pins_command`]).
 ///
 /// A pin a branch alone holds is refused on that branch, before a rewrite of the branch can
 /// drop it ([`history_pins`]), and so is a pin no longer in the history at all.
@@ -88,12 +88,12 @@ pub fn pins_gate(
         .map(|(name, hash)| {
             format!(
                 "{name} names {hash}, which is not in the history of {base} (merge base \
-                 with {against}): pin a commit main holds"
+                 with {against}): pin a commit the integration branch holds"
             )
         })
         .collect();
     verdict(
-        "the history gate is pinned to commits main does not hold",
+        "the history gate is pinned to commits the integration branch does not hold",
         problems,
     )
 }

@@ -197,7 +197,7 @@ fn fails_in_the_default_check_when_the_changes_cannot_be_listed() {
     let baseless_verdict = run_steps(&step(CHANGES_MODE), &mut baseless, &mut Vec::new());
     assert_eq!(
         baseless_verdict.clone().map_err(|failure| failure.summary),
-        Err("corpus: no base to measure the changes against: HEAD shares no history with any of @{upstream}, origin/main, main (see: cargo xtask check --full)".to_owned()),
+        Err("corpus: no base to measure the changes against: HEAD shares no history with any of @{upstream}, origin/dev, origin/main, main (see: cargo xtask check --full)".to_owned()),
         "no merge base: {baseless_verdict:?}"
     );
     for (broken, why) in [

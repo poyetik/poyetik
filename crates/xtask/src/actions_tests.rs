@@ -2418,7 +2418,7 @@ fn changelog_and_machine_rules() -> Vec<Rule> {
         (
             "changed_names_gate",
             Action::VersionGate,
-            "step: the changed and fixed entries of the changelog: CHANGELOG.md:13: a changed or fixed entry cites no name that fed4560000000000000000000000000000000000 (merge base with origin/main) holds (newer): name what it changes as the last version has it %see%git diff --stat fed4560000000000000000000000000000000000), or say it in the entry under `### Added` of what the release adds",
+            "step: the changed and fixed entries of the changelog: CHANGELOG.md:13: a changed or fixed entry cites no name that fed4560000000000000000000000000000000000 (merge base with origin/dev) holds (newer): name what it changes as the last version has it %see%git diff --stat fed4560000000000000000000000000000000000), or say it in the entry under `### Added` of what the release adds",
             |fake| {
                 let log = fake
                     .files
@@ -2907,7 +2907,10 @@ const HELD_ELSEWHERE: [(&str, &[&str]); 33] = [
         "reads_a_disable_comment_in_every_kind_stryker_mutates",
         &["equivalent_gate"],
     ),
-    ("checks_the_pins_in_the_history_of_main", &["pins_gate"]),
+    (
+        "checks_the_pins_in_the_history_of_the_integration_branch",
+        &["pins_gate"],
+    ),
     (
         "runs_the_breaking_rule_with_the_history",
         &["breaking_bang_gate"],
@@ -2966,15 +2969,15 @@ const HELD_ELSEWHERE: [(&str, &[&str]); 33] = [
         ],
     ),
     (
-        "reads_the_released_sections_against_main",
+        "reads_the_released_sections_against_the_integration_branch",
         &["released_sections_gate"],
     ),
     (
-        "searches_the_breaking_names_against_main",
+        "searches_the_breaking_names_against_the_integration_branch",
         &["breaking_names_gate"],
     ),
     (
-        "searches_the_removed_names_against_main",
+        "searches_the_removed_names_against_the_integration_branch",
         &["removed_names_gate"],
     ),
     (
@@ -3147,11 +3150,22 @@ fn stops_each_gate_at_whichever_read_fails() {
                     .split_whitespace()
                     .map(|word| word.trim_matches(['"', '[', ']']))
                     .collect();
-                let named = failed.as_ref().is_err_and(|said| {
-                    words.iter().take(3).all(|word| said.contains(word))
-                        || (subject.starts_with("git merge-base ")
-                            && words.last().is_some_and(|word| said.contains(word)))
-                });
+                // A merge base tried before the last of its list gives way to the next
+                // (`gives_way`): the gate ends as it does with that base absent, and naming
+                // it is not enough. Any other failure is named.
+                let named = if crate::tests::gives_way(subject) {
+                    let mut absent = passing();
+                    let _absent = absent.files.remove(&format!("capture {subject}"));
+                    failed
+                        == run_steps(&step, &mut absent, &mut Vec::new())
+                            .map_err(|failure| failure.summary)
+                } else {
+                    failed.as_ref().is_err_and(|said| {
+                        words.iter().take(3).all(|word| said.contains(word))
+                            || (subject.starts_with("git merge-base ")
+                                && words.last().is_some_and(|word| said.contains(word)))
+                    })
+                };
                 if !named {
                     unnamed.push(format!("{gate} | {call} | {failed:?}"));
                 }
@@ -3188,7 +3202,10 @@ fn stops_each_gate_at_whichever_read_fails() {
     // text file: history, conflict markers, list counts, retired patterns and citations
     // (counted on a run, 2026-12-23). The rest's figures gate, its reads of the two texts and
     // of the rest's record, and the three files the fake holds for it, read by the gates of
-    // every tracked text file, add 23 (counted on a run, 2026-12-25).
+    // every tracked text file, add 23 (counted on a run, 2026-12-25). Each reading of the
+    // integration base by a gate (the history gate and the released sections) lists its
+    // branches and asks whether the integration branch holds main, each capture failing two
+    // ways, adding eight (counted on a run, 2026-12-27).
     assert_eq!(
         calls,
         1615 + 187
@@ -3196,6 +3213,7 @@ fn stops_each_gate_at_whichever_read_fails() {
             + 2
             + 5
             + 23
+            + 8
             + 12 * crate::tests::extra_fake_sources()
             + crate::tests::decimals_gate_operations(),
         "every way each gate's calls fail"

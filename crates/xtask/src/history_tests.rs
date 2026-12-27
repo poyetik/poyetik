@@ -100,7 +100,7 @@ fn pins_the_history_gate_to_exactly() {
 }
 
 #[test]
-fn refuses_a_pin_main_does_not_hold() {
+fn refuses_a_pin_the_integration_branch_does_not_hold() {
     let base = ("fed4560", "origin/main");
     let held = "aaaaaaaaaa\nbbbbbbbbbb\ncccccccccc\n";
     let pins = [
@@ -120,9 +120,9 @@ fn refuses_a_pin_main_does_not_hold() {
         assert_eq!(
             crate::pins_gate(&shown, held, base),
             failed(format!(
-                "the history gate is pinned to commits main does not hold: {} names \
+                "the history gate is pinned to commits the integration branch does not hold: {} names \
                  dddddddddd, which is not in the history of fed4560 (merge base with \
-                 origin/main): pin a commit main holds",
+                 origin/main): pin a commit the integration branch holds",
                 pins[missing].0
             )),
             "{}: named by its constant",
@@ -132,13 +132,13 @@ fn refuses_a_pin_main_does_not_hold() {
     assert_eq!(
         crate::pins_gate(&pins, "aaaaaaaaaa\n", base),
         found(
-            "the history gate is pinned to commits main does not hold",
+            "the history gate is pinned to commits the integration branch does not hold",
             &[
                 "SECOND names bbbbbbbbbb, which is not in the history of fed4560 (merge base \
-                 with origin/main): pin a commit main holds"
+                 with origin/main): pin a commit the integration branch holds"
                     .to_owned(),
                 "THIRD names cccccccccc, which is not in the history of fed4560 (merge base \
-                 with origin/main): pin a commit main holds"
+                 with origin/main): pin a commit the integration branch holds"
                     .to_owned()
             ]
         ),
@@ -151,9 +151,9 @@ fn refuses_a_pin_main_does_not_hold() {
             base
         ),
         failed(
-            "the history gate is pinned to commits main does not hold: FIRST names \
+            "the history gate is pinned to commits the integration branch does not hold: FIRST names \
              aaaaaaaaaa, which is not in the history of fed4560 (merge base with \
-             origin/main): pin a commit main holds"
+             origin/main): pin a commit the integration branch holds"
         ),
         "a whole line, never a part of one"
     );
@@ -204,9 +204,9 @@ fn checks_the_pins_git_really_lists() {
         assert_eq!(
             crate::pins_gate(&[(name, pin)], &ancestors, at),
             failed(format!(
-                "the history gate is pinned to commits main does not hold: {name} names \
+                "the history gate is pinned to commits the integration branch does not hold: {name} names \
                  {pin}, which is not in the history of {} (merge base with main): pin a \
-                 commit main holds",
+                 commit the integration branch holds",
                 base.trim()
             )),
             "{name}: its object still exists, but main does not hold it"

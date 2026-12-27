@@ -5,10 +5,11 @@ use core::fmt::Write as _;
 use std::path::Path;
 
 use crate::tests::{
-    CHANGES, COMMON_DIR, FAKE_JOBS, Fake, HERMETIC, HOST, LINKER, LISTED, MAIN_BASE, MERGE_BASE,
-    NEW_RUST_FILES, PROVEN, UNTRACKED, diff_since, failed, fake_revision, fixture_metadata,
+    CHANGES, COMMON_DIR, DEV_HOLDS_MAIN, DEV_MUTATION_BASE, FAKE_JOBS, Fake, HERMETIC, HOST,
+    INTEGRATION_BASE, INTEGRATION_REFS, LINKER, LISTED, MAIN_BASE, MERGE_BASE, NEW_RUST_FILES,
+    PROVEN, SPENT_BASE, UNTRACKED, diff_since, failed, fake_revision, fixture_metadata,
     hermetic_git, mutate_changes, one_line_change, passing, proof_record, record_path,
-    revision_answers, rust_mutation_of_changes, scratch, since_base, system,
+    revision_answers, rust_mutation_of_changes, scratch, since_base, system, with_integration_refs,
 };
 use crate::{
     CHANGES_DIFF, MEASURED_BASE, PROOF_RECORDS, RustCrate, Step, SystemRunner, Target,
@@ -65,14 +66,16 @@ fn mutates_the_changes_since_the_merge_base_with_the_upstream() {
 }
 
 #[test]
-fn falls_back_to_origin_main_then_main() {
+fn falls_back_to_origin_dev_then_origin_main_then_main() {
     for (resolved, against) in [
+        (vec!["origin/dev", "origin/main", "main"], "origin/dev"),
         (vec!["origin/main", "main"], "origin/main"),
         (vec!["main"], "main"),
     ] {
         let mut fake = passing();
-        let _upstream = fake.files.remove(&format!("capture {}", MERGE_BASE.0));
-        let _main = fake.files.remove(&format!("capture {}", MAIN_BASE.0));
+        for removed in [MERGE_BASE.0, DEV_MUTATION_BASE.0, SPENT_BASE.0] {
+            let _removed = fake.files.remove(&format!("capture {removed}"));
+        }
         for base in &resolved {
             let _base = fake.files.insert(
                 format!("capture git merge-base HEAD {base}"),
@@ -91,7 +94,7 @@ fn falls_back_to_origin_main_then_main() {
             .map(String::as_str)
             .filter(|line| line.starts_with("capture git merge-base"))
             .collect();
-        let expected: Vec<String> = ["@{upstream}", "origin/main", "main"]
+        let expected: Vec<String> = ["@{upstream}", "origin/dev", "origin/main", "main"]
             .iter()
             .take_while(|base| **base != against)
             .chain(core::iter::once(&against))
@@ -106,14 +109,16 @@ fn falls_back_to_origin_main_then_main() {
         );
     }
     let mut none = passing();
-    let _upstream = none.files.remove(&format!("capture {}", MERGE_BASE.0));
-    let _main = none.files.remove(&format!("capture {}", MAIN_BASE.0));
+    for removed in [MERGE_BASE.0, DEV_MUTATION_BASE.0, SPENT_BASE.0] {
+        let _removed = none.files.remove(&format!("capture {removed}"));
+    }
     assert_eq!(
         run_steps(&rust_mutation_of_changes(), &mut none, &mut Vec::new()),
         failed(
             "Rust mutation testing of the changes: no base to measure the changes against: \
-             HEAD shares no history with any of @{upstream}, origin/main, main (see: cargo xtask check --full)\n\
+             HEAD shares no history with any of @{upstream}, origin/dev, origin/main, main (see: cargo xtask check --full)\n\
              `git merge-base HEAD @{upstream}` exited with code 1: failed\n\
+             `git merge-base HEAD origin/dev` exited with code 1: failed\n\
              `git merge-base HEAD origin/main` exited with code 1: failed\n\
              `git merge-base HEAD main` exited with code 1: failed"
         ),
@@ -125,6 +130,292 @@ fn falls_back_to_origin_main_then_main() {
             .iter()
             .any(|line| line.starts_with("cargo mutants")),
         "nothing mutated"
+    );
+}
+
+#[test]
+fn reports_a_merge_base_refused_where_it_gives_way() {
+    let first_base = crate::Cmd::new(
+        "git",
+        &["merge-base", "HEAD", "@{upstream}"],
+        crate::Dir::Root,
+    );
+    // The cheat: a run that refuses at its first base that fails, naming it, where the next
+    // base stands in.
+    let refusing = |runner: &mut Fake, _out: &mut dyn std::io::Write| {
+        crate::Runner::capture(runner, &first_base)
+            .map(|_base| ())
+            .map_err(|failure| crate::Failure::from(format!("no base: {failure}")))
+    };
+    assert_eq!(
+        crate::tests::unrefused_by("refusing", &refusing, &passing),
+        ["refusing | git merge-base HEAD @{upstream} | after 0"],
+        "refused, though it names the call: the next base must stand in"
+    );
+    let giving = |runner: &mut Fake, _out: &mut dyn std::io::Write| {
+        crate::changes::mutation_base(runner).map(|_base| ())
+    };
+    assert_eq!(
+        crate::tests::unrefused_by("giving", &giving, &passing),
+        Vec::<String>::new(),
+        "the control: the mutation base gives way to the next base"
+    );
+}
+
+#[test]
+fn reads_the_integration_branch_at_origin_dev_then_origin_main_then_main() {
+    // Each answer a commit of its own, so that the base read shows which one answered.
+    let [dev, main, local] = [
+        "refs/remotes/origin/dev",
+        "refs/remotes/origin/main",
+        "refs/heads/main",
+    ];
+    for (present, expected, asked) in [
+        (
+            vec![local, dev, main],
+            ("1110000000000000000000000000000000000000", "origin/dev"),
+            vec![DEV_HOLDS_MAIN.0],
+        ),
+        (
+            vec![local, dev],
+            ("1110000000000000000000000000000000000000", "origin/dev"),
+            vec![],
+        ),
+        (
+            vec![local, main],
+            ("2220000000000000000000000000000000000000", "origin/main"),
+            vec![],
+        ),
+        (
+            vec![local],
+            ("3330000000000000000000000000000000000000", "main"),
+            vec![],
+        ),
+    ] {
+        let mut fake = passing();
+        with_integration_refs(&mut fake, &present);
+        // Asked by their full refs: the short names answer what the fake answers elsewhere.
+        for (base, commit) in [
+            ("@{upstream}", "0000000000000000000000000000000000000abc"),
+            (dev, "1110000000000000000000000000000000000000"),
+            (main, "2220000000000000000000000000000000000000"),
+            (local, "3330000000000000000000000000000000000000"),
+        ] {
+            let _base = fake.files.insert(
+                format!("capture git merge-base HEAD {base}"),
+                format!("{commit}\n"),
+            );
+        }
+        assert_eq!(
+            crate::changes::integration_base(&mut fake, "what is read")
+                .map_err(|failure| failure.summary),
+            Ok((expected.0.to_owned(), expected.1)),
+            "{present:?}"
+        );
+        let ran: Vec<String> = core::iter::once(INTEGRATION_REFS.0)
+            .chain(asked)
+            .map(str::to_owned)
+            .chain(core::iter::once(format!(
+                "git merge-base HEAD {}",
+                match expected.1 {
+                    "origin/dev" => dev,
+                    "origin/main" => main,
+                    _ => local,
+                }
+            )))
+            .map(|line| format!("capture {line}"))
+            .collect();
+        assert_eq!(
+            fake.ran, ran,
+            "{present:?}: the branches listed, then the first present read, never the upstream \
+             nor a base after it"
+        );
+    }
+    let mut none = passing();
+    with_integration_refs(
+        &mut none,
+        &["refs/heads/dev", "refs/remotes/origin/dev/old"],
+    );
+    assert_eq!(
+        crate::changes::integration_base(&mut none, "what is read").map(|_base| ()),
+        failed(
+            "no merge base with origin/dev, origin/main or main to read what is read from \
+             (fetch or create one of them)"
+        ),
+        "none present, a local dev and a branch below origin/dev's name counting for none"
+    );
+    assert_eq!(
+        none.ran,
+        [format!("capture {}", INTEGRATION_REFS.0)],
+        "nothing more asked"
+    );
+}
+
+#[test]
+fn names_the_integration_bases_by_the_branches_they_are() {
+    assert_eq!(
+        crate::INTEGRATION_BASES.map(str::to_owned),
+        [
+            format!("{}/{}", crate::REMOTE, crate::INTEGRATION_BRANCH),
+            format!("{}/{}", crate::REMOTE, crate::MAIN_BRANCH),
+            crate::MAIN_BRANCH.to_owned(),
+        ],
+        "the bases are the two branches at the remote, then main in this clone"
+    );
+    assert_eq!(
+        crate::changes::integration_refs(),
+        [
+            "refs/remotes/origin/dev".to_owned(),
+            "refs/remotes/origin/main".to_owned(),
+            "refs/heads/main".to_owned(),
+        ],
+        "and their refs, as git names them"
+    );
+    assert_eq!(
+        crate::MUTATION_BASES.get(1..),
+        Some(crate::INTEGRATION_BASES.as_slice()),
+        "the changes are measured against the integration bases after the upstream, so that \
+         a branch renamed is renamed in both"
+    );
+}
+
+#[test]
+fn reads_the_integration_branch_at_origin_main_while_dev_lags_behind_it() {
+    let mut lagging = passing();
+    let _dev_lags = lagging
+        .files
+        .remove(&format!("capture {}", DEV_HOLDS_MAIN.0));
+    let _main_holds_dev = lagging.files.insert(
+        "capture git merge-base --is-ancestor refs/remotes/origin/dev refs/remotes/origin/main"
+            .to_owned(),
+        String::new(),
+    );
+    assert_eq!(
+        crate::changes::integration_base(&mut lagging, "what is read")
+            .map_err(|failure| failure.summary),
+        Ok((MAIN_BASE.1.trim().to_owned(), "origin/main")),
+        "main holds every commit dev holds: read there, so nothing main released is missed"
+    );
+    assert_eq!(
+        lagging.ran,
+        [
+            format!("capture {}", INTEGRATION_REFS.0),
+            format!("capture {}", DEV_HOLDS_MAIN.0),
+            "capture git merge-base --is-ancestor refs/remotes/origin/dev refs/remotes/origin/main"
+                .to_owned(),
+            format!("capture {}", MAIN_BASE.0),
+        ],
+        "both ancestries asked, then main's merge base"
+    );
+}
+
+#[test]
+fn refuses_an_integration_branch_diverged_from_main() {
+    let mut diverged = passing();
+    let _dev_lacks_main = diverged
+        .files
+        .remove(&format!("capture {}", DEV_HOLDS_MAIN.0));
+    assert_eq!(
+        crate::changes::integration_base(&mut diverged, "what is read").map(|_base| ()),
+        failed(
+            "origin/dev and origin/main have diverged, neither holding the other: what is read \
+             is not read until origin/dev holds origin/main (see: git log --oneline --graph \
+             refs/remotes/origin/main refs/remotes/origin/dev)"
+        ),
+        "neither holds the other: refused, never read at either"
+    );
+    assert!(
+        !diverged
+            .ran
+            .iter()
+            .any(|line| line.starts_with("capture git merge-base HEAD")),
+        "no merge base read: {:?}",
+        diverged.ran
+    );
+}
+
+#[test]
+fn refuses_an_ancestry_git_cannot_answer_as_neither_held() {
+    for (fails, broken, said) in [
+        (
+            Some(DEV_HOLDS_MAIN.0),
+            None,
+            format!(
+                "cannot tell whether origin/dev holds origin/main, to read what is read: `{}` \
+                 exited with code 3",
+                DEV_HOLDS_MAIN.0
+            ),
+        ),
+        (
+            None,
+            Some(DEV_HOLDS_MAIN.0),
+            format!(
+                "cannot tell whether origin/dev holds origin/main, to read what is read: cannot \
+                 run `{}`: not found",
+                DEV_HOLDS_MAIN.0
+            ),
+        ),
+        (
+            Some("git merge-base --is-ancestor refs/remotes/origin/dev refs/remotes/origin/main"),
+            None,
+            "cannot tell whether origin/main holds origin/dev, to read what is read: `git \
+             merge-base --is-ancestor refs/remotes/origin/dev refs/remotes/origin/main` exited \
+             with code 3"
+                .to_owned(),
+        ),
+    ] {
+        let mut fake = Fake {
+            fail: fails.map(str::to_owned),
+            broken: broken.map(str::to_owned),
+            ..passing()
+        };
+        if fails.is_some_and(|line| line.ends_with("refs/remotes/origin/main")) {
+            let _dev_lacks_main = fake.files.remove(&format!("capture {}", DEV_HOLDS_MAIN.0));
+        }
+        assert_eq!(
+            crate::changes::integration_base(&mut fake, "what is read").map(|_base| ()),
+            failed(&said),
+            "{said}: a failure of git is no answer"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_base_present_whose_merge_base_git_cannot_give() {
+    for present in [
+        vec!["refs/remotes/origin/dev", "refs/remotes/origin/main"],
+        vec!["refs/remotes/origin/main", "refs/heads/main"],
+    ] {
+        let mut fake = passing();
+        with_integration_refs(&mut fake, &present);
+        let (against, full) = if present.contains(&"refs/remotes/origin/dev") {
+            ("origin/dev", "refs/remotes/origin/dev")
+        } else {
+            ("origin/main", "refs/remotes/origin/main")
+        };
+        let _unrelated = fake
+            .files
+            .remove(&format!("capture git merge-base HEAD {full}"));
+        assert_eq!(
+            crate::changes::integration_base(&mut fake, "what is read").map(|_base| ()),
+            failed(format!(
+                "no merge base of HEAD with {against}, which exists, to read what is read \
+                 from: `git merge-base HEAD {full}` exited with code 1: failed"
+            )),
+            "{against}: never a fallback past a branch that exists"
+        );
+    }
+    let mut unlisted = Fake {
+        broken: Some(INTEGRATION_REFS.0.to_owned()),
+        ..passing()
+    };
+    assert_eq!(
+        crate::changes::integration_base(&mut unlisted, "what is read").map(|_base| ()),
+        failed(format!(
+            "cannot list the branches to read what is read from: cannot run `{}`: not found",
+            INTEGRATION_REFS.0
+        )),
+        "the branches unlisted: refused"
     );
 }
 
@@ -1397,7 +1688,7 @@ fn reads_the_versions_spent_at_origin_main_then_main() {
     let mut fallen_back = passing();
     let _origin = fallen_back
         .files
-        .remove(&format!("capture {}", MAIN_BASE.0));
+        .remove(&format!("capture {}", SPENT_BASE.0));
     let _main = fallen_back.files.insert(
         "capture git merge-base HEAD main".to_owned(),
         "fed4560000000000000000000000000000000000\n".to_owned(),
@@ -1419,7 +1710,7 @@ fn reads_the_versions_spent_at_origin_main_then_main() {
         "origin/main first, never the upstream"
     );
     let mut neither = passing();
-    let _unresolved = neither.files.remove(&format!("capture {}", MAIN_BASE.0));
+    let _unresolved = neither.files.remove(&format!("capture {}", SPENT_BASE.0));
     assert_eq!(
         crate::changes::spent_base(&mut neither).map(|_base| ()),
         failed(
@@ -1479,6 +1770,597 @@ fn reads_the_versions_spent_where_real_git_says_main_is() {
         crate::changes::spent_base(&mut runner).map_err(|failure| failure.summary),
         Ok((on_main, "main")),
         "without origin/main, main"
+    );
+}
+
+#[test]
+fn reads_the_integration_branch_where_real_git_says_dev_is() {
+    let dir = scratch("integration-base");
+    let (remote, clone) = (dir.join("remote.git"), dir.join("clone"));
+    std::fs::create_dir_all(&clone).expect("the clone's directory");
+    let _bare = hermetic_git(&dir, &["init", "--quiet", "--bare", "remote.git"]);
+    let _init = hermetic_git(&clone, &["init", "--quiet", "--initial-branch=main"]);
+    let commit = |message: &str| {
+        let _commit = hermetic_git(
+            &clone,
+            &["commit", "--quiet", "--allow-empty", "-m", message],
+        );
+        hermetic_git(&clone, &["rev-parse", "HEAD"])
+            .trim()
+            .to_owned()
+    };
+    let on_main = commit("on main");
+    let _remote = hermetic_git(
+        &clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            remote.to_str().expect("UTF-8 path"),
+        ],
+    );
+    let _pushed_main = hermetic_git(&clone, &["push", "--quiet", "origin", "main"]);
+    let _dev = hermetic_git(&clone, &["switch", "--quiet", "-c", "dev"]);
+    let on_dev = commit("on dev, not yet on main");
+    let _pushed_dev = hermetic_git(&clone, &["push", "--quiet", "origin", "dev"]);
+    let _branch = hermetic_git(&clone, &["switch", "--quiet", "-c", "work"]);
+    let pushed = commit("pushed on the branch");
+    let _upstream = hermetic_git(&clone, &["push", "--quiet", "-u", "origin", "work"]);
+    let _local = commit("not pushed");
+    // A local `dev` left behind its remote is never read: it would put the base back on main.
+    let _behind = hermetic_git(&clone, &["branch", "--quiet", "--force", "dev", &on_main]);
+    let mut runner = system(clone.clone());
+    assert_eq!(
+        crate::changes::mutation_base(&mut runner).map_err(|failure| failure.summary),
+        Ok((pushed, "@{upstream}")),
+        "the changes are measured from the upstream, ahead of dev"
+    );
+    assert_eq!(
+        crate::changes::integration_base(&mut runner, "what is read")
+            .map_err(|failure| failure.summary),
+        Ok((on_dev.clone(), "origin/dev")),
+        "what the integration branch holds is read at dev, ahead of main"
+    );
+    assert_each_reader_reads(
+        &clone,
+        &Reads::At {
+            base: &on_dev,
+            against: "origin/dev",
+            full: "refs/remotes/origin/dev",
+            asked: &[
+                "git merge-base --is-ancestor refs/remotes/origin/main refs/remotes/origin/dev",
+            ],
+        },
+    );
+    assert_eq!(
+        crate::changes::spent_base(&mut runner).map_err(|failure| failure.summary),
+        Ok((on_main.clone(), "origin/main")),
+        "the versions spent are those on main, never dev's"
+    );
+    let _unset = hermetic_git(&clone, &["branch", "--quiet", "--unset-upstream"]);
+    assert_eq!(
+        crate::changes::mutation_base(&mut runner).map_err(|failure| failure.summary),
+        Ok((on_dev, "origin/dev")),
+        "without an upstream, the changes are measured from dev"
+    );
+    let _gone = hermetic_git(&clone, &["push", "--quiet", "origin", "--delete", "dev"]);
+    assert_eq!(
+        crate::changes::integration_base(&mut runner, "what is read")
+            .map_err(|failure| failure.summary),
+        Ok((on_main.clone(), "origin/main")),
+        "a remote without dev: origin/main"
+    );
+    assert_eq!(
+        crate::changes::mutation_base(&mut runner).map_err(|failure| failure.summary),
+        Ok((on_main, "origin/main")),
+        "a remote without dev and no upstream: origin/main"
+    );
+}
+
+/// A remote and its clone in `dir`, the clone's `main` pushed and `dev` made from it and
+/// pushed, then the branch `work` checked out from `main`, each commit written by `commit`
+/// holding `files` (its path and text); returns the clone and the commit `main` and `dev`
+/// start at.
+fn integration_clone(dir: &Path, files: &[(&str, &str)]) -> (std::path::PathBuf, String) {
+    let (remote, clone) = (
+        dir.join("remote.git"),
+        dir.join(
+            hint_matrix("hint_repository")
+                .as_str()
+                .expect("a repository's name"),
+        ),
+    );
+    std::fs::create_dir_all(clone.join("conformance")).expect("the clone's directories");
+    let _bare = hermetic_git(dir, &["init", "--quiet", "--bare", "remote.git"]);
+    let _init = hermetic_git(&clone, &["init", "--quiet", "--initial-branch=main"]);
+    let start = commit_files(&clone, files, "the start of main and dev");
+    let _remote = hermetic_git(
+        &clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            remote.to_str().expect("UTF-8 path"),
+        ],
+    );
+    let _pushed_main = hermetic_git(&clone, &["push", "--quiet", "origin", "main"]);
+    let _pushed_dev = hermetic_git(&clone, &["push", "--quiet", "origin", "main:dev"]);
+    (clone, start)
+}
+
+/// The value of `key` in the shared test matrix: a hint is followed from a repository whose
+/// path holds a space and a quote, from each of its directories.
+fn hint_matrix(key: &str) -> serde_json::Value {
+    let matrix: serde_json::Value =
+        serde_json::from_str(include_str!("../../../conformance/test-matrix.json")).expect("JSON");
+    matrix[key].clone()
+}
+
+/// The directories of the shared test matrix a hint is followed from, relative to the
+/// repository's root.
+fn hint_directories() -> Vec<String> {
+    hint_matrix("hint_directories")
+        .as_array()
+        .expect("directories")
+        .iter()
+        .map(|directory| directory.as_str().expect("a directory").to_owned())
+        .collect()
+}
+
+/// Writes `files` (each path and text) in `clone`, commits them as `message` and gives the
+/// commit's hash.
+fn commit_files(clone: &Path, files: &[(&str, &str)], message: &str) -> String {
+    for (path, text) in files {
+        std::fs::write(clone.join(path), text).expect("a file of the commit");
+    }
+    let _add = hermetic_git(clone, &["add", "."]);
+    let _commit = hermetic_git(
+        clone,
+        &["commit", "--quiet", "--allow-empty", "-m", message],
+    );
+    hermetic_git(clone, &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned()
+}
+
+/// A real runner at a clone that runs its git commands, each recorded, and refuses every
+/// command of another program, as one not in the fixture: each reader of the integration
+/// base runs on real git up to its first command that is not git's.
+struct GitAlone {
+    /// The runner of the clone.
+    system: SystemRunner,
+    /// The git commands run, in order, each as its line.
+    ran: Vec<String>,
+}
+
+impl GitAlone {
+    /// A runner of `clone`'s git, nothing run yet.
+    fn at(clone: &Path) -> Self {
+        Self {
+            system: system(clone.to_path_buf()),
+            ran: Vec::new(),
+        }
+    }
+
+    /// Records `cmd` if it is git's, or refuses it.
+    fn admit(&mut self, cmd: &crate::Cmd) -> Result<(), crate::CommandFailure> {
+        if cmd.program == "git" {
+            self.ran.push(cmd.line());
+            Ok(())
+        } else {
+            Err(crate::CommandFailure::of(
+                cmd,
+                crate::Failed::NotStarted("not in the fixture".to_owned()),
+            ))
+        }
+    }
+}
+
+impl crate::Runner for GitAlone {
+    fn run(&mut self, cmd: &crate::Cmd) -> Result<(), crate::CommandFailure> {
+        self.admit(cmd)?;
+        self.system.run(cmd)
+    }
+    fn read(&mut self, path: &str) -> std::io::Result<String> {
+        self.system.read(path)
+    }
+    fn read_bytes(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+        self.system.read_bytes(path)
+    }
+    fn fresh_dir(&mut self, path: &str) -> std::io::Result<()> {
+        self.system.fresh_dir(path)
+    }
+    fn sha256(&mut self, path: &str) -> std::io::Result<String> {
+        self.system.sha256(path)
+    }
+    fn files_below(&mut self, dir: &str) -> std::io::Result<Vec<String>> {
+        self.system.files_below(dir)
+    }
+    fn tracked(&mut self, patterns: &[&str]) -> Result<Vec<String>, crate::CommandFailure> {
+        self.system.tracked(patterns)
+    }
+    fn capture(&mut self, cmd: &crate::Cmd) -> Result<String, crate::CommandFailure> {
+        self.admit(cmd)?;
+        self.system.capture(cmd)
+    }
+    fn run_for_stdout(&mut self, cmd: &crate::Cmd) -> crate::Ran {
+        match self.admit(cmd) {
+            Ok(()) => self.system.run_for_stdout(cmd),
+            Err(refused) => crate::Ran {
+                stdout: String::new(),
+                stderr: String::new(),
+                ended: Err(refused),
+            },
+        }
+    }
+    fn write(&mut self, path: &str, text: &str) -> std::io::Result<()> {
+        self.system.write(path, text)
+    }
+    fn parallelism(&mut self) -> core::num::NonZeroUsize {
+        self.system.parallelism()
+    }
+    fn jobs_cap(&mut self) -> Result<Option<core::num::NonZeroUsize>, String> {
+        self.system.jobs_cap()
+    }
+    fn environment(&mut self) -> crate::Environment {
+        self.system.environment()
+    }
+    fn clock(&mut self) -> core::time::Duration {
+        self.system.clock()
+    }
+}
+
+#[test]
+fn runs_the_git_of_a_clone_and_refuses_every_other_program() {
+    let dir = scratch("git-alone");
+    let _init = hermetic_git(&dir, &["init", "--quiet", "--initial-branch=main"]);
+    let mut runner = GitAlone::at(&dir);
+    let git = crate::Cmd::new(
+        "git",
+        &["rev-parse", "--is-inside-work-tree"],
+        crate::Dir::Root,
+    );
+    assert_eq!(
+        crate::Runner::capture(&mut runner, &git),
+        Ok("true\n".to_owned()),
+        "git runs"
+    );
+    let cargo = crate::Cmd::new("cargo", &["--version"], crate::Dir::Root);
+    let refused = Err(crate::CommandFailure::of(
+        &cargo,
+        crate::Failed::NotStarted("not in the fixture".to_owned()),
+    ));
+    assert_eq!(
+        crate::Runner::capture(&mut runner, &cargo).map(|_out| ()),
+        refused,
+        "capture"
+    );
+    assert_eq!(crate::Runner::run(&mut runner, &cargo), refused, "run");
+    assert_eq!(
+        crate::Runner::run_for_stdout(&mut runner, &cargo).ended,
+        refused,
+        "run for its output"
+    );
+    assert_eq!(
+        runner.ran,
+        ["git rev-parse --is-inside-work-tree"],
+        "only git's recorded"
+    );
+}
+
+/// What each reader of the integration base is expected to read in a clone.
+enum Reads<'a> {
+    /// At `base`, the merge base with `against` (its short name, then its ref), after the
+    /// ancestry questions `asked`, each a line of git.
+    At {
+        /// The merge base.
+        base: &'a str,
+        /// The branch read, as its messages name it.
+        against: &'static str,
+        /// The branch read, as git is asked it.
+        full: &'static str,
+        /// The ancestry questions asked first.
+        asked: &'a [&'a str],
+    },
+    /// Nothing: the integration branch and `main` have diverged.
+    Diverged,
+}
+
+/// Runs each reader of the integration base in `clone`, the light selection, the native
+/// parts and the history gate's pins, through real git ([`GitAlone`]), and asserts what each
+/// read and how it ended, as `reads` says: a reader reading its base itself
+/// (`git merge-base HEAD origin/dev`) shows in the git it ran.
+fn assert_each_reader_reads(clone: &Path, reads: &Reads<'_>) {
+    const ASKED: &str = "the integration refs listed";
+    let listed = INTEGRATION_REFS.0.to_owned();
+    let diverged = "origin/dev and origin/main have diverged, neither holding the other";
+    let hint = "(see: git log --oneline --graph refs/remotes/origin/main refs/remotes/origin/dev)";
+    let refusal = |reading: &str| {
+        failed(format!(
+            "{diverged}: {reading} is not read until origin/dev holds origin/main {hint}"
+        ))
+    };
+    let both = [
+        "git merge-base --is-ancestor refs/remotes/origin/main refs/remotes/origin/dev",
+        "git merge-base --is-ancestor refs/remotes/origin/dev refs/remotes/origin/main",
+    ];
+    let prefix: Vec<String> = match reads {
+        Reads::At { asked, full, .. } => core::iter::once(listed)
+            .chain(asked.iter().map(|line| (*line).to_owned()))
+            .chain(core::iter::once(format!("git merge-base HEAD {full}")))
+            .collect(),
+        Reads::Diverged => core::iter::once(listed)
+            .chain(both.map(str::to_owned))
+            .collect(),
+    };
+    let then = |next: &[String]| -> Vec<String> { prefix.iter().chain(next).cloned().collect() };
+    let crates = format!(
+        "cannot list the crates: cannot run `{}`: not in the fixture",
+        crate::metadata_command(crate::CargoWorkspace::Root).line()
+    );
+    let (diff, log) = match reads {
+        Reads::At { base, .. } => (
+            vec![format!(
+                "git diff --no-color --name-only -z --no-renames {base}"
+            )],
+            vec![format!("git log --format=%H {base}")],
+        ),
+        Reads::Diverged => (Vec::new(), Vec::new()),
+    };
+    let mut light = GitAlone::at(clone);
+    assert_eq!(
+        crate::light::light_selection(&mut light, &mut Vec::new()).map(|_selected| ()),
+        match reads {
+            Reads::At { .. } => failed(&crates),
+            Reads::Diverged => refusal("the changes of the light check"),
+        },
+        "the light selection"
+    );
+    assert_eq!(light.ran, then(&diff), "the light selection: {ASKED} first");
+    let mut native = GitAlone::at(clone);
+    assert_eq!(
+        crate::changes::native_parts(&mut native, &mut Vec::new(), "HEAD", "a host")
+            .map(|_parts| ()),
+        match reads {
+            Reads::At { .. } => failed(&crates),
+            Reads::Diverged => refusal("the changes of the native check"),
+        },
+        "the native parts"
+    );
+    assert_eq!(native.ran, then(&diff), "the native parts: {ASKED} first");
+    let mut history = GitAlone::at(clone);
+    assert_eq!(
+        crate::actions::history(&mut history),
+        match reads {
+            Reads::At { base, against, .. } => crate::tests::found(
+                "the history gate is pinned to commits the integration branch does not hold",
+                &crate::tests::PINS
+                    .iter()
+                    .map(|(name, hash)| {
+                        format!(
+                            "{name} names {hash}, which is not in the history of {base} \
+                             (merge base with {against}): pin a commit the integration branch \
+                             holds"
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            Reads::Diverged => refusal("the commits the history gate is pinned to"),
+        },
+        "the history gate's pins, none of them in the clone's history"
+    );
+    assert_eq!(history.ran, then(&log), "the history gate: {ASKED} first");
+}
+
+/// A changelog whose released sections are `released`, below an `[Unreleased]` holding
+/// `unreleased`.
+fn final_changelog(unreleased: &str, released: &str) -> String {
+    format!("# Changelog\n\n## [Unreleased]\n\n{unreleased}{released}")
+}
+
+#[test]
+fn reads_what_is_final_at_main_where_real_git_has_dev_behind_it() {
+    let dir = scratch("dev-behind-main");
+    let one = "## [0.1.0] - 2026-12-01\n\n- One.\n";
+    let two = "## [0.2.0] - 2026-12-02\n\n- Two.\n\n";
+    let (clone, start) = integration_clone(
+        &dir,
+        &[
+            ("CHANGELOG.md", &final_changelog("", one)),
+            (crate::CONFORMANCE_RECORD, "{\"osc~\": 1}\n"),
+            ("names.rs", "fn on_both() {}\n"),
+        ],
+    );
+    let released = commit_files(
+        &clone,
+        &[
+            ("CHANGELOG.md", &final_changelog("", &format!("{two}{one}"))),
+            (crate::CONFORMANCE_RECORD, "{\"osc~\": 2}\n"),
+            ("names.rs", "fn on_both() {}\nfn only_on_main() {}\n"),
+        ],
+        "0.2.0 released on main, dev not yet holding it",
+    );
+    let _pushed = hermetic_git(&clone, &["push", "--quiet", "origin", "main"]);
+    let _branch = hermetic_git(&clone, &["switch", "--quiet", "-c", "work"]);
+    let _work = commit_files(&clone, &[], "work on the branch");
+    let mut runner = system(clone.clone());
+    assert_eq!(
+        crate::changes::integration_base(&mut runner, "what is read")
+            .map_err(|failure| failure.summary),
+        Ok((released.clone(), "origin/main")),
+        "dev lags main: read at main, never at dev's older merge base {start}"
+    );
+    assert_each_reader_reads(
+        &clone,
+        &Reads::At {
+            base: &released,
+            against: "origin/main",
+            full: "refs/remotes/origin/main",
+            asked: &[
+                "git merge-base --is-ancestor refs/remotes/origin/main refs/remotes/origin/dev",
+                "git merge-base --is-ancestor refs/remotes/origin/dev refs/remotes/origin/main",
+            ],
+        },
+    );
+    let edited = final_changelog(
+        "",
+        &format!("## [0.2.0] - 2026-12-02\n\n- Edited.\n\n{one}"),
+    );
+    assert_eq!(
+        crate::release::released_sections(&mut runner, &edited).map_err(|failure| failure.summary),
+        Err(format!(
+            "the released changelog sections: CHANGELOG.md:7: the released section [0.2.0] \
+             differs from the one at {released} (merge base with origin/main): a released \
+             section is never edited: copy it back as {released} holds it (see: git show \
+             {released}:CHANGELOG.md)"
+        )),
+        "the section main released is kept, though dev does not hold it"
+    );
+    assert_eq!(
+        crate::file_at(&mut runner, &released, crate::CONFORMANCE_RECORD)
+            .map_err(|failure| failure.summary),
+        Ok(Some("{\"osc~\": 2}\n".to_owned())),
+        "version 2, on main, counts as spent"
+    );
+    let renamed = final_changelog(
+        "### Changed\n\n- **Breaking:** `only_on_main` is renamed.\n\n",
+        &format!("{two}{one}"),
+    );
+    assert_eq!(
+        crate::release::breaking_names(&mut runner, &renamed).map_err(|failure| failure.summary),
+        Ok(()),
+        "a name main released is a name of the last version, though dev lacks it"
+    );
+}
+
+#[test]
+fn refuses_what_is_final_where_real_git_has_dev_diverged_from_main() {
+    let dir = scratch("dev-diverged");
+    let (clone, _start) = integration_clone(&dir, &[("a.txt", "a\n")]);
+    let _on_main = commit_files(&clone, &[("a.txt", "main\n")], "on main only");
+    let _pushed_main = hermetic_git(&clone, &["push", "--quiet", "origin", "main"]);
+    let _dev = hermetic_git(&clone, &["switch", "--quiet", "-c", "dev", "origin/dev"]);
+    let _on_dev = commit_files(&clone, &[("b.txt", "dev\n")], "on dev only");
+    let _pushed_dev = hermetic_git(&clone, &["push", "--quiet", "origin", "dev"]);
+    let mut runner = system(clone.clone());
+    let refused = crate::changes::integration_base(&mut runner, "what is read");
+    assert_eq!(
+        refused.clone().map(|_base| ()),
+        failed(
+            "origin/dev and origin/main have diverged, neither holding the other: what is read \
+             is not read until origin/dev holds origin/main (see: git log --oneline --graph \
+             refs/remotes/origin/main refs/remotes/origin/dev)"
+        ),
+        "neither holds the other"
+    );
+    assert_each_reader_reads(&clone, &Reads::Diverged);
+    // A branch named like the remote's, which a short name in the hint would show instead.
+    let _shadow = hermetic_git(&clone, &["branch", "--quiet", "origin/main", "dev~1"]);
+    let summary = refused.expect_err("refused").summary;
+    let (_, rest) = summary.split_once(crate::HINT_OPENING).expect("a hint");
+    let command = rest.strip_suffix(')').expect("the hint closed");
+    for below in hint_directories() {
+        let directory = clone.join(&below);
+        std::fs::create_dir_all(&directory).expect("a directory of the clone");
+        let ran = crate::Runner::run_for_stdout(
+            &mut system(directory),
+            &crate::Cmd::new("sh", &["-c", command], crate::Dir::Root),
+        );
+        assert_eq!(
+            ran.ended,
+            Ok(()),
+            "{command} from {below:?}: {}",
+            ran.stderr
+        );
+        let shown: BTreeSet<&str> = ran
+            .stdout
+            .lines()
+            .map(|line| line.trim_start_matches(['*', '|', '/', '\\', ' ']))
+            .filter_map(|line| line.split_once(' ').map(|(_, subject)| subject))
+            .collect();
+        assert_eq!(
+            shown,
+            BTreeSet::from(["on dev only", "on main only", "the start of main and dev"]),
+            "the hint run from {below:?} shows both sides, from the remote's branches: {}",
+            ran.stdout
+        );
+    }
+    let _merged = hermetic_git(
+        &clone,
+        &["merge", "--quiet", "--no-edit", "refs/remotes/origin/main"],
+    );
+    let held = hermetic_git(&clone, &["rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
+    let _pushed = hermetic_git(&clone, &["push", "--quiet", "origin", "dev"]);
+    assert_eq!(
+        crate::changes::integration_base(&mut runner, "what is read")
+            .map_err(|failure| failure.summary),
+        Ok((held, "origin/dev")),
+        "once dev holds main again, read at dev"
+    );
+}
+
+#[test]
+fn reads_the_remote_s_branches_whatever_a_local_branch_or_tag_of_their_name_says() {
+    // A local branch named `origin/dev` (`git checkout -b origin/dev`, a slip) wins over the
+    // remote's branch for a short name, and a tag `main` over the branch: git only warns.
+    let dir = scratch("integration-shadowed");
+    let (clone, start) = integration_clone(&dir, &[("a.txt", "a\n")]);
+    let _dev = hermetic_git(
+        &clone,
+        &["switch", "--quiet", "-c", "dev", "refs/remotes/origin/dev"],
+    );
+    let on_dev = commit_files(&clone, &[("b.txt", "dev\n")], "on dev, ahead of main");
+    let _pushed_dev = hermetic_git(&clone, &["push", "--quiet", "origin", "dev"]);
+    let _work = hermetic_git(&clone, &["switch", "--quiet", "-c", "work"]);
+    let _shadow = hermetic_git(&clone, &["branch", "--quiet", "origin/dev", &start]);
+    let mut runner = system(clone.clone());
+    assert_eq!(
+        crate::changes::integration_base(&mut runner, "what is read")
+            .map_err(|failure| failure.summary),
+        Ok((on_dev, "origin/dev")),
+        "the remote's dev, never a local branch named origin/dev at {start}"
+    );
+    let _main = hermetic_git(&clone, &["switch", "--quiet", "main"]);
+    let on_main = commit_files(&clone, &[("c.txt", "main\n")], "on main, in this clone");
+    let _tag = hermetic_git(&clone, &["tag", "main", &start]);
+    let _branch = hermetic_git(&clone, &["switch", "--quiet", "-c", "local"]);
+    let _forgotten = hermetic_git(&clone, &["remote", "remove", "origin"]);
+    let _no_shadow = hermetic_git(&clone, &["branch", "--quiet", "-D", "origin/dev"]);
+    assert_eq!(
+        crate::changes::integration_base(&mut runner, "what is read")
+            .map_err(|failure| failure.summary),
+        Ok((on_main, "main")),
+        "this clone's main, never a tag named main at {start}"
+    );
+}
+
+#[test]
+fn refuses_a_branch_of_the_remote_whose_commit_is_missing() {
+    let dir = scratch("integration-broken");
+    let (clone, _start) = integration_clone(&dir, &[("a.txt", "a\n")]);
+    let _packed = hermetic_git(&clone, &["pack-refs", "--all"]);
+    let _gone = hermetic_git(&clone, &["update-ref", "-d", "refs/remotes/origin/dev"]);
+    let loose = clone.join(".git/refs/remotes/origin/dev");
+    std::fs::create_dir_all(loose.parent().expect("its directory")).expect("the refs' directory");
+    std::fs::write(&loose, format!("{}1\n", "0".repeat(39))).expect("a ref to no commit");
+    let asked = [
+        "merge-base",
+        "--is-ancestor",
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/dev",
+    ];
+    let (code, said) = crate::tests::hermetic_git_refusal(&clone, &asked);
+    let mut runner = system(clone);
+    assert_eq!(
+        crate::changes::integration_base(&mut runner, "what is read").map(|_base| ()),
+        failed(format!(
+            "cannot tell whether origin/dev holds origin/main, to read what is read: `git {}` \
+             exited with code {code}: {said}",
+            asked.join(" ")
+        )),
+        "listed, so refused: never read as absent, which would fall back to origin/main"
     );
 }
 
@@ -4109,7 +4991,7 @@ const NATIVE_COMMIT: &str = "c0ffee0c0ffee0c0ffee0c0ffee0c0ffee0c0ffe";
 fn names_the_host_the_native_check_ran_on() {
     // Finding B29 of the fifth catch-up review of xtask and CI: the native check said what it
     // checked, never on which host, which is what it proves beyond CI.
-    let base = MAIN_BASE.1.trim();
+    let base = INTEGRATION_BASE.1.trim();
     let mut linux = crate::tests::native_fake(&[]);
     let _host = linux.files.insert(
         format!("capture {}", HOST.0),
@@ -4135,7 +5017,7 @@ fn names_the_host_the_native_check_ran_on() {
         said.lines().next(),
         Some(
             format!(
-                "  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main), \
+                "  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/dev), \
                  on aarch64-apple-darwin"
             )
             .as_str()
@@ -4153,11 +5035,11 @@ fn names_the_host_the_native_check_ran_on() {
 }
 
 #[test]
-fn says_which_native_parts_the_changes_since_main_reach() {
+fn says_which_native_parts_the_changes_since_the_integration_branch_reach() {
     use crate::NativePart::{Audio, Gpu, Tests, Visual, Wgsl};
-    let base = MAIN_BASE.1.trim();
+    let base = INTEGRATION_BASE.1.trim();
     let head = format!(
-        "  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/main), on \
+        "  the changes of {NATIVE_COMMIT} since {base} (merge base with origin/dev), on \
          aarch64-apple-darwin\n"
     );
     // Why a lock that cannot be narrowed selects every part, as the default check says it.
@@ -4257,7 +5139,7 @@ fn stops_at_the_first_native_line_it_cannot_write() {
 
 #[test]
 fn says_a_changed_path_with_control_characters_escaped() {
-    let base = MAIN_BASE.1.trim();
+    let base = INTEGRATION_BASE.1.trim();
     let mut fake = crate::tests::native_fake(&[]);
     let _scripted = fake.files.insert(
         format!("capture git diff --no-color --name-only -z --no-renames {base}"),
@@ -4278,18 +5160,22 @@ fn says_a_changed_path_with_control_characters_escaped() {
 
 #[test]
 fn says_why_it_cannot_select_the_native_parts() {
-    let base = MAIN_BASE.1.trim();
+    let base = INTEGRATION_BASE.1.trim();
     let metadata = format!(
         "capture {}",
         crate::metadata_command(crate::CargoWorkspace::Root).line()
     );
     for (missing, reason) in [
         (
-            format!("capture {}", MAIN_BASE.0),
-            "no merge base with origin/main or main to read the changes of the native check from (fetch or create one of them)".to_owned(),
+            vec![format!("capture {}", INTEGRATION_REFS.0)],
+            format!(
+                "cannot list the branches to read the changes of the native check from: `{}` \
+                 exited with code 1: failed",
+                INTEGRATION_REFS.0
+            ),
         ),
         (
-            metadata.clone(),
+            vec![metadata.clone()],
             format!(
                 "cannot list the crates: `{}` exited with code 1: failed",
                 metadata.trim_start_matches("capture ")
@@ -4297,12 +5183,19 @@ fn says_why_it_cannot_select_the_native_parts() {
         ),
     ] {
         let mut fake = crate::tests::native_fake(&["crates/fpenv/src/lib.rs"]);
-        let _removed = fake.files.remove(&missing);
+        for key in &missing {
+            let _removed = fake.files.remove(key);
+        }
         assert_eq!(
-            crate::changes::native_parts(&mut fake, &mut Vec::new(), NATIVE_COMMIT, "aarch64-apple-darwin")
-                .map_err(|failure| failure.summary),
+            crate::changes::native_parts(
+                &mut fake,
+                &mut Vec::new(),
+                NATIVE_COMMIT,
+                "aarch64-apple-darwin"
+            )
+            .map_err(|failure| failure.summary),
             Err(reason),
-            "{missing} ({base})"
+            "{missing:?} ({base})"
         );
     }
     // The changes, the GPU workspace's crates: a command that cannot start.

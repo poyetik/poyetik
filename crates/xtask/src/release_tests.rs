@@ -4,8 +4,8 @@ use alloc::collections::BTreeSet;
 use std::path::Path;
 
 use crate::tests::{
-    CARGO, CHANGELOG_LISTED, CHANGES_MODE, LOG, MAIN_BASE, PACKAGE, failed, found, hermetic_git,
-    passing, scratch, system,
+    CARGO, CHANGELOG_LISTED, CHANGES_MODE, LOG, PACKAGE, failed, found, hermetic_git, passing,
+    scratch, system,
 };
 use crate::{
     Action, CARGO_TOML, CHANGELOG, Failure, Step, Version, check_steps, package_jsons,
@@ -451,7 +451,7 @@ fn reads_the_changelog_real_git_holds_at_the_merge_base_with_main() {
 }
 
 #[test]
-fn reads_the_released_sections_against_main() {
+fn reads_the_released_sections_against_the_integration_branch() {
     let step: Vec<Step> = check_steps(CHANGES_MODE)
         .into_iter()
         .filter(|step| step.action == Action::VersionGate)
@@ -467,12 +467,12 @@ fn reads_the_released_sections_against_main() {
         LOG.replace("2026", "2025"),
     );
     assert!(shown.is_none(), "fresh fake");
-    let base = "fed4560000000000000000000000000000000000 (merge base with origin/main)";
+    let base = "fed4560000000000000000000000000000000000 (merge base with origin/dev)";
     assert_eq!(
         run_steps(&step, &mut fake, &mut Vec::new()),
         Err(Failure {
-            summary: "One version everywhere, changelog well formed, released sections as on \
-                      main: the released changelog sections: 3 problems, listed above"
+            summary: "One version everywhere, changelog well formed, released sections as the \
+                      integration branch holds them: the released changelog sections: 3 problems, listed above"
                 .to_owned(),
             details: [(11_u8, "0.2.0"), (13, "0.1.10"), (15, "0.1.2")]
                 .map(|(line, version)| {
@@ -487,18 +487,17 @@ fn reads_the_released_sections_against_main() {
         "the changelog against the one at the merge base with main"
     );
     let mut baseless = passing();
-    let _main = baseless.files.remove(&format!("capture {}", MAIN_BASE.0));
-    let _local = baseless.files.remove("capture git merge-base HEAD main");
+    crate::tests::with_integration_refs(&mut baseless, &[]);
     assert_eq!(
         run_steps(&step, &mut baseless, &mut Vec::new()).map_err(|failure| failure.summary),
-        Err("One version everywhere, changelog well formed, released sections as on main: no merge base with origin/main or main to read the released changelog sections from (fetch or create one of them)".to_owned()),
+        Err("One version everywhere, changelog well formed, released sections as the integration branch holds them: no merge base with origin/dev, origin/main or main to read the released changelog sections from (fetch or create one of them)".to_owned()),
         "no base"
     );
     let mut unreadable = passing();
     unreadable.broken = Some(CHANGELOG_LISTED.0.to_owned());
     assert_eq!(
         run_steps(&step, &mut unreadable, &mut Vec::new()).map_err(|failure| failure.summary),
-        Err("One version everywhere, changelog well formed, released sections as on main: cannot read CHANGELOG.md at the merge base fed4560000000000000000000000000000000000: cannot run `git ls-tree --name-only fed4560000000000000000000000000000000000 -- CHANGELOG.md`: not found".to_owned()),
+        Err("One version everywhere, changelog well formed, released sections as the integration branch holds them: cannot read CHANGELOG.md at the merge base fed4560000000000000000000000000000000000: cannot run `git ls-tree --name-only fed4560000000000000000000000000000000000 -- CHANGELOG.md`: not found".to_owned()),
         "git cannot list it"
     );
 }
@@ -751,7 +750,7 @@ fn searches_the_names_whatever_the_user_s_git_configuration() {
 }
 
 #[test]
-fn searches_the_breaking_names_against_main() {
+fn searches_the_breaking_names_against_the_integration_branch() {
     let step: Vec<Step> = check_steps(CHANGES_MODE)
         .into_iter()
         .filter(|step| step.action == Action::VersionGate)
@@ -797,7 +796,7 @@ fn searches_the_breaking_names_against_main() {
     assert_eq!(
         run_steps(&step, &mut fake, &mut Vec::new()),
         failed(
-            "One version everywhere, changelog well formed, released sections as on main: git \
+            "One version everywhere, changelog well formed, released sections as the integration branch holds them: git \
              grep found no `Changelog`, the word of the changelog's title, at the merge base \
              fed4560000000000000000000000000000000000: its output is not the words it matched, \
              so no name it cites can be judged"
@@ -809,13 +808,13 @@ fn searches_the_breaking_names_against_main() {
         .insert(search.to_owned(), "Changelog\n".to_owned());
     assert_eq!(
         run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
-        Err("One version everywhere, changelog well formed, released sections as on main: the breaking entries of the changelog: CHANGELOG.md:9: a breaking entry cites no name that fed4560000000000000000000000000000000000 (merge base with origin/main) holds (Gone, Kept): name what it changes as the last version has it (see: git diff --stat fed4560000000000000000000000000000000000), or it breaks nothing released".to_owned()),
+        Err("One version everywhere, changelog well formed, released sections as the integration branch holds them: the breaking entries of the changelog: CHANGELOG.md:9: a breaking entry cites no name that fed4560000000000000000000000000000000000 (merge base with origin/dev) holds (Gone, Kept): name what it changes as the last version has it (see: git diff --stat fed4560000000000000000000000000000000000), or it breaks nothing released".to_owned()),
         "none found"
     );
     let _unsearched = fake.files.remove(search);
     assert_eq!(
         run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
-        Err("One version everywhere, changelog well formed, released sections as on main: cannot search the names the changelog's entries cite at the merge base fed4560000000000000000000000000000000000: `git grep --color=never --no-line-number --no-column --only-matching -h --text --word-regexp --extended-regexp -e (Changelog|Gone|Kept) fed4560000000000000000000000000000000000 -- :(exclude,literal)crates/visual-gpu/vendor/wgpu-hal/ :(exclude,literal)tooling/wgsl/vendor/wgpu-hal/` exited with code 1: failed".to_owned()),
+        Err("One version everywhere, changelog well formed, released sections as the integration branch holds them: cannot search the names the changelog's entries cite at the merge base fed4560000000000000000000000000000000000: `git grep --color=never --no-line-number --no-column --only-matching -h --text --word-regexp --extended-regexp -e (Changelog|Gone|Kept) fed4560000000000000000000000000000000000 -- :(exclude,literal)crates/visual-gpu/vendor/wgpu-hal/ :(exclude,literal)tooling/wgsl/vendor/wgpu-hal/` exited with code 1: failed".to_owned()),
         "git cannot search"
     );
 }
@@ -1717,8 +1716,8 @@ fn reports_every_gate_of_the_version_step_that_fails() {
     assert_eq!(
         run_steps(&step, &mut fake, &mut Vec::new()),
         Err(Failure {
-            summary: "One version everywhere, changelog well formed, released sections as on \
-                      main: 3 gates failed, listed above"
+            summary: "One version everywhere, changelog well formed, released sections as the \
+                      integration branch holds them: 3 gates failed, listed above"
                 .to_owned(),
             details: [
                 "the shape of [Unreleased]: CHANGELOG.md:12: a line of [Unreleased] is blank, a \
@@ -1895,7 +1894,7 @@ fn requires_each_changed_or_fixed_entry_to_cite_what_the_last_version_had() {
 }
 
 #[test]
-fn searches_the_removed_names_against_main() {
+fn searches_the_removed_names_against_the_integration_branch() {
     let step: Vec<Step> = check_steps(CHANGES_MODE)
         .into_iter()
         .filter(|step| step.action == Action::VersionGate)
@@ -1920,7 +1919,7 @@ fn searches_the_removed_names_against_main() {
         .insert(search.to_owned(), "Changelog\nKept\n".to_owned());
     assert_eq!(
         run_steps(&step, &mut fake, &mut Vec::new()).map_err(|failure| failure.summary),
-        Err("One version everywhere, changelog well formed, released sections as on main: the removed entries of the changelog: CHANGELOG.md:13: a removed entry cites Gone, which fed4560000000000000000000000000000000000 (merge base with origin/main) does not hold: [Unreleased] removes only what the last version had (see: git diff --stat fed4560000000000000000000000000000000000)".to_owned()),
+        Err("One version everywhere, changelog well formed, released sections as the integration branch holds them: the removed entries of the changelog: CHANGELOG.md:13: a removed entry cites Gone, which fed4560000000000000000000000000000000000 (merge base with origin/dev) does not hold: [Unreleased] removes only what the last version had (see: git diff --stat fed4560000000000000000000000000000000000)".to_owned()),
         "one name the merge base lacks"
     );
 }

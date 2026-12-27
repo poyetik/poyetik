@@ -163,7 +163,8 @@ pub(crate) fn listed_commits(log: &str) -> Vec<&str> {
 ///
 /// `sources` are the tracked text files, each with its path. The pins of the history gates
 /// ([`history_pins`](crate::history_pins)), given whole as `pins`, are kept: each must name
-/// a commit of `main` ([`pins_gate`](crate::pins_gate)), whose history is never rewritten,
+/// a commit of the integration branch ([`pins_gate`](crate::pins_gate)), whose commits are
+/// final,
 /// and a pin abbreviated is refused. A word that names no commit of the history (a digest, a
 /// hash of another repository, a commit of a branch rebased since) is not read: this gate
 /// refuses what names a commit, not what looks like a hash.
@@ -271,9 +272,9 @@ fn qualifications(words: &[&str]) -> Vec<usize> {
         .collect()
 }
 
-/// The problems of one commit's message by the rules of [`citations_gate`], `main` the
-/// commits of `main`.
-fn message_problems(message: &str, main: &Commits<'_>) -> Vec<String> {
+/// The problems of one commit's message by the rules of [`citations_gate`], `integration`
+/// the commits of the integration branch.
+fn message_problems(message: &str, integration: &Commits<'_>) -> Vec<String> {
     let words: Vec<&str> = words(message).into_iter().map(|(_, word)| word).collect();
     let qualified = qualifications(&words);
     let mut unqualified = BTreeSet::new();
@@ -338,11 +339,12 @@ fn message_problems(message: &str, main: &Commits<'_>) -> Vec<String> {
     let foreign: BTreeSet<&str> = hash_words(message)
         .into_iter()
         .map(|(_, word)| word)
-        .filter(|word| !main.names(word))
+        .filter(|word| !integration.names(word))
         .collect();
     if !foreign.is_empty() {
         problems.push(format!(
-            "it cites {}, which names no commit of main (a branch's is rewritten by a \
+            "it cites {}, which names no commit of the integration branch (a branch's is \
+             rewritten by a \
              rebase): name a change by its subject, or by its date and its content",
             quoted(&foreign)
         ));
@@ -385,9 +387,9 @@ fn signed_by_dependabot(message: &str) -> bool {
 /// short id of the message pass, whatever review it belongs to, until #24 step 201 keys each
 /// to its own. A bare decision id, `D15`, comes right after `decision`
 /// or `decisions`, through a list (`decisions D10 and D12`), since alone it reads as a
-/// finding. A word that reads as a commit's hash (`hash_words`) names a commit of `main`
-/// (`main`, the output of [`pins_command`](crate::pins_command)): a commit of a branch is
-/// rewritten by a rebase, and a hash of none names nothing. The one message GitHub writes
+/// finding. A word that reads as a commit's hash (`hash_words`) names a commit of the
+/// integration branch (`integration`, the output of [`pins_command`](crate::pins_command) at
+/// its merge base): a commit of a branch is rewritten by a rebase, and a hash of none names nothing. The one message GitHub writes
 /// for the merge it checks out to run a pull request, first of `log`, is not read, nor a
 /// message Dependabot signs ([`DEPENDABOT_SIGN_OFF`]), which cites another project's commits.
 ///
@@ -395,8 +397,8 @@ fn signed_by_dependabot(message: &str) -> bool {
 ///
 /// Returns one line per rule a commit breaks, naming the commit by its short hash and what
 /// to write instead.
-pub fn citations_gate(log: &str, main: &str) -> Result<(), Failure> {
-    let main = Commits::new(main.lines());
+pub fn citations_gate(log: &str, integration: &str) -> Result<(), Failure> {
+    let integration = Commits::new(integration.lines());
     let mut problems = Vec::new();
     let records = log.split('\u{1e}').filter(|record| !record.is_empty());
     for (index, record) in records.enumerate() {
@@ -409,7 +411,7 @@ pub fn citations_gate(log: &str, main: &str) -> Result<(), Failure> {
         }
         let short: String = hash.chars().take(7).collect();
         problems.extend(
-            message_problems(message, &main)
+            message_problems(message, &integration)
                 .into_iter()
                 .map(|problem| format!("commit {short}: {problem}")),
         );
@@ -498,7 +500,7 @@ pub fn breaking_marks_gate(marked: &[(&str, String, String)]) -> Result<(), Fail
 ///
 /// A merge is left out (`--no-merges`: GitHub's merge for a pull request holds its branch's
 /// tree). Those are the commits [`released_history_gate`] reads the changelog of; the check
-/// passes the merge base with `main`.
+/// passes the merge base with the integration branch.
 #[must_use]
 pub fn changelog_commits_command(base: &str) -> Cmd {
     Cmd::new(
@@ -534,9 +536,10 @@ fn unreleased_body(changelog: &str) -> &str {
 /// parent's `[Unreleased]` entries, and `[Unreleased]` left empty; a version commit that also
 /// edits an older section is refused by the first rule.
 ///
-/// It reads the commits after the merge base with `main` only, not a pin: a commit reaches
-/// `main` through a pull request, by a fast-forward after its CI ran this gate, or by a push
-/// to `main` through the pre-push hook, which runs it over exactly the commits pushed; so the
+/// It reads the commits after the merge base with the integration branch only, not a pin: a
+/// commit reaches the integration branch through a pull request, after its CI ran this gate,
+/// or by a push through the pre-push hook, which runs it over exactly the commits pushed, and
+/// `main` moves only to a commit the integration branch holds; so the
 /// check costs what the branch holds, not what the history does. A commit pushed to `main`
 /// with `--no-verify` (the second exception to the hooks) is read by no run of this gate:
 /// the full run on `main` that follows it starts from that commit as its merge base, until
@@ -544,7 +547,7 @@ fn unreleased_body(changelog: &str) -> &str {
 /// itself is the history of `main` before the gate: measured on 2026-11-29, no commit of its
 /// last 876 changes a released section, and `released_sections_gate` holds the tip's
 /// sections to the merge base's. A merge base that cannot be found fails the step before this
-/// gate reads anything (`main_base`).
+/// gate reads anything (`integration_base`).
 ///
 /// # Errors
 ///

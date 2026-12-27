@@ -20,7 +20,7 @@ use crate::{
     },
     release::CARGO_TOML,
     reviews::unviable_gate,
-    runner::Runner,
+    runner::{CommandFailure, Exit, Failed, Runner},
     rust_source::RustSource,
     steps::{
         Cmd, Dir, Failure, NativePart, all_of, changes_check_command, changes_list_command,
@@ -33,8 +33,9 @@ use crate::{
     unsafety::test_declarations,
     workspace::{
         ApartWorkspace, CHANGES_DIFF, CHECKED_OUT, CargoWorkspace, CrateRole, Extent,
-        GPU_CHANGES_DIFF, GPU_CHECKED_OUT, GPU_WORKSPACE, MAIN_BASES, MUTATION_BASES, RUST_CRATES,
-        RustCrate, UNVIABLE_REVIEWED, code_sources, mutation_jobs, package_jsons,
+        GPU_CHANGES_DIFF, GPU_CHECKED_OUT, GPU_WORKSPACE, INTEGRATION_BASES, INTEGRATION_BRANCH,
+        MAIN_BASES, MAIN_BRANCH, MUTATION_BASES, REMOTE, RUST_CRATES, RustCrate, UNVIABLE_REVIEWED,
+        code_sources, mutation_jobs, package_jsons,
     },
 };
 
@@ -100,8 +101,156 @@ pub(crate) fn mutation_base(runner: &mut dyn Runner) -> Result<(String, &'static
     )
 }
 
+/// The merge base of `HEAD` with the first of [`INTEGRATION_BASES`] that exists, and that
+/// base's name: where what the integration branch holds is read, `reading` (said when there
+/// is none).
+///
+/// A base is passed over only when it does not exist ([`integration_refs_command`]): one
+/// that exists is read or refused, never passed over for a failure of git. And the
+/// integration branch is read unless `main`, as the remote holds it, is ahead of it (it
+/// would hold releases the integration branch lacks): while it lags behind `main`, `main` is
+/// read, which then holds every commit it holds; when neither holds the other, nothing is
+/// read ([`holding_main`]). Git is asked each branch by its full ref ([`integration_refs`]),
+/// never its short name, for which git would read a local branch or a tag of that name
+/// (`origin/dev`, `main`), only warning.
+///
+/// # Errors
+///
+/// Returns that the branches cannot be listed, that none exists, that the integration branch
+/// and `main` have diverged or git cannot tell, or that git gives no merge base with the
+/// base that exists.
+pub(crate) fn integration_base(
+    runner: &mut dyn Runner,
+    reading: &str,
+) -> Result<(String, &'static str), Failure> {
+    let [dev, main, local] = INTEGRATION_BASES;
+    let listed = runner
+        .capture(&integration_refs_command())
+        .map_err(|failure| {
+            Failure::from(format!(
+                "cannot list the branches to read {reading} from: {failure}"
+            ))
+        })?;
+    let present: Vec<(&'static str, String)> = INTEGRATION_BASES
+        .into_iter()
+        .zip(integration_refs())
+        .filter(|(_, full)| listed.lines().any(|line| line == full.as_str()))
+        .collect();
+    let (against, full) = match present.as_slice() {
+        [] => {
+            return Err(Failure::from(format!(
+                "no merge base with {dev}, {main} or {local} to read {reading} from (fetch or \
+                 create one of them)"
+            )));
+        }
+        [(first, _), ..] if *first == dev && present.iter().any(|(base, _)| *base == main) => {
+            holding_main(runner, reading)?
+        }
+        [(first, full), ..] => (*first, full.clone()),
+    };
+    let base = runner
+        .capture(&Cmd::new("git", &["merge-base", "HEAD", &full], Dir::Root))
+        .map_err(|failure| {
+            Failure::from(format!(
+                "no merge base of HEAD with {against}, which exists, to read {reading} from: \
+                 {failure}"
+            ))
+        })?;
+    Ok((base.trim().to_owned(), against))
+}
+
+/// The full names of the refs of [`INTEGRATION_BASES`], in its order: the remote's
+/// branches, then this clone's `main`.
+pub(crate) fn integration_refs() -> [String; 3] {
+    [
+        format!("refs/remotes/{REMOTE}/{INTEGRATION_BRANCH}"),
+        format!("refs/remotes/{REMOTE}/{MAIN_BRANCH}"),
+        format!("refs/heads/{MAIN_BRANCH}"),
+    ]
+}
+
+/// Lists which refs of [`integration_refs`] exist, one full name a line: git lists those
+/// below each name too (`refs/remotes/origin/dev/old`), which are no base. A ref naming no
+/// commit is listed, then refused by the first question asked of it; a symbolic ref whose
+/// target is gone is not listed, so read as absent: only `git symbolic-ref` writes one
+/// there, which no honest change of a branch does.
+pub(crate) fn integration_refs_command() -> Cmd {
+    let refs = integration_refs();
+    let args: Vec<&str> = ["for-each-ref", "--format=%(refname)"]
+        .into_iter()
+        .chain(refs.iter().map(String::as_str))
+        .collect();
+    Cmd::new("git", &args, Dir::Root)
+}
+
+/// The remote branch to read what is final at, when the integration branch and `main` both
+/// exist there, with its full ref: the integration branch when it holds `main`, else `main`
+/// when it holds the integration branch (which only lags behind it).
+///
+/// # Errors
+///
+/// Returns that neither holds the other, with the command that shows both, or that git
+/// cannot tell (a failure of git is never read as an answer).
+fn holding_main(runner: &mut dyn Runner, reading: &str) -> Result<(&'static str, String), Failure> {
+    let [dev, main, _] = INTEGRATION_BASES;
+    let [dev_ref, main_ref, _] = integration_refs();
+    if holds(runner, [(dev, &dev_ref), (main, &main_ref)], reading)? {
+        return Ok((dev, dev_ref));
+    }
+    if holds(runner, [(main, &main_ref), (dev, &dev_ref)], reading)? {
+        return Ok((main, main_ref));
+    }
+    Err(Failure::from(format!(
+        "{dev} and {main} have diverged, neither holding the other: {reading} is not read \
+         until {dev} holds {main} (see: git log --oneline --graph {main_ref} {dev_ref})"
+    )))
+}
+
+/// Whether `newer` holds `older`, each its name and its full ref, which git is asked (`git
+/// merge-base --is-ancestor`, which answers by its exit code alone: 0 it does, 1 it does
+/// not).
+///
+/// # Errors
+///
+/// Returns any other end of git (another code, a signal, git not started), which answers
+/// nothing.
+fn holds(
+    runner: &mut dyn Runner,
+    [(newer, newer_ref), (older, older_ref)]: [(&str, &str); 2],
+    reading: &str,
+) -> Result<bool, Failure> {
+    match runner.capture(&Cmd::new(
+        "git",
+        &["merge-base", "--is-ancestor", older_ref, newer_ref],
+        Dir::Root,
+    )) {
+        Ok(_) => Ok(true),
+        Err(CommandFailure {
+            failed:
+                Failed::Ended {
+                    exit: Exit::Code(1_i32),
+                    ..
+                },
+            ..
+        }) => Ok(false),
+        Err(failure) => Err(Failure::from(format!(
+            "cannot tell whether {newer} holds {older}, to read {reading}: {failure}"
+        ))),
+    }
+}
+
+/// `bases` as a choice in words: `a`, `a or b`, `a, b or c`.
+fn either(bases: &[&str]) -> String {
+    match bases.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, before)) => format!("{} or {last}", before.join(", ")),
+        None => String::new(),
+    }
+}
+
 /// The merge base of `HEAD` with the first of [`MAIN_BASES`] git resolves, and that base's
-/// name: where what reached `main` is read, `reading` (said when there is none).
+/// name: where what reached `main` is read, `reading` (said when there is none): the
+/// algorithm versions spent alone ([`spent_base`]).
 ///
 /// # Errors
 ///
@@ -115,7 +264,7 @@ pub(crate) fn main_base(
         &MAIN_BASES,
         &format!(
             "no merge base with {} to read {reading} from (fetch or create one of them)",
-            MAIN_BASES.join(" or ")
+            either(&MAIN_BASES)
         ),
     )
 }
@@ -2162,10 +2311,10 @@ pub(crate) fn native_host(runner: &mut dyn Runner) -> Result<String, Failure> {
     }
 }
 
-/// The parts of `cargo xtask check --native` the changes of `commit` since the merge base
-/// with `main` ([`main_base`]) reach ([`native_reached`]), said first with `host`, the one
-/// they are checked on ([`native_host`]), then each part on `out` with the path that selects
-/// it and why, or as not run. Its caller refuses a working tree with changes not committed
+/// The parts of `cargo xtask check --native` the changes of `commit` since the merge base with the
+/// integration branch ([`integration_base`]) reach ([`native_reached`]), said first with `host`,
+/// the one they are checked on ([`native_host`]), then each part on `out` with the path that
+/// selects it and why, or as not run. Its caller refuses a working tree with changes not committed
 /// first, so the changes are the committed work's.
 ///
 /// # Errors
@@ -2178,7 +2327,7 @@ pub(crate) fn native_parts(
     commit: &str,
     host: &str,
 ) -> Result<Vec<NativePart>, Failure> {
-    let (base, against) = main_base(runner, "the changes of the native check")?;
+    let (base, against) = integration_base(runner, "the changes of the native check")?;
     let changed = changed_since(runner, &base)?;
     let builds = crate_builds(&crates_metadata(runner)?)?;
     let reach = reach(runner, &base, changed.iter().map(String::as_str), &builds);

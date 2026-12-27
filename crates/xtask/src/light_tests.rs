@@ -808,7 +808,7 @@ fn selected(paths: &[&str]) -> (BTreeSet<&'static str>, Vec<&'static str>, Strin
         .map(|path| crate::tests::one_line_change(path))
         .collect();
     let _diff = fake.files.insert(
-        crate::tests::diff_since(crate::tests::MAIN_BASE.1.trim()),
+        crate::tests::diff_since(crate::tests::INTEGRATION_BASE.1.trim()),
         diff,
     );
     let mut out = Vec::new();
@@ -822,14 +822,14 @@ fn selected(paths: &[&str]) -> (BTreeSet<&'static str>, Vec<&'static str>, Strin
 
 #[test]
 fn says_what_each_change_reaches_or_that_none_reaches_anything() {
-    let base = crate::tests::MAIN_BASE.1.trim();
+    let base = crate::tests::INTEGRATION_BASE.1.trim();
     assert_eq!(
         selected(&["README.md"]),
         (
             BTreeSet::new(),
             vec![],
             format!(
-                "  the changes since {base} (merge base with origin/main)\n  no change reaches a crate or a package: the gates, formatting and lints only\n"
+                "  the changes since {base} (merge base with origin/dev)\n  no change reaches a crate or a package: the gates, formatting and lints only\n"
             )
         )
     );
@@ -839,7 +839,7 @@ fn says_what_each_change_reaches_or_that_none_reaches_anything() {
             BTreeSet::new(),
             vec!["apps/roadmap"],
             format!(
-                "  the changes since {base} (merge base with origin/main)\n  apps/roadmap: apps/roadmap/board.json changed\n"
+                "  the changes since {base} (merge base with origin/dev)\n  apps/roadmap: apps/roadmap/board.json changed\n"
             )
         )
     );
@@ -847,13 +847,13 @@ fn says_what_each_change_reaches_or_that_none_reaches_anything() {
 
 #[test]
 fn says_each_crate_a_change_reaches_with_the_path_that_reaches_it() {
-    let base = crate::tests::MAIN_BASE.1.trim();
+    let base = crate::tests::INTEGRATION_BASE.1.trim();
     let core = "crates/audio-core/src/lib.rs";
     let (crates, _packages, said) = selected(&[core]);
     assert_eq!(crates, BTreeSet::from(["audio-battery", "audio-core"]));
     assert!(
         said.starts_with(&format!(
-            "  the changes since {base} (merge base with origin/main)\n  {core} changed: audio-battery reached\n  {core} changed: audio-core reached\n"
+            "  the changes since {base} (merge base with origin/dev)\n  {core} changed: audio-battery reached\n  {core} changed: audio-core reached\n"
         )),
         "{said}"
     );
@@ -866,7 +866,7 @@ fn fails_on_a_manifest_it_cannot_read() {
     let removed = fake.files.remove("apps/roadmap/package.json");
     assert!(removed.is_some(), "the fake holds the manifest");
     let _diff = fake.files.insert(
-        crate::tests::diff_since(crate::tests::MAIN_BASE.1.trim()),
+        crate::tests::diff_since(crate::tests::INTEGRATION_BASE.1.trim()),
         String::new(),
     );
     assert_eq!(
@@ -916,7 +916,7 @@ fn selected_cargo(files: &[(&str, String, String)]) -> (BTreeSet<&'static str>, 
 fn selected_files(
     files: &[(&str, String, String)],
 ) -> (BTreeSet<&'static str>, Vec<&'static str>, String) {
-    let base = crate::tests::MAIN_BASE.1.trim();
+    let base = crate::tests::INTEGRATION_BASE.1.trim();
     let mut fake = crate::tests::passing();
     let diff: String = files
         .iter()
@@ -957,7 +957,7 @@ const SERDE: &str = "\n[dependencies.serde]\nversion = \"1.0.0\"\n";
 
 #[test]
 fn reaches_no_crate_through_a_version_commit_and_says_so() {
-    let base = crate::tests::MAIN_BASE.1.trim();
+    let base = crate::tests::INTEGRATION_BASE.1.trim();
     let manifests = (manifest_at("0.15.0", SERDE), manifest_at("0.16.0", SERDE));
     for path in [
         "Cargo.toml",
@@ -969,7 +969,7 @@ fn reaches_no_crate_through_a_version_commit_and_says_so() {
         assert_eq!(
             said,
             format!(
-                "  the changes since {base} (merge base with origin/main)\n{}  no change reaches \
+                "  the changes since {base} (merge base with origin/dev)\n{}  no change reaches \
                  a crate or a package: the gates, formatting and lints only\n",
                 versions_line(path)
             ),
@@ -1061,7 +1061,7 @@ fn package_at(path: &str, version: &str, test: &str) -> String {
 
 #[test]
 fn reaches_no_package_nor_crate_through_a_package_version_commit_and_says_so() {
-    let base = crate::tests::MAIN_BASE.1.trim();
+    let base = crate::tests::INTEGRATION_BASE.1.trim();
     let manifests = |path: &str| {
         (
             package_at(path, "0.15.0", "vitest run"),
@@ -1085,7 +1085,7 @@ fn reaches_no_package_nor_crate_through_a_package_version_commit_and_says_so() {
         assert_eq!(
             said,
             format!(
-                "  the changes since {base} (merge base with origin/main)\n{}  no change reaches \
+                "  the changes since {base} (merge base with origin/dev)\n{}  no change reaches \
                  a crate or a package: the gates, formatting and lints only\n",
                 versions_line(path)
             ),
@@ -1229,7 +1229,7 @@ fn selected_wgsl(paths: &[&str]) -> (BTreeSet<&'static str>, Vec<&'static str>, 
         .map(|path| crate::tests::one_line_change(path))
         .collect();
     let _diff = fake.files.insert(
-        crate::tests::diff_since(crate::tests::MAIN_BASE.1.trim()),
+        crate::tests::diff_since(crate::tests::INTEGRATION_BASE.1.trim()),
         diff,
     );
     let mut out = Vec::new();

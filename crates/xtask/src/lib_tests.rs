@@ -658,7 +658,7 @@ pub(crate) const CHANGES_MODE: Mode = Mode::Changes { jobs: FAKE_JOBS };
 
 /// What the fake's git answers about its tree and its changes, and its compiler and linker
 /// driver about themselves.
-const GIT_ANSWERS: [(&str, &str); 22] = [
+const GIT_ANSWERS: [(&str, &str); 27] = [
     STAGED,
     UNTRACKED_CODE,
     UNTRACKED_DATA[0],
@@ -673,7 +673,12 @@ const GIT_ANSWERS: [(&str, &str); 22] = [
     TREE_DIFF,
     TREE_HEAD,
     MERGE_BASE,
+    INTEGRATION_REFS,
+    DEV_HOLDS_MAIN,
+    INTEGRATION_BASE,
     MAIN_BASE,
+    SPENT_BASE,
+    DEV_MUTATION_BASE,
     PINS_LISTED,
     SPENT_LISTED,
     CHANGELOG_LISTED,
@@ -3022,10 +3027,61 @@ impl io::Write for Broken {
     }
 }
 
+/// How the fake finds the base of what the integration branch holds, and what it answers:
+/// `origin/dev` resolves, to another commit than the upstream of [`MERGE_BASE`] and than
+/// `origin/main` ([`MAIN_BASE`]), so that a reader taking the wrong base reads answers the
+/// fake does not hold.
+pub(crate) const INTEGRATION_BASE: (&str, &str) = (
+    "git merge-base HEAD refs/remotes/origin/dev",
+    "fed4560000000000000000000000000000000000\n",
+);
+
+/// How the fake lists which branches of the integration bases exist, and what it answers:
+/// all three, in git's order (by name), so that the integration branch is read at
+/// `origin/dev` ([`INTEGRATION_BASE`]) once it holds `origin/main` ([`DEV_HOLDS_MAIN`]).
+pub(crate) const INTEGRATION_REFS: (&str, &str) = (
+    "git for-each-ref --format=%(refname) refs/remotes/origin/dev refs/remotes/origin/main \
+     refs/heads/main",
+    "refs/heads/main\nrefs/remotes/origin/dev\nrefs/remotes/origin/main\n",
+);
+
+/// How the fake asks whether `origin/dev` holds `origin/main`, and what it answers: it does
+/// (git says so by succeeding, saying nothing), as the integration branch always should.
+pub(crate) const DEV_HOLDS_MAIN: (&str, &str) = (
+    "git merge-base --is-ancestor refs/remotes/origin/main refs/remotes/origin/dev",
+    "",
+);
+
+/// The fake's [`INTEGRATION_REFS`] answer with only `refs` present: the others absent.
+pub(crate) fn with_integration_refs(fake: &mut Fake, refs: &[&str]) {
+    let listed: String = refs.iter().flat_map(|full| [*full, "\n"]).collect();
+    let _listed = fake
+        .files
+        .insert(format!("capture {}", INTEGRATION_REFS.0), listed);
+}
+
 /// How the fake finds the base of the versions spent, and what it answers: `origin/main`
-/// resolves, to another commit than the upstream of [`MERGE_BASE`].
+/// resolves, to another commit than the upstream of [`MERGE_BASE`] and than the integration
+/// branch ([`INTEGRATION_BASE`]).
 pub(crate) const MAIN_BASE: (&str, &str) = (
+    "git merge-base HEAD refs/remotes/origin/main",
+    "cab7890000000000000000000000000000000000\n",
+);
+
+/// How the fake finds the base of the versions spent, which
+/// [`MAIN_BASES`](crate::MAIN_BASES) names by its short name, and what it answers:
+/// `origin/main`'s ([`MAIN_BASE`]).
+pub(crate) const SPENT_BASE: (&str, &str) = (
     "git merge-base HEAD origin/main",
+    "cab7890000000000000000000000000000000000\n",
+);
+
+/// How the fake finds the merge base of the changes with `origin/dev`, the base of
+/// [`MUTATION_BASES`](crate::MUTATION_BASES) after the upstream, and what it answers: the
+/// integration branch's ([`INTEGRATION_BASE`]), so that a run whose upstream fails gives way
+/// to it, as a branch without an upstream does, and ends otherwise than one that refuses.
+pub(crate) const DEV_MUTATION_BASE: (&str, &str) = (
+    "git merge-base HEAD origin/dev",
     "fed4560000000000000000000000000000000000\n",
 );
 
@@ -3056,7 +3112,7 @@ pub(crate) const PINS: [(&str, &str); 7] = [
     ),
 ];
 
-/// How the fake lists the history of [`MAIN_BASE`], and what it answers: a commit of its
+/// How the fake lists the history of [`INTEGRATION_BASE`], and what it answers: a commit of its
 /// own, then every pin of [`PINS`].
 pub(crate) const PINS_LISTED: (&str, &str) = (
     "git log --format=%H fed4560000000000000000000000000000000000",
@@ -3072,7 +3128,7 @@ pub(crate) const PINS_LISTED: (&str, &str) = (
 /// How the fake lists the record of the conformance references at the base of the
 /// versions spent, and what it answers: none, nothing spent.
 const SPENT_LISTED: (&str, &str) = (
-    "git ls-tree --name-only fed4560000000000000000000000000000000000 -- \
+    "git ls-tree --name-only cab7890000000000000000000000000000000000 -- \
      conformance/algorithms.json",
     "",
 );
@@ -3410,7 +3466,7 @@ pub(crate) fn native_fake(paths: &[&str]) -> Fake {
     let mut fake = passing();
     let diff: String = paths.iter().map(|path| one_line_change(path)).collect();
     for (key, value) in [
-        (diff_since(MAIN_BASE.1.trim()), diff),
+        (diff_since(INTEGRATION_BASE.1.trim()), diff),
         (
             format!(
                 "capture {}",
@@ -3498,7 +3554,9 @@ pub(crate) fn stops_at_a_refused_write(value: &dyn core::fmt::Display) {
 /// broken, each occurrence in turn, or one of the lines it writes is refused, each in turn:
 /// one line per such call or line, labelled `label`. It fails naming the call broken, or
 /// goes on and says so on a line naming it (an optional step: a proof record, a test
-/// order); a merge base tried before the last of its list gives way to the next.
+/// order), in its summary or a problem it lists; a merge base tried before the last of its
+/// list gives way to the next ([`gives_way`]): the run ends exactly as one with that base
+/// absent does, and naming it is not enough.
 pub(crate) fn unrefused_by(
     label: &str,
     run: &dyn Fn(&mut Fake, &mut dyn io::Write) -> Result<(), Failure>,
@@ -3539,14 +3597,7 @@ pub(crate) fn unrefused_by(
         // record, a test order) on a line of its own, one the passing run never writes,
         // naming what it could not do. Either way the call is named, by its last word (a
         // path, a command's last argument).
-        let said = match run(&mut broken, &mut out) {
-            Err(failure) => failure.summary,
-            Ok(()) => String::from_utf8_lossy(&out)
-                .lines()
-                .filter(|line| !passing.lines().any(|known| known == *line))
-                .collect::<Vec<_>>()
-                .join("\n"),
-        };
+        let said = said_of(run(&mut broken, &mut out), &out, &passing);
         let last = ["read ", "capture ", "list ", "write "]
             .iter()
             .find_map(|kind| call.strip_prefix(kind))
@@ -3555,21 +3606,67 @@ pub(crate) fn unrefused_by(
             .last()
             .unwrap_or_default();
         // A merge base before the last of its list is tried for a later one to stand in:
-        // a branch with no upstream is the usual case, which the fallback serves.
-        let tried = [&crate::MUTATION_BASES[..], &crate::MAIN_BASES[..]]
-            .iter()
-            .any(|bases| {
-                bases.split_last().is_some_and(|(_, before)| {
-                    before
-                        .iter()
-                        .any(|base| call == &format!("git merge-base HEAD {base}"))
-                })
-            });
-        if !said.contains(last) && !tried {
+        // a branch with no upstream is the usual case, which the fallback serves. Refusing
+        // there, however it names the call, is no fallback; but the versions spent, read by
+        // the same command (`spent_reads`), refuse naming it when no later base stands in.
+        let held = if gives_way(call) {
+            let mut absent = fake();
+            let _absent = absent.files.remove(&format!("capture {call}"));
+            let mut absent_out = Vec::new();
+            said == said_of(run(&mut absent, &mut absent_out), &absent_out, &passing)
+                || (spent_reads(call) && said.contains(last))
+        } else {
+            said.contains(last)
+        };
+        if !held {
             unnamed.push(format!("{label} | {call} | after {spared}"));
         }
     }
     unnamed
+}
+
+/// What a run of [`unrefused_by`] says: its failure's summary and the problems it lists, or
+/// the lines it wrote that the passing run, which wrote `passing`, did not.
+fn said_of(ended: Result<(), Failure>, out: &[u8], passing: &str) -> String {
+    match ended {
+        Err(failure) => core::iter::once(failure.summary)
+            .chain(failure.details)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Ok(()) => String::from_utf8_lossy(out)
+            .lines()
+            .filter(|line| !passing.lines().any(|known| known == *line))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+/// Whether `call`, a command without its kind of call, finds a merge base of
+/// [`MAIN_BASES`](crate::MAIN_BASES), which the versions spent are read against by the same
+/// short names as [`MUTATION_BASES`](crate::MUTATION_BASES): a run with it broken may then
+/// refuse, naming it, where the fake has no later base of the versions spent.
+pub(crate) fn spent_reads(call: &str) -> bool {
+    crate::MAIN_BASES
+        .iter()
+        .any(|base| call == format!("git merge-base HEAD {base}"))
+}
+
+/// Whether `call`, a command without its kind of call, finds a merge base tried before the
+/// last of its list ([`MUTATION_BASES`](crate::MUTATION_BASES),
+/// [`MAIN_BASES`](crate::MAIN_BASES)): its failure gives way to the next base, so that a run
+/// with it broken ends as one with that base absent does, which the callers assert. A base
+/// of [`INTEGRATION_BASES`](crate::INTEGRATION_BASES) never gives way: one that exists is
+/// read or refused.
+pub(crate) fn gives_way(call: &str) -> bool {
+    [&crate::MUTATION_BASES[..], &crate::MAIN_BASES[..]]
+        .iter()
+        .any(|bases| {
+            bases.split_last().is_some_and(|(_, before)| {
+                before
+                    .iter()
+                    .any(|base| call == format!("git merge-base HEAD {base}"))
+            })
+        })
 }
 
 /// [`unrefused_by`] of the run of `steps`.

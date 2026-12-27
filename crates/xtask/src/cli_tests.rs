@@ -5,9 +5,10 @@ use std::ffi::OsString;
 use std::io;
 
 use crate::tests::{
-    Broken, CHANGES_MODE, Fake, GIT_DIR, HERMETIC, MAIN_BASE, MERGE_BASE, PART_NAMES, PUSH_STATUS,
-    REVISION, command_lines, elapsed, expected_checks, failed, fake_revision, hermetic_git,
-    hermetic_git_refusal, one_mutant, passing, revision_answers, run_cli, scratch, system,
+    Broken, CHANGES_MODE, Fake, GIT_DIR, HERMETIC, INTEGRATION_BASE, MERGE_BASE, PART_NAMES,
+    PUSH_STATUS, REVISION, SPENT_BASE, command_lines, elapsed, expected_checks, failed,
+    fake_revision, hermetic_git, hermetic_git_refusal, one_mutant, passing, revision_answers,
+    run_cli, scratch, system,
 };
 use crate::{
     Action, BestEffort, Failure, PACKAGES, Step, SystemRunner, UNVIABLE_REPORT, UNVIABLE_REVIEWED,
@@ -874,19 +875,19 @@ fn bless_benchmarks_counts_and_rewrites_the_baseline() {
     );
 }
 
-/// A passing fake: its spent base resolves ([`MAIN_BASE`]).
+/// A passing fake: its spent base resolves ([`SPENT_BASE`]).
 fn blessing() -> Fake {
     passing()
 }
 
 /// How the fake lists the record of the conformance references at its merge base.
 const RECORD_AT_BASE: &str = "capture git ls-tree --name-only \
-                              fed4560000000000000000000000000000000000 -- \
+                              cab7890000000000000000000000000000000000 -- \
                               conformance/algorithms.json";
 
 /// How the fake shows the record of the conformance references at its merge base.
 const SHOW_RECORD: &str =
-    "capture git show fed4560000000000000000000000000000000000:conformance/algorithms.json";
+    "capture git show cab7890000000000000000000000000000000000:conformance/algorithms.json";
 
 /// The command `cargo xtask bless` runs, without options.
 const BLESS_RAN: &str = "cargo run --package audio-cli --locked --quiet -- bless conformance \
@@ -1217,7 +1218,7 @@ fn bless_renders_and_rewrites_the_references() {
         String::from_utf8(out).expect("utf-8"),
         "▶ [1/3] Tools and platform\n  done in 1.5 s\n▶ [2/3] No mutant left in place in the GPU \
          workspace\n  done in 1.5 s\n▶ [3/3] Bless conformance references\n  spent: its versions \
-         at fed4560000000000000000000000000000000000 (merge base with origin/main)\n  done in \
+         at cab7890000000000000000000000000000000000 (merge base with origin/main)\n  done in \
          1.5 s\n✔ all 3 checks passed in 4.5 s\n",
         "progress"
     );
@@ -1265,7 +1266,7 @@ fn bless_renders_and_rewrites_the_references() {
     assert!(
         String::from_utf8(named_out)
             .expect("utf-8")
-            .contains("  spent: none at fed4560000000000000000000000000000000000"),
+            .contains("  spent: none at cab7890000000000000000000000000000000000"),
         "said"
     );
 }
@@ -1276,7 +1277,7 @@ fn blesses_only_with_the_record_at_the_merge_base() {
     // The upstream of the branch resolves (MERGE_BASE), neither origin/main nor main: the
     // versions pushed on the branch are not spent.
     let mut baseless = passing();
-    let _main = baseless.files.remove(&format!("capture {}", MAIN_BASE.0));
+    let _main = baseless.files.remove(&format!("capture {}", SPENT_BASE.0));
     cases.push((
         baseless,
         "error: Bless conformance references: no merge base with origin/main or main to read \
@@ -1287,7 +1288,7 @@ fn blesses_only_with_the_record_at_the_merge_base() {
     cases.push((
         unlisted,
         "error: Bless conformance references: cannot read conformance/algorithms.json at the \
-         merge base fed4560000000000000000000000000000000000: ",
+         merge base cab7890000000000000000000000000000000000: ",
     ));
     let mut unshown = blessing();
     drop(unshown.files.insert(
@@ -1297,7 +1298,7 @@ fn blesses_only_with_the_record_at_the_merge_base() {
     cases.push((
         unshown,
         "error: Bless conformance references: cannot read conformance/algorithms.json at the \
-         merge base fed4560000000000000000000000000000000000: ",
+         merge base cab7890000000000000000000000000000000000: ",
     ));
     let mut unwritable = blessing();
     drop(
@@ -1376,7 +1377,7 @@ fn checks_the_conformance_against_the_record_on_main() {
     );
     assert!(
         String::from_utf8(out).expect("utf-8").contains(
-            "  spent: its versions at fed4560000000000000000000000000000000000 (merge base with \
+            "  spent: its versions at cab7890000000000000000000000000000000000 (merge base with \
              origin/main)\n"
         ),
         "said"
@@ -1393,7 +1394,7 @@ fn checks_the_conformance_against_the_record_on_main() {
         "the check's failure"
     );
     let mut baseless = passing();
-    let _main = baseless.files.remove(&format!("capture {}", MAIN_BASE.0));
+    let _main = baseless.files.remove(&format!("capture {}", SPENT_BASE.0));
     assert_eq!(
         run_steps(core::slice::from_ref(&step), &mut baseless, &mut Vec::new())
             .map_err(|failure| failure.summary),
@@ -1516,7 +1517,7 @@ fn refuses_a_shared_target_to_the_native_check_before_its_gpu_mutants() {
          ▶ [2/2] No mutant left in place in the GPU workspace\n  done in 1.5 s\n\
          ✔ all 2 checks passed in 3.0 s\n  \
          the changes of cccccccccccccccccccccccccccccccccccccccc since \
-         fed4560000000000000000000000000000000000 (merge base with origin/main), on aarch64-apple-darwin\n  \
+         fed4560000000000000000000000000000000000 (merge base with origin/dev), on aarch64-apple-darwin\n  \
          no change reaches the Rust tests part: not run\n  \
          no change reaches the audio part: not run\n  \
          no change reaches the visual part: not run\n  \
@@ -1887,7 +1888,7 @@ fn runs_the_light_check_of_what_the_changes_reach() {
     let core = "crates/audio-core/src/lib.rs";
     let mut fake = passing();
     let _diff = fake.files.insert(
-        crate::tests::diff_since(MAIN_BASE.1.trim()),
+        crate::tests::diff_since(INTEGRATION_BASE.1.trim()),
         crate::tests::one_line_change(core),
     );
     let (mut out, mut errors) = (Vec::new(), Vec::new());
@@ -1916,7 +1917,7 @@ fn runs_the_light_check_of_what_the_changes_reach() {
 fn light_ran(path: &str) -> Vec<String> {
     let mut fake = passing();
     let _diff = fake.files.insert(
-        crate::tests::diff_since(MAIN_BASE.1.trim()),
+        crate::tests::diff_since(INTEGRATION_BASE.1.trim()),
         crate::tests::one_line_change(path),
     );
     let (mut out, mut errors) = (Vec::new(), Vec::new());
@@ -1970,7 +1971,7 @@ fn checks_a_push_then_runs_the_light_check_of_what_it_reaches() {
     // The fake's own crates, which every gate reads, changed in the audio library's core.
     let mut fake = passing();
     let _diff = fake.files.insert(
-        crate::tests::diff_since(MAIN_BASE.1.trim()),
+        crate::tests::diff_since(INTEGRATION_BASE.1.trim()),
         crate::tests::one_line_change(core),
     );
     let _head = fake
@@ -2203,20 +2204,27 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
             .join(", "),
         named(last)
     );
+    // The integration branch while the remote's main is not ahead of it, which the rule
+    // reads then, or refuses when they have diverged (`integration_base`).
+    let [dev, main, local] = crate::INTEGRATION_BASES;
+    let integration = format!(
+        "the merge base with {dev}, unless {main} is ahead of it (then {main}) or the two have \
+         diverged (then none), else {main}, else {local}"
+    );
     let spent = format!(
         "at the merge base with {})",
         crate::MAIN_BASES.map(named).join(", else ")
     );
-    let main = crate::MAIN_BASES.map(named).join(", else ");
-    for phrase in [&changes, &spent] {
+    for phrase in [&changes, &integration, &spent] {
         assert!(words.contains(phrase.as_str()), "{phrase}");
     }
-    // Every mention of a base is one of the two phrases built from the constants: with them
+    // Every mention of a base is one of the three phrases built from the constants: with them
     // taken out, no base is named.
     // The one other `main`, the branch a pull request reaches, named where it is no base.
     let rest = words
         .replace(changes.as_str(), "")
-        .replace(main.as_str(), "")
+        .replace(integration.as_str(), "")
+        .replace(spent.as_str(), "")
         .replace("a pull request's full CI run proves before main;", "");
     let rest = format!(
         " {} ",
@@ -2225,16 +2233,22 @@ fn names_in_the_usage_the_bases_xtask_reads_against() {
             .collect::<Vec<_>>()
             .join(" ")
     );
-    for base in crate::MUTATION_BASES.iter().chain(&crate::MAIN_BASES) {
+    for base in crate::MUTATION_BASES
+        .iter()
+        .chain(&crate::INTEGRATION_BASES)
+        .chain(&crate::MAIN_BASES)
+    {
         let base = named(base);
         assert!(
             !rest.contains(&format!(" {base} ")),
-            "{base} named outside a phrase built from MUTATION_BASES or MAIN_BASES: {rest}"
+            "{base} named outside a phrase built from MUTATION_BASES, INTEGRATION_BASES or \
+             MAIN_BASES: {rest}"
         );
     }
-    assert!(
-        words.matches(main.as_str()).count() >= 3,
-        "--native, --light and bless each name the bases: {words}"
+    assert_eq!(
+        words.matches(integration.as_str()).count(),
+        2,
+        "--native and --light each name the integration bases: {words}"
     );
     assert!(
         words.contains(&format!("at {} with", crate::apt::TREE)),
@@ -3001,7 +3015,7 @@ fn reads_every_form_of_check_its_synopsis_allows_and_no_other() {
 }
 
 #[test]
-fn runs_the_native_parts_the_changes_since_main_reach() {
+fn runs_the_native_parts_the_changes_since_the_integration_branch_reach() {
     let mut fake = crate::tests::native_fake(&["crates/visual-gpu/src/lib.rs"]);
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(
@@ -3018,10 +3032,10 @@ fn runs_the_native_parts_the_changes_since_main_reach() {
     let said = String::from_utf8(out).expect("UTF-8");
     // The parts said in order, then the GPU part's eight steps (its six, framed by the
     // tree recorded and unchanged), 1.5 s each by the fake's clock.
-    let (base, head) = (MAIN_BASE.1.trim(), "c".repeat(40));
+    let (base, head) = (INTEGRATION_BASE.1.trim(), "c".repeat(40));
     assert!(
         said.contains(&format!(
-            "  the changes of {head} since {base} (merge base with origin/main), on aarch64-apple-darwin\n  no change \
+            "  the changes of {head} since {base} (merge base with origin/dev), on aarch64-apple-darwin\n  no change \
              reaches the Rust tests part: not run\n  no change reaches the audio part: not run\n  \
              no change reaches the visual part: not run\n  no change reaches the WGSL part: not \
              run\n  crates/visual-gpu/src/lib.rs changed: the GPU part runs\n▶ [1/8] "
@@ -3181,13 +3195,13 @@ fn says_when_no_native_part_is_reached() {
         "nothing to check"
     );
     assert_eq!(String::from_utf8(err).expect("UTF-8"), "", "no error");
-    let (base, head) = (MAIN_BASE.1.trim(), "c".repeat(40));
+    let (base, head) = (INTEGRATION_BASE.1.trim(), "c".repeat(40));
     assert_eq!(
         String::from_utf8(out).expect("UTF-8"),
         format!(
             "▶ [1/2] Tools and platform\n  done in 1.5 s\n▶ [2/2] No mutant left in place in the \
              GPU workspace\n  done in 1.5 s\n✔ all 2 checks passed in 3.0 s\n  the changes of \
-             {head} since {base} (merge base with origin/main), on aarch64-apple-darwin\n  no change reaches the Rust \
+             {head} since {base} (merge base with origin/dev), on aarch64-apple-darwin\n  no change reaches the Rust \
              tests part: not run\n  no change reaches the audio part: not run\n  no change \
              reaches the visual part: not run\n  no change reaches the WGSL part: not run\n  no \
              change reaches the GPU part: not run\n✔ no \
@@ -3229,7 +3243,7 @@ fn fails_the_native_check_at_its_first_failing_step() {
         fake.ran
     );
     let mut unread = crate::tests::native_fake(&[]);
-    let _removed = unread.files.remove(&format!("capture {}", MAIN_BASE.0));
+    crate::tests::with_integration_refs(&mut unread, &[]);
     let mut said = Vec::new();
     assert_eq!(
         run_cli(
@@ -3243,8 +3257,8 @@ fn fails_the_native_check_at_its_first_failing_step() {
     );
     assert_eq!(
         String::from_utf8(said).expect("UTF-8"),
-        "error: no merge base with origin/main or main to read the changes of the native \
-         check from (fetch or create one of them)\n",
+        "error: no merge base with origin/dev, origin/main or main to read the changes of the \
+         native check from (fetch or create one of them)\n",
         "said"
     );
 }
