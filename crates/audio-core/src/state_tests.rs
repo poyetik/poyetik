@@ -392,7 +392,7 @@ fn refuses_bytes_past_the_last_field() {
         assert_eq!(
             Every::read(&bytes),
             Err(StateError::Trailing {
-                extra: u32::try_from(extra).unwrap_or(0)
+                extra: u64::try_from(extra).unwrap_or(0)
             })
         );
     }
@@ -1319,6 +1319,25 @@ fn declares_the_size_of_the_bytes_each_kind_writes() {
             (bytes, declared, width),
             (expected, u32::try_from(expected).unwrap_or(0), expected),
             "{name}"
+        );
+    }
+}
+
+#[test]
+fn counts_bytes_past_the_last_field_in_64_bits() {
+    // A count of trailing bytes is never cut to 32 bits, as a buffer's length is not
+    // (finding L3 of the light review of the fixes of block 8 part 1).
+    let largest = usize::try_from(u32::MAX).unwrap_or(0);
+    for (extra, expected) in [
+        (1, 1_u64),
+        (largest, u64::from(u32::MAX)),
+        (largest + 1, 1_u64 << 32_u32),
+        (1_usize << 33_u32, 1_u64 << 33_u32),
+    ] {
+        assert_eq!(
+            super::trailing(extra),
+            StateError::Trailing { extra: expected },
+            "{extra}"
         );
     }
 }

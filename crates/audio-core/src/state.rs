@@ -104,8 +104,8 @@ pub enum StateError {
     },
     /// Bytes follow the last field.
     Trailing {
-        /// How many, at most `u32::MAX`.
-        extra: u32,
+        /// How many, counted in 64 bits, as [`StateError::OtherSize`]'s length is.
+        extra: u64,
     },
     /// The record is of a format this engine does not read.
     RecordFormat {
@@ -564,9 +564,7 @@ pub mod __box_state {
         if reader.rest.is_empty() {
             Ok(state)
         } else {
-            Err(super::StateError::Trailing {
-                extra: u32::try_from(reader.rest.len()).unwrap_or(u32::MAX),
-            })
+            Err(super::trailing(reader.rest.len()))
         }
     }
 
@@ -672,6 +670,14 @@ impl<'bytes> Reader<'bytes> {
         };
         self.rest = tail;
         Ok(head)
+    }
+}
+
+/// The refusal of `extra` bytes past a state's last field, counted in 64 bits, so that no
+/// count is cut to 32 bits, as [`exact_size`] keeps a buffer's length.
+fn trailing(extra: usize) -> StateError {
+    StateError::Trailing {
+        extra: u64::try_from(extra).unwrap_or(u64::MAX),
     }
 }
 

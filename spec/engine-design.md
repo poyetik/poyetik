@@ -362,7 +362,7 @@ Code 0 is no refusal and code 1 is reserved for a refusal before any state is re
 | Code | `StateError` | When |
 |---|---|---|
 | 2 | `Truncated` | the bytes end inside a field |
-| 3 | `Trailing` | bytes follow the last field |
+| 3 | `Trailing` | bytes follow the last field, counted in 64 bits |
 | 4 | `RecordFormat` | a record of a format the engine does not read |
 | 5 | `OtherBoxType` | a record of another box type: another kind, name length, name or hash (`BoxTypeMismatch`) |
 | 6 | `OtherAlgorithm` | a record of another algorithm version |
