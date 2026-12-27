@@ -627,6 +627,7 @@ fn refuses_what_it_cannot_read() {
             1_usize,
             "a `self` with no module before its group",
         ),
+        ("pub use crate::a::self;", 1_usize, "a `self` in no group"),
     ] {
         assert_eq!(
             names(core, ""),
