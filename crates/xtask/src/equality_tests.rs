@@ -521,6 +521,28 @@ fn refuses_macro_rules_without_a_name_after_macro_export() {
 }
 
 #[test]
+fn refuses_half_of_macro_rules_bang_before_a_name_after_macro_export() {
+    // Both `macro_rules` and its `!` open the exported macro: either alone, before an
+    // identifier, names no macro.
+    for (text, what) in [
+        (
+            "#[macro_export]\nmacro_rules param name { () => {}; }",
+            "`macro_rules` without its `!`",
+        ),
+        (
+            "#[macro_export]\nmacros! param { () => {}; }",
+            "a `!` after another word",
+        ),
+    ] {
+        assert_eq!(
+            names_with_source(text),
+            names_refused(&[MACRO_UNREAD]),
+            "{what}"
+        );
+    }
+}
+
+#[test]
 fn accepts_names_one_crate_exports() {
     for (core, host, what) in [
         ("pub struct Instance;", "pub struct Engine;", "two names"),
