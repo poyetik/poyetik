@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.0] - 2026-12-27
+
 ### Added
 
 - `spec/limiter-rest-vectors.json`, the true-peak limiter's rest record, the one source of its frames: `audio-core`'s test of the rest asserts the limiter against it, and xtask's `rest_figures_gate`, in the README step, derives from it each second and share that `spec/measurements.md` and `spec/limitations.md` state, rounded exactly with no figure on a tie, and the date it was measured on, and refuses a text that does not state each of them as the record gives it, or a record out of its layout, which `spec/measurements.md` gives, its three frames after each burst in their order among it; `spec/limiter-rest-corpus.json`, the records both readers of the rest record accept and refuse, read by the tests of each.
