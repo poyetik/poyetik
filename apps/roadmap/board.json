@@ -2019,7 +2019,7 @@
           "done": true
         },
         {
-          "title": "Supply-chain hardening, each clause checked against the pinned tool's documentation: (a) cargo-deny's `unsound` and `unmaintained` advisories set explicitly in xtask's `DENY_CONFIG`, from which every derived configuration follows, after reading the pinned version's options; (b) the workflow's part passed to its scripts through `env:`, with a law that no script of `workflow_text` holds an expression; (c) pnpm's `strictDepBuilds` with its allow list reviewed, if the pinned pnpm reads it; (d) the options that need a newer pnpm or Rust, each a clause of the step that upgrades its tool; (e) runner egress control, a code owners file and a check of the repository's settings recorded as not done now, each with its reason",
+          "title": "Supply-chain hardening, each clause checked against the pinned tool's documentation: (a) cargo-deny's `unsound` and `unmaintained` advisories set explicitly in xtask's `DENY_CONFIG`, from which every derived configuration follows, after reading the pinned version's options; (b) the workflow's part passed to its scripts through `env:`, with a law that no script of `workflow_text` holds an expression; (c) pnpm's `strictDepBuilds` with its allow list reviewed, if the pinned pnpm reads it; (d) Cargo's `min-publish-age`, a clause of the step that upgrades Rust, and the pnpm options the pinned pnpm does not read, a clause of the step that upgrades pnpm; (e) runner egress control (no secret is held on the runner), a code owners file (the project has one maintainer) and a check of the repository's settings (one more tool, against \"as few as possible\") recorded as not done now, each with its reason",
           "done": false
         },
         {
@@ -2387,7 +2387,7 @@
           "block": 11
         },
         {
-          "title": "Set the engine's ceiling on a plan's state bytes from the largest box the box families plan (the shared delay line's longest delay at 384 kHz, binary64, its channel count), with its derivation written next to the constant and a test that computes it from the exported constants; a plan whose state exceeds it is refused before it is built, tested at the ceiling and one past it; the width of a record's state size, 32 bits, derived from that ceiling, bounded by the memory a wasm32 module addresses",
+          "title": "Set the engine's ceiling on a plan's state bytes from the largest box the box families plan (the shared delay line's longest delay at 384 kHz, binary64, its channel count), with its derivation written next to the constant and a test that computes it from the exported constants; a plan whose state exceeds it is refused before it is built, tested at the ceiling and one past it; the width of a record's state size, 32 bits, derived from that ceiling, bounded by the memory a wasm32 module addresses, before #3 step 8 writes a box's state into the patch format",
           "done": false,
           "block": 9
         },
@@ -2417,7 +2417,7 @@
           "block": 10
         },
         {
-          "title": "Finish the state review's milestone items: vocabulary lines for the synonyms of the state's words, a test reading the specification's table of state refusal codes against StateError::code, and the narrowed wording of a state's refusals in the changelog and the specification",
+          "title": "Finish the state review's milestone items, before the first release that ships StateError and before StateError::code crosses the C interface, whichever comes first: vocabulary lines for the synonyms of the state's words; a test reading the specification's table of state refusal codes against StateError::code, its reader also run on a planted-drift fixture (one row given another code), which it refuses naming the row; and the narrowed wording of a state's refusals in the changelog and the specification",
           "done": false,
           "block": 9
         }
