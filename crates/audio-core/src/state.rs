@@ -198,8 +198,9 @@ pub enum StateError {
         /// This build's.
         expected: u64,
     },
-    /// A field holds a value of its kind that its box never reaches, by its state's domain
-    /// clause ([`StateFields::check_domain`]).
+    /// A field holds a value of its kind outside its state's domain, a set holding every value
+    /// its box reaches, so that a value refused is one its box never reaches
+    /// ([`StateFields::check_domain`]).
     OutOfDomain {
         /// The field.
         field: &'static str,
@@ -288,7 +289,7 @@ impl fmt::Display for StateError {
             ),
             Self::TooLarge => write!(f, "the record's size passes 4,294,967,295 bytes"),
             Self::OutOfDomain { field } => {
-                write!(f, "field `{field}` holds a value its box never reaches")
+                write!(f, "field `{field}` holds a value outside its state's domain")
             }
             Self::DeclaredSize { given, exact } => write!(
                 f,
@@ -370,8 +371,8 @@ pub trait StateFields: Sized + __box_state::StateSeal {
     /// its [`StateFields::BYTES`] is a constant the compiler refuses past 32 bits.
     fn write(&self, out: &mut [u8]) -> Result<(), StateError>;
 
-    /// Whether it holds only values its box reaches, by the domain clause its declaration
-    /// names: `domain (every value)`, or `domain (<path>)`, a function of the state giving the
+    /// Whether it holds only values within its domain, a set holding every value its box
+    /// reaches, by the domain clause its declaration names: `domain (every value)`, or `domain (<path>)`, a function of the state giving the
     /// first field outside its domain; a reader that checked the encoding only would install
     /// values no box reaches (a phase of 2^60, an increment of 5 cycles).
     ///

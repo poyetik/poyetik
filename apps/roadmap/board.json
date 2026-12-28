@@ -2215,7 +2215,7 @@
           "block": 14
         },
         {
-          "title": "Serializable box state, its form: a box written as its configuration and its state (`audio_core::Split`, `audio_core::Parts`), held by `split_boxes_gate` for every box type the library ships; its state declared by one field list (`audio_core::box_state!`), of an exact size, each value with one encoding, a held NaN restored as the canonical NaN, the one exception to a bit-exact restore, and its domain named, a value its box never reaches refused both ways; and carried in a record keyed on its instance, a record of another format, box type, algorithm version, state version, precision, arithmetic mode, rate or size refused with its code",
+          "title": "Serializable box state, its form: a box written as its configuration and its state (`audio_core::Split`, `audio_core::Parts`), held by `split_boxes_gate` for every box type the library ships; its state declared by one field list (`audio_core::box_state!`), of an exact size, each value with one encoding, a held NaN restored as the canonical NaN, the one exception to a bit-exact restore, and its domain named, a value outside its domain, a set holding every value its box reaches, refused both ways; and carried in a record keyed on its instance, a record of another format, box type, algorithm version, state version, precision, arithmetic mode, rate or size refused with its code",
           "done": false,
           "block": 15
         },

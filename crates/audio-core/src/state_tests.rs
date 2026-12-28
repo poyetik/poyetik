@@ -567,7 +567,7 @@ const REFUSALS: [(StateError, u8, &str); 20] = [
     (
         StateError::OutOfDomain { field: "count" },
         18,
-        "field `count` holds a value its box never reaches",
+        "field `count` holds a value outside its state's domain",
     ),
     (
         StateError::RecordFormat { format: 2 },
