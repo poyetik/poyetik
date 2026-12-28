@@ -6,7 +6,7 @@
  * known-answer vectors of `spec/measurement-vectors.json`.
  */
 
-/** The highest harmonic order analyzed: harmonics 2 to 10 count in the THD and the aliasing level. */
+/** The highest harmonic order analyzed: harmonics 2 to {@link HARMONICS} count in the THD and the aliasing level. */
 export const HARMONICS = 10;
 
 /** The longest signal measured, in frames: every frame index stays below 2^26, which the exact phase needs. */

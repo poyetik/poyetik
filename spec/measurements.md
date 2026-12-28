@@ -10,8 +10,8 @@ Version: `measurements/1`, the `scheme` of the vectors. A change of a definition
 |---|---|---|
 | Sine fit | IEEE Std 1241-2010, 4.1.4.1 (three-parameter least-squares fit, known frequency); IEEE Std 1057-2017 | The same fit (DC, cosine and sine at the fundamental), solved as below |
 | SINAD, THD+N | IEEE Std 1241-2010, 4.5.3 (SINAD); IEC 60268-3 and AES17 (THD+N) | THD+N is minus the SINAD of IEEE 1241: the residual of the sine fit relative to the fundamental. **Deviations:** relative to the fundamental, not to the total signal (IEC 60268-3, AES17), which differ by `10 log10(1 + 10^(THD+N/10))` dB, below 10^-6 dB at -60 dB; no measurement bandwidth (AES17 uses 20 kHz): the whole band from DC to Nyquist counts; the fit replaces the notch filter |
-| THD | IEEE Std 1241-2010, 4.5.5 | Harmonics 2 to `HARMONICS` (10), aliased ones included, each fitted by least squares at its exact folded frequency rather than read from bins. **Deviation:** a harmonic folding onto DC or the fundamental cannot be told apart from it and counts as it |
-| SNR | IEEE Std 1241-2010, 4.5.4 | The residual of the harmonic fit: neither DC, the fundamental nor a harmonic 2 to 10 |
+| THD | IEEE Std 1241-2010, 4.5.5 | Harmonics 2 to `HARMONICS`, aliased ones included, each fitted by least squares at its exact folded frequency rather than read from bins. **Deviation:** a harmonic folding onto DC or the fundamental cannot be told apart from it and counts as it |
+| SNR | IEEE Std 1241-2010, 4.5.4 | The residual of the harmonic fit: neither DC, the fundamental nor a harmonic 2 to `HARMONICS` |
 | SFDR | IEEE Std 1241-2010, 4.5.6 | The strongest point of the spectrum of the sine fit's residual, anywhere from DC to Nyquist |
 | Aliasing level | No standard | Defined below |
 | Window | Harris, "On the use of windows for harmonic analysis with the discrete Fourier transform", Proc. IEEE 66(1), 1978 | The four-term Blackman-Harris window |
@@ -59,7 +59,7 @@ With `A1` the fundamental's amplitude and `P1 = A1² / 2` its power:
 - **Fundamental**: `A1` of the sine fit.
 - **THD+N** = `10 log10(mean(d²) / P1)`, `d` the residual of the sine fit. Harmonics not orthogonal to the fundamental over the signal leak into the sine fit's fundamental, by at most `√(2(1 + ρ)) / (1 - ρ)` times their root mean square (the lemma below, applied to them), and not at all over whole periods.
 - **THD** = `10 log10(Σ P_h / P1)` over the harmonic fit's components of order 2 or more, `P1` from the same fit; none when there is no such component.
-- **Aliasing level** = the same sum over the components, of order 2 to `HARMONICS` (10) as the THD's, whose order `k` has `k · f1 > fs / 2`: harmonics above Nyquist, folded, that land on no lower order, DC or the fundamental; none when there is no such component.
+- **Aliasing level** = the same sum over the components, of order 2 to `HARMONICS` as the THD's, whose order `k` has `k · f1 > fs / 2`: harmonics above Nyquist, folded, that land on no lower order, DC or the fundamental; none when there is no such component.
 - **SNR** = `10 log10(P1 / mean(r²))`, `r` the residual of the harmonic fit.
 - **SFDR** = `20 log10(A1 / max_k a[k])` over the spectrum `a` of `d`.
 
@@ -122,7 +122,7 @@ Measured values sit below the bounds, and the gap is explained: the bound takes 
 
 The osc~ tests check every non-periodic case of the two binary32 formats measures within a band of its prediction measured over their deterministic domain (8 rates, 4 frequencies, 8192 frames) and rounded outward to 0.05 dB: [-0.10, +0.10] dB given as binary32 (measured from -0.055 to +0.057), [-0.30, +0.15] dB in binary32 (measured from -0.251 to +0.124, biased low at 0.0007 cycle per sample, whose few periods leave the angles not uniform as the prediction assumes). A periodic case (1 kHz at 8 kHz, 8 samples per period) puts all its rounding into a few harmonics, which is why the THD and SFDR bounds hold the whole error budget.
 
-The aliasing law: a sine below Nyquist has no aliased component above the floor of its output: its aliasing level never exceeds the THD bound, in every format, at every rate of the matrix and every frequency tested. The measurement counts harmonics 2 to `HARMONICS` (10); past that the engine states no figure, until a derived horizon extends the count (#12 step 19).
+The aliasing law: a sine below Nyquist has no aliased component of order 2 to `HARMONICS` above the floor of its output: its aliasing level never exceeds the THD bound, in every format, at every rate of the matrix and every frequency tested. Past `HARMONICS` the engine states no figure, until a derived horizon extends the count (#12 step 19).
 
 ## The true-peak limiter
 
