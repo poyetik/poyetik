@@ -1917,9 +1917,10 @@ const EVERY_DRAWS: [(&str, Draw); 10] = [
 /// as truncated in the field it ends in and one with a byte more as trailing, a refused one
 /// by its refusal however it is lengthened or cut past its refused field; with the count
 /// of each field's refusals, `flags` letting the flag's draw refuse.
-fn reads_every_mixture(draws: u32, flags: bool) -> (bool, [u32; 10]) {
+fn reads_every_mixture(draws: u32, flags: bool) -> (bool, [u32; 10], u32) {
     let mut generator = crate::tests::splitmix::Draws::new();
     let mut refusals = [0_u32; 10];
+    let mut cut_past = 0_u32;
     let mut kept = true;
     for _ in 0..draws {
         let mut bytes = Vec::new();
@@ -1953,6 +1954,7 @@ fn reads_every_mixture(draws: u32, flags: bool) -> (bool, [u32; 10]) {
             longer.push(0xA5);
             kept &= Every::read(&longer) == Err(error);
             if ends.get(index).is_some_and(|&(end, _)| cut >= end) {
+                cut_past = cut_past.saturating_add(1);
                 kept &= Every::read(bytes.get(..cut).unwrap_or_default()) == Err(error);
             }
         }
@@ -1968,7 +1970,7 @@ fn reads_every_mixture(draws: u32, flags: bool) -> (bool, [u32; 10]) {
             kept &= Every::read(&longer) == Err(StateError::Trailing { extra: 1 });
         }
     }
-    (kept, refusals)
+    (kept, refusals, cut_past)
 }
 
 #[test]
@@ -1976,8 +1978,12 @@ fn reads_seeded_records_of_every_kind_as_their_fields_say() {
     // A seeded mixture of accepted and refused fields of every kind, the first refusal in
     // field order, cut short and lengthened, each refusing field's regime reached (finding C26
     // of the deep review of block 8 part 1).
-    let (kept, refusals) = reads_every_mixture(4096, true);
+    let (kept, refusals, cut_past) = reads_every_mixture(4096, true);
     assert!(kept);
+    // A refused record cut past its refusing field is still refused by it: the control
+    // counts the cases that reach that branch (finding N3 of the second light review of the
+    // fixes, 2026-12-28 block 15).
+    assert!(cut_past >= 64, "records cut past their refusing field: {cut_past}");
     for (index, (name, _)) in EVERY_DRAWS.iter().enumerate() {
         let count = refusals.get(index).copied().unwrap_or(0);
         let refuses = ["phase", "held", "on", "sample", "memory"].contains(name);
