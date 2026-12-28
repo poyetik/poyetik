@@ -2037,7 +2037,7 @@
         },
         {
           "title": "The light review of the box-state split's fixes (#12 step 28): every finding fixed before the merge but one, filed as step 107; the first, a state's refusals held in order both ways, landed with each of its four cheats failing on the new suite; the fixes' suites green at the final head of the fixes (2026-12-28: audio-core 659 unit tests, audio-boxes 49, xtask 1013; Clippy clean)",
-          "done": false,
+          "done": true,
           "block": 4
         }
       ]
