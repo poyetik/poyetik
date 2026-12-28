@@ -984,7 +984,7 @@ fn keeps_its_phase_zero_or_normal() {
     // 2^-144.6); the loop also starts from the smallest positive binary32 frequency, which
     // a boundary would flush, at that rate (about 2^-167.6), still a normal binary64 value,
     // so that the bound holds with room: the phase never needs a flush, and the state is
-    // written at every frame.
+    // written after every block.
     let fastest = SampleRate::new(SampleRate::MAX).expect("valid rate");
     let smallest =
         super::Osc::new::<Binary32, BLOCK_SIZE>(fastest, param(f64::from(f32::from_bits(1))));
