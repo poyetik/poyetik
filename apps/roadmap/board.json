@@ -645,7 +645,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-30",
+      "updatedAt": "2027-01-01",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -2017,6 +2017,22 @@
         {
           "title": "CI checks a pull request into `dev` in the default check's mode: each part of its matrix runs that part of the default check, its Rust mutants those of the lines changed since `dev`, and the workflow gate holds the mode the first job prints",
           "done": true
+        },
+        {
+          "title": "Supply-chain hardening, each clause checked against the pinned tool's documentation: (a) cargo-deny's `unsound` and `unmaintained` advisories set explicitly in xtask's `DENY_CONFIG`, from which every derived configuration follows, after reading the pinned version's options; (b) the workflow's part passed to its scripts through `env:`, with a law that no script of `workflow_text` holds an expression; (c) pnpm's `strictDepBuilds` with its allow list reviewed, if the pinned pnpm reads it; (d) the options that need a newer pnpm or Rust, each a clause of the step that upgrades its tool; (e) runner egress control, a code owners file and a check of the repository's settings recorded as not done now, each with its reason",
+          "done": false
+        },
+        {
+          "title": "One pointer line per explanation of a delegating `fn new`: every doc that explains why a `new` calls a function of another name says it in one line naming `delegating_new_gate`, never its own copy of the reason",
+          "done": false
+        },
+        {
+          "title": "Measure what `split_boxes_gate` costs by reading every code file before it keeps the library's sources; list the library's sources only if the measurement shows a gain, or share one read among the gates that read the same sources",
+          "done": false
+        },
+        {
+          "title": "A gate that every public error type of the audio and visual libraries implements `core::error::Error`, with a fixture of one that does not",
+          "done": false
         }
       ]
     },
@@ -2191,7 +2207,7 @@
           "block": 7
         },
         {
-          "title": "Serializable box state (presets, project save): a render saved and restored continues with the same bits; a saved state of another version or size refused with its code; a fuzz target for the state reader landing with it, its corpus at the declared maximum size and one past it, every version",
+          "title": "Serializable box state, its form: a box written as its configuration and its state (`audio_core::Split`, `audio_core::Parts`), held by `split_boxes_gate` for every box type the library ships; its state declared by one field list (`audio_core::box_state!`), of an exact size, each value with one encoding, a held NaN restored as the canonical NaN, the one exception to a bit-exact restore, and its domain named, a value its box never reaches refused both ways; and carried in a record keyed on its instance, a record of another format, box type, algorithm version, state version, precision, arithmetic mode, rate or size refused with its code",
           "done": false,
           "block": 8
         },
@@ -2203,47 +2219,47 @@
         {
           "title": "Hot swap: patch edits while playing without a dropout, state transferred by box identity, optional crossfade; plans built off the audio thread, in the browser in bounded slices; a module compiled off the audio thread too, in the browser and natively, so that no patch or module the user did not write can stall audio while it loads; this step done before the editor or the playground opens a patch or a module from a file, a link or another person",
           "done": false,
-          "block": 8
+          "block": 11
         },
         {
           "title": "Resources: content-addressed by SHA-256, immutable, decoded and resampled off the audio thread with the same code on every target, swapped at a frame, read through handles whether in memory or streamed, underruns logged; a resource whose bytes do not match its hash refused with its code, as a missing one reads; a fuzz target for every resource decoder (each sample format) landing with it, calling the decoder directly within its size cap, and a test that the engine decodes only bytes whose hash matches, a mismatch refused with its code before any decoding",
           "done": false,
-          "block": 8
+          "block": 11
         },
         {
           "title": "Polyphony: voices per subpatch with allocation and stealing policies, MPE; polyphony through multichannel cables",
           "done": false,
-          "block": 9
+          "block": 12
         },
         {
           "title": "Parallel graph scheduling natively, with renders identical whatever the thread count",
           "done": false,
-          "block": 9
+          "block": 12
         },
         {
           "title": "Render-ahead hooks: future events, plan parts marked live or ahead, invalidation from a frame by restoring state; a render with render-ahead identical to one without",
           "done": false,
-          "block": 9
+          "block": 12
         },
         {
           "title": "Musical time hook: per-sample transport position, tempo and time signature for boxes, tempo changes sample-accurate, through a transport box in the audio library that calls the standalone time crate of #37 (the time map and its exact evaluation: closed form and exact incremental step) instead of containing it; transports as exact time maps (tempo curves, recorded beats, irregular and additive meters, grooves, several transports, unpulsed time), the transport controls and the master clock in the coordinating layer",
           "done": false,
-          "block": 10
+          "block": 13
         },
         {
           "title": "Audio input boxes, fed by the host",
           "done": false,
-          "block": 10
+          "block": 13
         },
         {
           "title": "External processor boxes for third-party plugins: declared latency, imposed block size, opaque state, marked non-deterministic and excluded from hash guarantees; a patch names a plugin and never makes the engine load one: the host loads only a plugin the user installed, after the user confirms it the first time a patch asks for it, and a patch whose plugin is missing or refused plays with that box silent and reported",
           "done": false,
-          "block": 10
+          "block": 13
         },
         {
           "title": "Clean the specification and the documentation once the engine is complete: spec/ keeps what and why (decisions, rules, laws, formats, acceptance tests), without planning (the Step and Order lines, the implementation order, what is implemented when, a section named after the ticket); the documentation describes the finished engine",
           "done": false,
-          "block": 10
+          "block": 13
         },
         {
           "title": "SIMD and memory layout, decided before more boxes (before step 19): a decision in spec/engine-design.md on the common vector width (128 bits, the one WebAssembly, SSE2 and NEON share; wider units native-only and proven apart), what runs side by side (channels, voices, frames), buffer alignment and planar layout, and the sums allowed across lanes (decision 28's order); every vectorized path kept bit-identical to its scalar reference by a test on every target, and kept only when the benchmarks measure it faster; proven on one box and the output stage; WebAssembly's relaxed SIMD (non-deterministic) reserved for decision 10's non-deterministic arithmetic options, beside reassociable operations and platform math functions (a fast mode opted into at export, never the strict default)",
@@ -2348,32 +2364,62 @@
         {
           "title": "A lock-free single-producer single-consumer queue between threads, before step 30, which hands plans across threads: bounded and reserved before rendering, carrying commands and events to the audio thread and meters, scopes and captured audio back; natively on the atomics of core, in the browser on a SharedArrayBuffer when cross-origin isolated with a tested fallback (with step 21); its interleavings proven by Miri if it needs unsafe code and by a model checker where feasible, its memory bounded",
           "done": false,
-          "block": 8
+          "block": 11
         },
         {
           "title": "Save and restore the state of an external box type loaded at run time, after step 28: its whole memory and its mutable globals first, the format versioned as step 28's state, with a law that a restored external renders bit for bit as the uninterrupted one; an exported region of state comes as a later minor version, decided with a measurement of both sizes, and a module holding a mutable global the engine cannot reach is refused at load, with a fixture of each.",
           "done": false,
-          "block": 8
+          "block": 10
         },
         {
-          "title": "Measure a live save of a large plan on the audio thread, after step 28: one bounded copy of every box's state in one quantum, its instruction count recorded in spec/benchmarks.md for the longest delays the box families plan at 384 kHz in binary64, with a budget derived from the quantum; if it exceeds that budget, a step is filed for saves taken by a shadow render from the event log, off the audio thread.",
+          "title": "Measure a live save of a large plan on the audio thread, after step 28: one bounded copy of every box's state in one quantum, its instruction count recorded in spec/benchmarks.md for the longest delays the box families plan at 384 kHz in binary64, with a budget derived from the quantum; if it exceeds that budget, a step is filed for saves taken by a shadow render from the event log, off the audio thread. The same measurement decides the shape of a state's write (`audio_core::state::StateFields`), which today copies a state into its fields, then into its buffer: a write that leaves its buffer as it was on a refusal, with no temporary copy of a large field and one bounded copy, measured against a single `memory.copy` of the same bytes in the WebAssembly module, while that shape is free to change, before its first release",
           "done": false,
-          "block": 8
+          "block": 10
         },
         {
-          "title": "Fuzz the state reader, after step 28: a seeded random-bytes law in the library's tests over every box type and state version, which never panics, refuses or accepts, and re-encodes exactly what it accepts, beside the fixed corpus; and a coverage-guided target in a fuzzing workspace of its own, as the WGSL tools' fuzzing does, its dependencies registered and reviewed.",
+          "title": "Fuzz the state reader, after step 28: a seeded random-bytes law in the library's tests over every box type and state version the library ships, which never panics, refuses or accepts, and re-encodes exactly what it accepts, beside the fixed corpus and step 28's laws over the field kinds and the test states; and a coverage-guided target in a fuzzing workspace of its own, as the WGSL tools' fuzzing does, its dependencies registered and reviewed.",
           "done": false,
           "block": 8
         },
         {
           "title": "Decide and build a box's state across a hot swap that changes its shape (a ring resized by a parameter fixed when the plan is built), with steps 30 and 49: start fresh, as step 28 does, or let a box type declare a reshape that keeps its newest frames, with a law comparing the reshaped state with a fresh box fed the same frames.",
           "done": false,
+          "block": 11
+        },
+        {
+          "title": "Set the engine's ceiling on a plan's state bytes from the largest box the box families plan (the shared delay line's longest delay at 384 kHz, binary64, its channel count), with its derivation written next to the constant and a test that computes it from the exported constants; a plan whose state exceeds it is refused before it is built, tested at the ceiling and one past it; the width of a record's state size, 32 bits, derived from that ceiling, bounded by the memory a wasm32 module addresses",
+          "done": false,
+          "block": 9
+        },
+        {
+          "title": "Save and restore a box's state through `audio_core::Parts`, after step 28: the record's key held by the instance from when it is built, its box type tied to the state's type; a render saved and restored continues with the same bits (the resume law of decision 14) over every box and random patches, at every rate of the test matrix, in both precisions, across engine blocks, and from a used instance as well as a fresh one, a driven box end to end; a refused restore keeps the state it had; rings and nested states in `audio_core::box_state!`; a fixed corpus of saved states at each box type's exact size and one past it, every version, replayed by the library's tests",
+          "done": false,
           "block": 8
         },
         {
-          "title": "Set the engine's ceiling on a plan's state bytes from the largest box the box families plan (the shared delay line's longest delay at 384 kHz, binary64, its channel count), with its derivation written next to the constant and a test that computes it from the exported constants; a plan whose state exceeds it is refused before it is built, tested at the ceiling and one past it.",
+          "title": "The engine's own state serializable like a box's, after step 65 (decision 24's list): ramps in progress, compensation delays, crossfades, voice allocation, the transport position, held events, the output stage's limiter and drive, written by the `OutputStage` that owns them, which hands out neither its components nor a copy of them, and the engine's reports and counters; carried in an engine record and in a container of a plan's records, their refusals named by codes after the box record's; the resume law over the whole engine",
           "done": false,
-          "block": 8
+          "block": 9
+        },
+        {
+          "title": "Older state versions read, before #3 step 8 stores states in patch files: a box type declares the older state versions it reads and how each becomes its current state, a law reads a fixture of each older version of each box type, and a version it does not declare stays refused with its code",
+          "done": false,
+          "block": 9
+        },
+        {
+          "title": "Dispatch the built-in boxes by their type, not by their name: the plan tells a built-in box by its Rust type, through a typed query of `audio_core::ObjectSpec`, the shape of that public interface decided by the maintainer first",
+          "done": false,
+          "block": 10
+        },
+        {
+          "title": "Measure decision 14's cost: osc~ and dac~ written as Parts against the same boxes written on themselves, instruction counts of the WebAssembly module, recorded in spec/benchmarks.md; the native cost with steps 40 and #32 step 8",
+          "done": false,
+          "block": 10
+        },
+        {
+          "title": "Finish the state review's milestone items: vocabulary lines for the synonyms of the state's words, a test reading the specification's table of state refusal codes against StateError::code, and the narrowed wording of a state's refusals in the changelog and the specification",
+          "done": false,
+          "block": 9
         }
       ]
     },
