@@ -1072,8 +1072,9 @@
           "done": true
         },
         {
-          "title": "xtask test expectations: the step and operation counts of the steps, parts, cli and changes tests are literals plus deltas (skip(5), len() - 5, a +3 special case, crates filtered by name prefix); derive each count from the registries the checks read",
-          "done": false
+          "title": "xtask test expectations: the step and operation counts of the steps, parts, cli and changes tests are literals plus deltas (skip(5), len() - 5, a +3 special case, crates filtered by name prefix), and the per-file multipliers of the operation-count tests (`stops_each_gate_at_whichever_read_fails`, the light steps' count) are literals: `16 * dispatch_sources_added()`, `12 * extra_fake_sources()`, `10 * dispatch_sources_added()`, `10 * MATH_LAYER_NAMED.len()`, `9 * RUST_CRATES…`, `9 * NO_STD_NOT_PORTABLE.len()`, `3 * 9` and `3 * 12`; derive each count from the registries and step tables the checks read, as `code_files_operations` and `decimals_gate_operations` derive theirs",
+          "done": false,
+          "block": 4
         },
         {
           "title": "xtask naming: CrateRole::Library and LibraryTests name the audio library only; rename them AudioLibrary and AudioLibraryTests, beside the visual library's roles",
@@ -2036,11 +2037,8 @@
         },
         {
           "title": "The light review of the box-state split's fixes (#12 step 28): every finding fixed before the merge but one, filed as step 344; the first, a state's refusals held in order both ways, landed with each of its three cheats failing on the new suite (655 of 655 tests, Clippy clean); the other fourteen to land",
-          "done": false
-        },
-        {
-          "title": "Derive the per-file multipliers of xtask's operation-count tests (`stops_each_gate_at_whichever_read_fails`, the light steps' count): how many gates read each Rust source, each tracked text file and each extra TypeScript source, from the step tables, as `code_files_operations` and `decimals_gate_operations` derive theirs, in place of the literals `16 * dispatch_sources_added()`, `12 * extra_fake_sources()`, `10 * dispatch_sources_added()`, `10 * MATH_LAYER_NAMED.len()`, `9 * RUST_CRATES…`, `9 * NO_STD_NOT_PORTABLE.len()`, `3 * 9` and `3 * 12`",
-          "done": false
+          "done": false,
+          "block": 4
         }
       ]
     },
@@ -2078,7 +2076,7 @@
     {
       "id": 12,
       "title": "DSP foundations: state-of-the-art audio quality before more boxes",
-      "description": "Set the audio quality bar before writing many boxes: objective measurements, deterministic subnormals, smoothed parameters with sample-accurate events, an allocation-free audio thread in the browser, and benchmarks.",
+      "description": "Set the audio quality bar before writing many boxes: objective measurements, deterministic subnormals, smoothed parameters with sample-accurate events, an allocation-free audio thread in the browser, and benchmarks. Its steps follow the spec's implementation order across blocks; within a block the board's order shows, so block 4 shows step 40 before 46 and block 18 step 30 before 59.",
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
@@ -2400,7 +2398,7 @@
           "block": 16
         },
         {
-          "title": "Save and restore a box's state through `audio_core::Parts`, after step 28: the record's key held by the instance from when it is built, its box type tied to the state's type; a render saved and restored continues with the same bits (the resume law of decision 14) over every box and random patches, at every rate of the test matrix, in both precisions, across engine blocks, and from a used instance as well as a fresh one, a driven box end to end; a refused restore keeps the state it had; a restore refused with code 1, before any state is read (a record whose key or box type the instance does not hold), through `audio_core::Parts`, for every box type, the state kept; rings and nested states in `audio_core::box_state!`; a fixed corpus of saved states at each box type's exact size and one past it, every version, replayed by the library's tests",
+          "title": "Save and restore a box's state through `audio_core::Parts`, after step 28: the record's key held by the instance from when it is built, its box type tied to the state's type; a render saved and restored continues with the same bits (the resume law of decision 14) over every box and random patches, at every rate of the test matrix, in both precisions, across engine blocks, and from a used instance as well as a fresh one, a driven box end to end; a refused restore keeps the state it had; a restore refused with code 1, the refusal before any state is read that decision 14 reserves it for, through `audio_core::Parts`, for every box type, the state kept; rings and nested states in `audio_core::box_state!`; a fixed corpus of saved states at each box type's exact size and one past it, every version, replayed by the library's tests",
           "done": false,
           "block": 15
         },
@@ -2420,7 +2418,7 @@
           "block": 17
         },
         {
-          "title": "A standing benchmark of decision 14's cost, apart from step 40: osc~ and dac~ written as Parts against the same boxes written on themselves, instruction counts of the WebAssembly module under the benchmarks' regression thresholds, recorded in spec/benchmarks.md; the native cost with step 40 and #32 step 8",
+          "title": "A standing benchmark of decision 14's cost, apart from step 40: osc~ and dac~ written as Parts against the same boxes written on themselves, the reference boxes outside the sources `split_boxes_gate` holds (the library crates' `src/`, their unit test files apart), in a benchmark build of their own; instruction counts of the WebAssembly module compared exactly, or within a per-call allowance derived and written for Parts, never by the counts' tolerance alone, recorded in spec/benchmarks.md; the native cost with step 40 and #32 step 8",
           "done": false,
           "block": 17
         },
