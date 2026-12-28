@@ -365,7 +365,9 @@ pub trait StateFields: Sized + __box_state::StateSeal {
     /// [`StateError::Subnormal`] or [`StateError::NonFinite`] when a flushed field holds
     /// such a value, then [`StateError::OutOfDomain`] when a field is outside its domain,
     /// then [`StateError::OtherSize`] when `out` is not its exact size: the fields first,
-    /// since the size checked is the sum of their encoded lengths.
+    /// since the size checked is the sum of their encoded lengths. [`StateError::TooLarge`]
+    /// when that sum passes `u32::MAX`, which no state [`crate::box_state!`] declares reaches:
+    /// its [`StateFields::BYTES`] is a constant the compiler refuses past 32 bits.
     fn write(&self, out: &mut [u8]) -> Result<(), StateError>;
 
     /// Whether it holds only values its box reaches, by the domain clause its declaration
@@ -647,7 +649,7 @@ impl<'bytes> Reader<'bytes> {
     /// # Errors
     ///
     /// [`StateError::Truncated`] when fewer are left.
-    pub(crate) const fn take<const N: usize>(
+    const fn take<const N: usize>(
         &mut self,
         field: &'static str,
     ) -> Result<[u8; N], StateError> {
