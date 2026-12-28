@@ -3609,7 +3609,7 @@
       "column": "doing",
       "milestone": "M3 Visuals",
       "createdAt": "2026-11-09",
-      "updatedAt": "2026-12-18",
+      "updatedAt": "2027-01-01",
       "tasks": [
         {
           "title": "Target matrix for the live show (node-based real-time visuals, lighting previsualization, media servers, LED pixel mapping and lasers, multi-machine shows): for each, the core concepts it needs; a target needing a new core concept is settled before any code",
@@ -3717,7 +3717,7 @@
           "done": false
         },
         {
-          "title": "Live edits and latency: an edit is an event at an instant, state moves by identity, the old plan keeps showing until the new one is ready; latency stated per output",
+          "title": "Live edits and latency: an edit is an event at an instant, state moves by identity, the old plan keeps showing until the new one is ready; latency stated per output; a box's state migrated across the state versions its box type reads",
           "done": false
         },
         {
