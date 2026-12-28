@@ -2058,7 +2058,7 @@
       "column": "doing",
       "milestone": "M1 Engine",
       "createdAt": "2026-11-07",
-      "updatedAt": "2026-12-28",
+      "updatedAt": "2027-01-01",
       "tasks": [
         {
           "title": "Engine design decisions, recorded before any code that depends on them: messages, event scheduling, feedback, polyphony, multichannel, rates, parallelism, hot swap, latency, state; including the Nyquist policy of oscillators, an exact integer phase accumulator, the output stage (headroom, non-finite samples), the input domain of boxes, and compiling, instantiating, parsing and building plans off the audio thread, or bounding and measuring what must stay there (the construction of the engine processor), hot swap included",
@@ -2347,6 +2347,31 @@
         },
         {
           "title": "A lock-free single-producer single-consumer queue between threads, before step 30, which hands plans across threads: bounded and reserved before rendering, carrying commands and events to the audio thread and meters, scopes and captured audio back; natively on the atomics of core, in the browser on a SharedArrayBuffer when cross-origin isolated with a tested fallback (with step 21); its interleavings proven by Miri if it needs unsafe code and by a model checker where feasible, its memory bounded",
+          "done": false,
+          "block": 8
+        },
+        {
+          "title": "Save and restore the state of an external box type loaded at run time, after step 28: its whole memory and its mutable globals first, the format versioned as step 28's state, with a law that a restored external renders bit for bit as the uninterrupted one; an exported region of state comes as a later minor version, decided with a measurement of both sizes, and a module holding a mutable global the engine cannot reach is refused at load, with a fixture of each.",
+          "done": false,
+          "block": 8
+        },
+        {
+          "title": "Measure a live save of a large plan on the audio thread, after step 28: one bounded copy of every box's state in one quantum, its instruction count recorded in spec/benchmarks.md for the longest delays the box families plan at 384 kHz in binary64, with a budget derived from the quantum; if it exceeds that budget, a step is filed for saves taken by a shadow render from the event log, off the audio thread.",
+          "done": false,
+          "block": 8
+        },
+        {
+          "title": "Fuzz the state reader, after step 28: a seeded random-bytes law in the library's tests over every box type and state version, which never panics, refuses or accepts, and re-encodes exactly what it accepts, beside the fixed corpus; and a coverage-guided target in a fuzzing workspace of its own, as the WGSL tools' fuzzing does, its dependencies registered and reviewed.",
+          "done": false,
+          "block": 8
+        },
+        {
+          "title": "Decide and build a box's state across a hot swap that changes its shape (a ring resized by a parameter fixed when the plan is built), with steps 30 and 49: start fresh, as step 28 does, or let a box type declare a reshape that keeps its newest frames, with a law comparing the reshaped state with a fresh box fed the same frames.",
+          "done": false,
+          "block": 8
+        },
+        {
+          "title": "Set the engine's ceiling on a plan's state bytes from the largest box the box families plan (the shared delay line's longest delay at 384 kHz, binary64, its channel count), with its derivation written next to the constant and a test that computes it from the exported constants; a plan whose state exceeds it is refused before it is built, tested at the ceiling and one past it.",
           "done": false,
           "block": 8
         }
