@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `audio_core::SendError` and `audio_core::OutboxError` are standard errors (`core::error::Error`).
 - A box's state declared by one field list (`spec/engine-design.md`, decision 14): `audio_core::box_state!` writes the state's struct and its encoding from the same list, its version and exact size in `audio_core::state::StateFields`, a state of 4 GiB or more refused where it is declared, at compile time, each state naming its domain (`domain (every value)` or a function of the state, `osc~`'s phase and increment within `[+0, 1)`, -0 told apart by `audio_core::Binary64::is_sign_negative`), each field of a closed kind (`Exact`, `Flushed`, `Held`, sealed with the types each holds, and the record sealed for the macro, its encoding functions the macro's own under the hidden `audio_core::state::__box_state`, whose seal `cargo xtask check` holds in the library's sources), little-endian, every value with one encoding that the reader alone accepts, a held NaN restored as the canonical NaN, a refusal an `audio_core::state::StateError`, coded, a field's refusal naming its field, a size and a count of bytes past the last field counted in 64 bits, a standard error, a refused float's bits at its width (`FloatBits`) and another box type by how it differs (`BoxTypeMismatch`); `osc~`'s state is declared so; a state travels in its record (`audio_core::state::write_box_record`, `read_box_record`), keyed on its box type, algorithm version, precision and rate (`audio_core::state::RecordKey`, a built-in instance's derived from its spec, any key built whole by `RecordKey::of`), the build's arithmetic mode and its state version, and read only under the key it was written with.
 
+### Changed
+
+- What changes a bit (`spec/engine-design.md`, decision 29): a NaN that stays a NaN with another sign, as well as another payload, is not a bit change, as decision 28 leaves both open, a held NaN a restore makes canonical among them. No algorithm version and no reference changes.
+
 ## [0.50.0] - 2026-12-30
 
 ### Added

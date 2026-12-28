@@ -2418,7 +2418,7 @@
           "block": 17
         },
         {
-          "title": "A standing benchmark of decision 14's cost, apart from step 40: osc~ and dac~ written as Parts against the same boxes written on themselves, the reference boxes outside the sources `split_boxes_gate` holds (the library crates' `src/`, their unit test files apart), in a benchmark build of their own; instruction counts of the WebAssembly module compared exactly, or within a per-call allowance derived and written for Parts, never by the counts' tolerance alone, recorded in spec/benchmarks.md; the native cost with step 40 and #32 step 8",
+          "title": "A standing benchmark of decision 14's cost, apart from step 40: osc~ and dac~ written as Parts against the same boxes written on themselves, the reference boxes outside the sources `split_boxes_gate` holds (the library crates' `src/`, their unit test files apart), in a benchmark build of their own; instruction counts of the WebAssembly module compared exactly, or within a per-call allowance derived and written for Parts, never by the counts' tolerance alone, recorded in spec/benchmarks.md; its native cost in step 71",
           "done": false,
           "block": 17
         },
@@ -2426,6 +2426,11 @@
           "title": "Finish the state review's milestone items, before the first release that ships StateError and before StateError::code crosses the C interface, whichever comes first: vocabulary lines for the synonyms of the state's words; and a test reading the specification's table of state refusal codes against StateError::code, its reader also run on a planted-drift fixture (one row given another code), which it refuses naming the row",
           "done": false,
           "block": 16
+        },
+        {
+          "title": "Measure decision 14's native cost: osc~ and dac~ written as Parts against the same boxes written on themselves, natively, by instruction counts, compared exactly or within a per-call allowance derived and written, recorded in spec/benchmarks.md",
+          "done": false,
+          "block": 19
         }
       ]
     },
