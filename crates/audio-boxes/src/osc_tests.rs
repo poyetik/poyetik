@@ -979,8 +979,8 @@ fn measures_within_its_thresholds(
         limits.snr
     );
     for level in [harmonics.thd, harmonics.aliasing].into_iter().flatten() {
-        // The aliasing law: below Nyquist, no aliased component above the floor of the
-        // output.
+        // The aliasing law: below Nyquist, no aliased component of harmonics 2 to
+        // `HARMONICS` above the floor of the output; past them the law states nothing.
         assert!(
             level <= limits.thd,
             "{what}: {level} dB above {}",

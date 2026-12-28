@@ -59,7 +59,7 @@ With `A1` the fundamental's amplitude and `P1 = A1² / 2` its power:
 - **Fundamental**: `A1` of the sine fit.
 - **THD+N** = `10 log10(mean(d²) / P1)`, `d` the residual of the sine fit. Harmonics not orthogonal to the fundamental over the signal leak into the sine fit's fundamental, by at most `√(2(1 + ρ)) / (1 - ρ)` times their root mean square (the lemma below, applied to them), and not at all over whole periods.
 - **THD** = `10 log10(Σ P_h / P1)` over the harmonic fit's components of order 2 or more, `P1` from the same fit; none when there is no such component.
-- **Aliasing level** = the same sum over the components whose order `k` has `k · f1 > fs / 2`: harmonics above Nyquist, folded, that land on no lower order, DC or the fundamental; none when there is no such component.
+- **Aliasing level** = the same sum over the components, of order 2 to `HARMONICS` (10) as the THD's, whose order `k` has `k · f1 > fs / 2`: harmonics above Nyquist, folded, that land on no lower order, DC or the fundamental; none when there is no such component.
 - **SNR** = `10 log10(P1 / mean(r²))`, `r` the residual of the harmonic fit.
 - **SFDR** = `20 log10(A1 / max_k a[k])` over the spectrum `a` of `d`.
 
@@ -122,7 +122,7 @@ Measured values sit below the bounds, and the gap is explained: the bound takes 
 
 The osc~ tests check every non-periodic case of the two binary32 formats measures within a band of its prediction measured over their deterministic domain (8 rates, 4 frequencies, 8192 frames) and rounded outward to 0.05 dB: [-0.10, +0.10] dB given as binary32 (measured from -0.055 to +0.057), [-0.30, +0.15] dB in binary32 (measured from -0.251 to +0.124, biased low at 0.0007 cycle per sample, whose few periods leave the angles not uniform as the prediction assumes). A periodic case (1 kHz at 8 kHz, 8 samples per period) puts all its rounding into a few harmonics, which is why the THD and SFDR bounds hold the whole error budget.
 
-The aliasing law: a sine below Nyquist has no aliased component above the floor of its output: its aliasing level never exceeds the THD bound, in every format, at every rate of the matrix and every frequency tested.
+The aliasing law: a sine below Nyquist has no aliased component above the floor of its output: its aliasing level never exceeds the THD bound, in every format, at every rate of the matrix and every frequency tested. The measurement counts harmonics 2 to `HARMONICS` (10); past that the engine states no figure, until a derived horizon extends the count (#12 step 19).
 
 ## The true-peak limiter
 
