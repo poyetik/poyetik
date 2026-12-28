@@ -278,7 +278,8 @@ fn held(source: &RustSource, seen: &mut Seen) -> Vec<String> {
 /// deliberate evasion writes and which cannot change what the engine computes; a box type
 /// outside the library's crates (a third party's, #36), which the contract's laws hold; the
 /// generic `core::sync::atomic::Atomic<T>`, which `ATOMICS` does not list, unstable on the
-/// pinned toolchain (feature `generic_atomic`, E0658), so that no stable build names it.
+/// pinned toolchain, Rust 1.99.1 (feature `generic_atomic`, E0658), so that no stable build
+/// names it; a toolchain update that stabilizes it adds it to `ATOMICS`.
 ///
 /// # Errors
 ///
