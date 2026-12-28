@@ -3,14 +3,13 @@
 //! and no `self`, and [`Parts`], which owns one of each and is the box the plan calls
 //! through [`Object`] and [`Driven`].
 //!
-//! Why: a body is lent its configuration shared and its state exclusive, so a value a box
-//! changes after it is built can only live in its state. The borrow checker holds what the
-//! bodies are lent; the configuration's `Sync` bound refuses a value changed through a
-//! shared reference by a cell; the library's `forbid(unsafe_code)` keeps a `static mut` from
-//! use, and xtask's split boxes gate refuses an atomic, which `Sync` admits, in the library's sources;
-//! the state is a record of [`crate::box_state!`], every value of which `save` writes.
-//! Every box type the library ships is written so (the same gate); a test's fake box is not,
-//! its whole self being its state.
+//! Why: a body is lent its configuration shared and its state exclusive, so a value a box changes
+//! after it is built can only live in its state. The borrow checker holds what the bodies are lent;
+//! the configuration's `Sync` bound refuses a value changed through a shared reference by a cell;
+//! the library's `forbid(unsafe_code)` keeps a `static mut` from use, and xtask's split boxes gate
+//! refuses an atomic, which `Sync` admits, in the library's sources; the state is a record of
+//! [`crate::box_state!`], every value of which `save` writes. Every box type the library ships is
+//! written so (the same gate); a test's fake box is not, its whole self being its state.
 
 #![cfg_attr(not(test), forbid(clippy::arithmetic_side_effects))]
 

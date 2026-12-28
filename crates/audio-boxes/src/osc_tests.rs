@@ -451,11 +451,11 @@ fn tunes_to_plus_zero_from_minus_zero() {
 #[test]
 fn refuses_to_write_an_increment_tuned_past_the_boundary() {
     use audio_core::state::{StateError, StateFields};
-    // Why the sweep above feeds only values the boundary gives (it asserts `accepts`, true
-    // here too, and calls `tune` directly, never `ParamSpec::clamped`): a frequency the
-    // boundary flushes to +0 before a body receives it (2^-1030 Hz, subnormal, accepted as that zero, `ParamSpec::accepts`)
-    // tuned as it is gives a subnormal increment at 48 kHz (about 2^-1045.6, above the least
-    // subnormal 2^-1074), which the state refuses to write.
+    // Why the sweep above feeds only values the boundary gives (it asserts `accepts`, true here
+    // too, and calls `tune` directly, never `ParamSpec::clamped`): a frequency the boundary flushes
+    // to +0 before a body receives it (2^-1030 Hz, subnormal, accepted as that zero,
+    // `ParamSpec::accepts`) tuned as it is gives a subnormal increment at 48 kHz (about 2^-1045.6,
+    // above the least subnormal 2^-1074), which the state refuses to write.
     let tiny = libm::exp2(-1030.0);
     assert!(tiny.is_subnormal(), "a subnormal frequency");
     assert!(

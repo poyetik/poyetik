@@ -2,14 +2,14 @@
 //! configuration and its state (`audio_core::Split`), never on the box traits directly
 //! (`spec/engine-design.md`, decision 14; #12 step 28).
 //!
-//! A body of `Split` is lent its configuration shared and its state exclusive, so a value a
-//! box changes after it is built can only live in its state: the borrow checker holds what
-//! the bodies are lent, the configuration's `Sync` bound refuses a cell, the library's
-//! `forbid(unsafe_code)` keeps a `static mut` from use, and this gate refuses an atomic type, which `Sync` admits
-//! (`audio_core::split`'s doc). A box type implementing `Object` or `Driven` on itself
-//! would hold its whole self mutable, and the guarantee would erode one box at a time; this
-//! gate keeps every box of the library's sources on `Split`. A test's fake box (a unit test
-//! file, `*_tests.rs`, or a crate's `tests/`) is not read: its whole self is its state.
+//! A body of `Split` is lent its configuration shared and its state exclusive, so a value a box
+//! changes after it is built can only live in its state: the borrow checker holds what the bodies
+//! are lent, the configuration's `Sync` bound refuses a cell, the library's `forbid(unsafe_code)`
+//! keeps a `static mut` from use, and this gate refuses an atomic type, which `Sync` admits
+//! (`audio_core::split`'s doc). A box type implementing `Object` or `Driven` on itself would hold
+//! its whole self mutable, and the guarantee would erode one box at a time; this gate keeps every
+//! box of the library's sources on `Split`. A test's fake box (a unit test file, `*_tests.rs`, or a
+//! crate's `tests/`) is not read: its whole self is its state.
 //!
 //! A box's state is written by one field list (`audio_core::box_state!`), so that no field
 //! is missing from its bytes: `audio_core::state::StateFields` is sealed by a hidden trait
