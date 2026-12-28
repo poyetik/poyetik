@@ -289,7 +289,10 @@ impl fmt::Display for StateError {
             ),
             Self::TooLarge => write!(f, "the record's size passes 4,294,967,295 bytes"),
             Self::OutOfDomain { field } => {
-                write!(f, "field `{field}` holds a value outside its state's domain")
+                write!(
+                    f,
+                    "field `{field}` holds a value outside its state's domain"
+                )
             }
             Self::DeclaredSize { given, exact } => write!(
                 f,
@@ -371,10 +374,11 @@ pub trait StateFields: Sized + __box_state::StateSeal {
     /// its [`StateFields::BYTES`] is a constant the compiler refuses past 32 bits.
     fn write(&self, out: &mut [u8]) -> Result<(), StateError>;
 
-    /// Whether it holds only values within its domain, a set holding every value its box
-    /// reaches, by the domain clause its declaration names: `domain (every value)`, or `domain (<path>)`, a function of the state giving the
-    /// first field outside its domain; a reader that checked the encoding only would install
-    /// values no box reaches (a phase of 2^60, an increment of 5 cycles).
+    /// Whether it holds only values within its domain, a set holding every value its box reaches,
+    /// by the domain clause its declaration names: `domain (every value)`, or `domain (<path>)`, a
+    /// function of the state giving the first field outside its domain; a reader that checked the
+    /// encoding only would install values no box reaches (a phase of 2^60, an increment of 5
+    /// cycles).
     ///
     /// # Errors
     ///
@@ -650,10 +654,7 @@ impl<'bytes> Reader<'bytes> {
     /// # Errors
     ///
     /// [`StateError::Truncated`] when fewer are left.
-    const fn take<const N: usize>(
-        &mut self,
-        field: &'static str,
-    ) -> Result<[u8; N], StateError> {
+    const fn take<const N: usize>(&mut self, field: &'static str) -> Result<[u8; N], StateError> {
         let Some((head, tail)) = self.rest.split_first_chunk::<N>() else {
             return Err(StateError::Truncated { field });
         };

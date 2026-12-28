@@ -242,21 +242,20 @@ fn undispatched(path: &str, line: usize, name: &str, word: &str) -> String {
     let home = homes.clone().next();
     match home {
         Some(file) if homes.all(|other| other != path) => format!(
-            "{path}:{line}: `{name}` implemented on `{word}`, a reviewed dispatch type of `{file}`, \
-             outside that file: move the impl back, or review its row in \
+            "{path}:{line}: `{name}` implemented on `{word}`, a reviewed dispatch type of \
+             `{file}`, outside that file: move the impl back, or review its row in \
              `split_boxes::DISPATCH`"
         ),
         Some(_) => format!(
-            "{path}:{line}: `{name}` implemented on `{word}`, a reviewed dispatch type of this file \
-             for another trait: review its dispatch of `{name}` in \
-             `split_boxes::DISPATCH`, or write a box type as its parts \
-             (`audio_core::Split`), so that only its state changes after it is built \
-             (spec/engine-design.md, decision 14)"
+            "{path}:{line}: `{name}` implemented on `{word}`, a reviewed dispatch type of this \
+             file for another trait: review its dispatch of `{name}` in `split_boxes::DISPATCH`, \
+             or write a box type as its parts (`audio_core::Split`), so that only its state \
+             changes after it is built (spec/engine-design.md, decision 14)"
         ),
         None => format!(
-            "{path}:{line}: `{name}` implemented on `{word}`, no reviewed dispatch type: write a box \
-             type as its parts (`audio_core::Split`), so that only its state changes after \
-             it is built (spec/engine-design.md, decision 14), or review a dispatch impl in \
+            "{path}:{line}: `{name}` implemented on `{word}`, no reviewed dispatch type: write a \
+             box type as its parts (`audio_core::Split`), so that only its state changes after it \
+             is built (spec/engine-design.md, decision 14), or review a dispatch impl in \
              `split_boxes::DISPATCH`"
         ),
     }

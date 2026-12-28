@@ -1983,7 +1983,10 @@ fn reads_seeded_records_of_every_kind_as_their_fields_say() {
     // A refused record cut past its refusing field is still refused by it: the control
     // counts the cases that reach that branch (finding N3 of the second light review of the
     // fixes, 2026-12-28 block 15).
-    assert!(cut_past >= 64, "records cut past their refusing field: {cut_past}");
+    assert!(
+        cut_past >= 64,
+        "records cut past their refusing field: {cut_past}"
+    );
     for (index, (name, _)) in EVERY_DRAWS.iter().enumerate() {
         let count = refusals.get(index).copied().unwrap_or(0);
         let refuses = ["phase", "held", "on", "sample", "memory"].contains(name);
