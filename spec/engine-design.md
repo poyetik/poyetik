@@ -374,7 +374,7 @@ Code 0 is no refusal and code 1 is reserved for a refusal before any state is re
 | 12 | `NonCanonicalNan` | a held field holds a NaN other than the canonical one |
 | 13 | `Subnormal` | a flushed field holds a subnormal number |
 | 14 | `NonFinite` | a flushed field holds an infinity or a NaN |
-| 15 | `TooLarge` | a record's size passes the 32 bits of its size field (a built-in box type's name of 4 GiB or more); a state's own size is refused at compile time |
+| 15 | `TooLarge` | a record's size passes the 32 bits of its size field (its header and state, from a built-in box type's name of about 4 GiB); a state's own size is refused at compile time |
 | 16 | `OtherMode` | a record written by a build of another arithmetic mode |
 | 17 | `DeclaredSize` | a record declaring a state of another size than its box type's |
 | 18 | `OutOfDomain` | a field holding a value of its kind its box never reaches, by its state's domain |

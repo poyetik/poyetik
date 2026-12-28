@@ -132,9 +132,9 @@ pub trait SplitDriven<S: Sample, const N: usize, const K: usize>: Split<S, N> {
 
 /// A box built as its parts.
 ///
-/// A box built as its parts: its configuration and its state, lent to [`Split`]'s bodies, the one
-/// shared and the other exclusive, which alone change the state; both are read, never changed,
-/// through [`Parts::config`] and [`Parts::state`], and neither field is reached from outside:
+/// Its configuration and its state, lent to [`Split`]'s bodies, the one shared and the other
+/// exclusive, which alone change the state; both are read, never changed, through [`Parts::config`]
+/// and [`Parts::state`], and neither field is reached from outside:
 ///
 /// ```compile_fail,E0616
 /// fn reach<T: audio_core::Split<S, N>, S: audio_core::Sample, const N: usize>(

@@ -271,13 +271,14 @@ fn held(source: &RustSource, seen: &mut Seen) -> Vec<String> {
 /// source left unread is refused. Each refusal says what the gate read: a self type that
 /// does not open with a word (a macro's `$name`, a reference, a tuple, a qualified path),
 /// which it cannot read; a reviewed dispatch type outside its file; or any other word. An
-/// impl whose self type does not open with a word is refused, and so
-/// is an impl whose trait is a macro's fragment (`impl $t<f32, 4> for Osc`), which it cannot
-/// read.
+/// impl whose trait is a macro's fragment (`impl $t<f32, 4> for Osc`) is refused too, which
+/// it cannot read.
 ///
 /// Not seen: a trait renamed on import (`use audio_core::Object as Body`), which only a
 /// deliberate evasion writes and which cannot change what the engine computes; a box type
-/// outside the library's crates (a third party's, #36), which the contract's laws hold.
+/// outside the library's crates (a third party's, #36), which the contract's laws hold; the
+/// generic `core::sync::atomic::Atomic<T>`, which `ATOMICS` does not list, unstable on the
+/// pinned toolchain (feature `generic_atomic`, E0658), so that no stable build names it.
 ///
 /// # Errors
 ///

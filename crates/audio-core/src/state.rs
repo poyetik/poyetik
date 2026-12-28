@@ -93,7 +93,8 @@ impl fmt::Display for BoxTypeMismatch {
 ///
 /// A variant named `Other…` is a record whose field differs from the instance's key or this
 /// build's: it carries the record's value as `given` and the instance's as `expected`, or as
-/// `exact` for a size, which has one right value.
+/// `exact` for a size, which has one right value, but `OtherBoxType`, which carries how it
+/// differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum StateError {
@@ -112,7 +113,8 @@ pub enum StateError {
         /// The record's format.
         format: u16,
     },
-    /// The record is of another box type: another kind (built-in or module), name or hash.
+    /// The record is of another box type: another kind (built-in or module), name length, name
+    /// or hash.
     OtherBoxType {
         /// How it differs.
         cause: BoxTypeMismatch,
@@ -184,8 +186,9 @@ pub enum StateError {
         bits: FloatBits,
     },
     /// A record's size, or the fields' bytes given to [`__box_state::write_record`], passes
-    /// `u32::MAX` bytes, the largest its 32-bit size field holds: a built-in box type's name of
-    /// 4 GiB or more (a state of [`crate::box_state!`] that large does not compile).
+    /// `u32::MAX` bytes, the largest its 32-bit size field holds: a record whose header and
+    /// state pass it, from a built-in box type's name of about 4 GiB (a state of
+    /// [`crate::box_state!`] that large does not compile).
     TooLarge,
     /// The record was written by a build of another arithmetic mode
     /// (`spec/engine-design.md`, decision 10), whose renders differ.

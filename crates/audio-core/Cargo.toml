@@ -1,6 +1,6 @@
 [package]
 name = "audio-core"
-description = "Box contract and its types across a module boundary, strong types, the math layer (the sample type and its math functions), the deterministic plan, its execution modes and event delivery, the output stage and its true-peak limiter, host settings, split boxes, and a state's encoding and record"
+description = "Box contract across a module boundary, strong types, the math layer, the deterministic plan, its execution modes and event delivery, the output stage and its true-peak limiter, host settings, a store of loaded box types, parameter changes and ramps, split boxes, and a state's encoding and record"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
