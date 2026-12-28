@@ -1584,9 +1584,9 @@ fn reaches_no_negative_output_below_the_smallest_normal() {
 fn keys_its_record_on_its_name_algorithm_and_sample_type() {
     use audio_core::state::{BoxType, RecordKey};
     use audio_core::{AlgorithmVersion, Precision};
-    // The key of a built-in box type is derived from its spec and the type it computes in,
-    // never given in parts that could disagree with the instance (finding C15 of the deep
-    // review of block 8 part 1).
+    // The key of a built-in instance, derived from its spec and the type it computes in, so
+    // that its parts cannot disagree with the instance (finding C15 of the deep review of
+    // block 8 part 1); `RecordKey::of` also builds a key whole, as compared below.
     let rate = SampleRate::new(44_100).expect("a rate of the matrix");
     for (key, precision) in [
         (
