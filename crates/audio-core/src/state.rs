@@ -723,9 +723,9 @@ pub enum BoxType<'name> {
 ///
 /// A record is read only under the key it was written with. Its parts are typed and private: a
 /// built-in instance's key is derived from its spec and its sample type ([`RecordKey::of_spec`]),
-/// so that its parts cannot disagree with the instance; [`RecordKey::of`] builds any key whole,
-/// a module's among them, whose spec carries no hash until #36 step 2 loads a module by its
-/// content hash.
+/// so that its name, algorithm and precision cannot disagree with the instance's, its rate given by
+/// its caller; [`RecordKey::of`] builds any key whole, a module's among them, whose spec carries no
+/// hash until #36 step 2 loads a module by its content hash.
 ///
 /// A state does not depend on the engine block (decision 2), and neither does its key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
