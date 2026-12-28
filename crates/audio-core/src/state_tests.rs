@@ -1495,7 +1495,8 @@ fn writes_and_reads_a_record_at_the_largest_state_version() {
 
 #[test]
 fn refuses_with_a_standard_error_of_no_underlying_cause() {
-    // As every public error of the crate (finding C32 of the deep review of block 8 part 1).
+    // As the crate's other error types that implement it (finding C32 of the deep review of
+    // block 8 part 1); `Breach` and `BoxTypeMismatch` do not.
     let error: &dyn core::error::Error = &StateError::TooLarge;
     assert!(error.source().is_none(), "{error}");
     assert_eq!(

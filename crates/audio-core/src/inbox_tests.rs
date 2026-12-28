@@ -750,8 +750,9 @@ fn converts_each_breach_into_the_send_error_that_carries_it() {
 
 #[test]
 fn refuses_with_standard_errors_of_no_underlying_cause() {
-    // Each is an error of the standard library's kind, as every public error of the crate
-    // (finding C32 of the deep review of block 8 part 1).
+    // Each is an error of the standard library's kind, as the crate's other error types that
+    // implement it (finding C32 of the deep review of block 8 part 1); `Breach` and
+    // `BoxTypeMismatch` do not.
     let errors: [&dyn core::error::Error; 4] = [
         &SendError::NoRoom,
         &SendError::Stopped,
