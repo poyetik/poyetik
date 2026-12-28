@@ -2033,6 +2033,14 @@
         {
           "title": "A gate that every public error type of the audio and visual libraries implements `core::error::Error`, with a fixture of one that does not",
           "done": false
+        },
+        {
+          "title": "The light review of the box-state split's fixes (#12 step 28): every finding fixed before the merge but one, filed as step 344; the first, a state's refusals held in order both ways, landed with each of its three cheats failing on the new suite (655 of 655 tests, Clippy clean); the other fourteen to land",
+          "done": false
+        },
+        {
+          "title": "Derive the per-file multipliers of xtask's operation-count tests (`stops_each_gate_at_whichever_read_fails`, the light steps' count): how many gates read each Rust source, each tracked text file and each extra TypeScript source, from the step tables, as `code_files_operations` and `decimals_gate_operations` derive theirs, in place of the literals `16 * dispatch_sources_added()`, `12 * extra_fake_sources()`, `10 * dispatch_sources_added()`, `10 * MATH_LAYER_NAMED.len()`, `9 * RUST_CRATES…`, `9 * NO_STD_NOT_PORTABLE.len()`, `3 * 9` and `3 * 12`",
+          "done": false
         }
       ]
     },
@@ -2144,127 +2152,127 @@
         {
           "title": "Events and rates, after step 40, with step 41: every parameter driven by events (by a signal, combined with its events: step 45); a cable addressing a parameter by its name, and each port a signal or events (patch format version 2, draft 2); a total order of events within a frame, the events deferred into it first, then host events, then box events depth first, an event into a parameter in the same order, delivered through a queue per box keyed by the cascade path, held to the order reference at every block; a frame's capacity of box events per patch, auto (the worst case computed in one pass from what boxes declare, per event received and of their own per frame, a delay of events declaring those it holds, capped by a ceiling of memory per frame) or fixed, counted box by box, past it deferred to the next frame or dropped, the backlog bounded, a worst case past the capacity never refusing a patch, only warning, naming the box and the path, every deferral, drop and overload counted and reported to the error manager with the capacity in use and the worst case, held alike at every block; MIDI input as timestamped events (MIDI 2.0 packets, MPE); the driven-body law comparing a box's events too, a box with parameters and no outlet included; decision 5's measurements of a driven parameter (zipper noise under its changes, as spec/measurements.md defines it, and the level of its spurs against a derived threshold; a ramp whose last frame is its target; changes across host-buffer boundaries); where the boundary clamps, holds or flushes a value given outside a parameter's domain (a NaN, an infinity, a value beyond its range), each case tested; an event quantum per patch (decision 4: 1 frame by default, on a grid of absolute frames), in the engine and the patch format (#3 step 8), a subpatch's own with step 26; the default maximum deferral checked against the timing literature still to read (its 1 ms is a margin below a jitter measured audible)",
           "done": false,
-          "block": 4
+          "block": 7
         },
         {
           "title": "Message payloads: trigger, number, symbol, list, MIDI 2.0 packet, note with its spelling, resource; bounded and allocation-free, symbols interned when the plan is built, typed message ports, overflow refused and reported",
           "done": false,
-          "block": 5
+          "block": 8
         },
         {
           "title": "Control boundary, built on step 41's stamped parameter command (`audio_host::Engine::change`, the C interface's `engine_change`, `WasmEngine.change`: absolute-frame stamps, a parameter resolved once per load, the order given within a frame, a bounded queue refusing a change past its capacity), whose choices it keeps: events stamped by the host (immediate or scheduled), times from other bases converted to the nearest frame by exact integer arithmetic; quotas and horizons enforced on the sending side, identical live and offline; a return path that never waits (timestamped streams, latest-value slots, engine reports, gaps reported exactly); a live event log replaying bit for bit; the output stage's live commands (the limiter's settings and its protected mode) among the commands that change bits, stamped and replayed like the others; a message queue full at the control boundary: the message refused, counted, reported and logged; a slot's summary may be a fixed-size block (a scope's window of samples, or min/max pairs per column), its size fixed when the plan is built; the applied value of each exposed parameter offered to a reader with no host mirroring it (a page, an app): a latest-value slot per exposed parameter or a report of applied parameter events, chosen with the coordinating layer",
           "done": false,
-          "block": 5
+          "block": 8
         },
         {
           "title": "Seeded randomness: the seed in the patch, per-box streams from stable box paths, a counter-based generator addressed by frame, exact conversion to floats, a live new-seed mode that logs its seed; its laws",
           "done": false,
-          "block": 5
+          "block": 8
         },
         {
           "title": "Oscillators: an exact 64-bit integer phase accumulator; band-limited by default, with a raw variant per box; hard sync with sub-sample discontinuities. The sine's angle is reduced exactly before any rounding to binary32 (folded to the octant: the octant from the top bits of the integer phase, the rest folded exactly, so that the sine or cosine is taken of an angle in [0, π/4]), since today's binary32 osc~ rounds an unreduced angle (about 11 to 13 dB of THD+N lost, a DC offset at a quarter and half the sample rate): osc~'s binary32 thresholds and predicted THD+N tightened to match, the prediction computed from the actual angles, with a test that a quarter of the sample rate gives exactly 0, 1, 0, -1; `PortKind` gains the kind of sub-sample discontinuities, the box contract's reserved code 1, each built-in port that carries them naming it in its `PortSpec` literal, a module's description read by its contract version (`Description::read` taking it), as the first minor version that adds a kind; every frequency-like parameter declaring its Nyquist policy in `ParamSpec` (band-limit, fold or clamp, spec/engine-design.md, decision 8), osc~'s declared, with one algorithm version of osc~ for its band-limiting and its policy; its aliasing measurement counts harmonics 2 to `HARMONICS`, and past them the engine states no figure until a derived horizon extends the count",
           "done": false,
-          "block": 6
+          "block": 11
         },
         {
           "title": "Long-run drift check of oscillators against the exact phase, skipping ahead in state to cover hours of signal",
           "done": false,
-          "block": 6
+          "block": 11
         },
         {
           "title": "Allocation-free audio thread in the browser, without per-frame garbage: oscilloscope through an AnalyserNode; capture and metering through a SharedArrayBuffer ring when cross-origin isolated, with a tested fallback otherwise; garbage collections while rendering measured in every browser engine, not only in V8. Until then, the tap processor behind capture and the playground oscilloscope copies every render quantum on the audio thread (a known deviation, pinned by an allocation test)",
           "done": false,
-          "block": 6
+          "block": 12
         },
         {
           "title": "Real-time cost: estimate a patch's cost per block before it runs and report its load, so that a valid patch too heavy for real time is flagged (after the benchmarks); measure the real CPU load during playback too: the time per block in the AudioWorklet on the three browser engines and natively, on realistic patches, against the block's time budget, reported as a percentage; measure the copy of every outlet into the bus each block and remove it if it costs; break down the per-sample rounding of a binary64 render to binary32 for delivery (dac~'s binary64 count over its binary32 one) and make it cheaper if a form with the same bits costs less",
           "done": false,
-          "block": 6
+          "block": 12
         },
         {
           "title": "Silence skipping: a box or a subpatch declares in the box contract when it sleeps and what sleep means, its version or content hash holding that declaration (the render hash's format unchanged, spec/engine-design.md, decision 30): its output exactly zero, its state frozen, or its state advanced in closed form at wake (step 20's skip-ahead); with its wake condition (an input not exactly zero, an event at it); the engine skips it only then; a law that renders are identical with skipping on and off, for each meaning, with a planted cheat it refuses (a box declaring its output exactly zero while its state advances), a subpatch's declaration checked against its inner boxes processed",
           "done": false,
-          "block": 7
+          "block": 12
         },
         {
           "title": "Multichannel cables with automatic expansion and channel layouts (speaker roles and positions, ambisonic components, binaural, discrete; presets and custom layouts) checked when the plan is built; buses (sends, groups) summed in a fixed order",
           "done": false,
-          "block": 7
+          "block": 13
         },
         {
           "title": "Deterministic FFT: one code path on every target, no run-time feature detection, twiddles from the pure-Rust libm, its error bounded against a higher-precision direct transform",
           "done": false,
-          "block": 7
+          "block": 13
         },
         {
           "title": "Subpatches with their own block size and resampling, a block of 1 frame included, and each its own event quantum (decision 4: 1 frame by default, on a grid of absolute frames at the rate it runs at), the patch's own being step 15's; feedback cycles through an explicit delay, single-sample feedback included; delay-free loops resolved per sample (linear exactly, non-linear until a deterministic convergence test holds, at most a cap that is reported when reached), after an in-depth study of the solvers that keeps every option open; a built-in box type's instantaneous response declared as a module's is, with a delay that lets a loop through the box declared per path from an inlet to an outlet, in the box contract too; Plan::build refusing a patch past each size limit of the format with its code, so that a build's time is bounded, tested at the limit and one past it; a plan's build and its render bounded in stack, the build's large buffers allocated on the heap at construction, its depth independent of the patch's size (no recursion over boxes or subpatches), tested on a thread of the smallest stack a supported host gives, named with its source; physical cables (spec/engine-design.md, decision 3): port kind 4 defined, an effort and a flow or waves in a typed domain, a response to several inputs declared, and the study covering a star of N branches in O(N) per frame, a constant dense or low-rank block factorised when the plan is built or on a declared change, in a fixed order, and substituted per frame, wave digital trees, and Newton solves of one unknown alternating under the cap rule; the ladder's −3 dB corner measured at small signal against its cutoff law, in half-octave steps from 606 Hz to just under Nyquist at every rate of the test matrix, each step within a tolerance derived for it, since a ladder of TPT stages prewarped at the stage pole puts its corner above the cutoff asked (+0.39 octave at 9.7 kHz, +0.73 at 13.7 kHz at 48 kHz, k = 0.21), an error oversampling only moves up; the prewarp's place, the integrator box's cutoff input or the patch, decided with it; the ladder's self-oscillation frequency at a high loop gain (deep saturation, well past onset) over its small-signal corner, measured at corners up to the top of the range at every rate of the test matrix and in each precision the engine ships, against a converged solver of the same circuit in binary64, the ratio not depending on the cutoff (a continuous-time ladder is scale-invariant in it), since a one-step zero-delay-feedback ladder linearised at the previous sample runs sharp as the saturation deepens and the cutoff rises (+3.7 % at a 528 Hz corner, +9.2 % at 4 kHz, at 48 kHz, k ≈ 7.7), an error a check near onset misses",
           "done": false,
-          "block": 7
+          "block": 13
         },
         {
           "title": "Latency declared by boxes and compensated automatically, events aligned with the compensated audio; the plan's total latency, its output stage's lookahead included, reported to its host, so that a plugin announces it at activation, and a change of it by a live edit or a setting reported when it takes effect, so that the plugin tells its host again",
           "done": false,
-          "block": 7
+          "block": 14
         },
         {
           "title": "Serializable box state, its form: a box written as its configuration and its state (`audio_core::Split`, `audio_core::Parts`), held by `split_boxes_gate` for every box type the library ships; its state declared by one field list (`audio_core::box_state!`), of an exact size, each value with one encoding, a held NaN restored as the canonical NaN, the one exception to a bit-exact restore, and its domain named, a value its box never reaches refused both ways; and carried in a record keyed on its instance, a record of another format, box type, algorithm version, state version, precision, arithmetic mode, rate or size refused with its code",
           "done": false,
-          "block": 8
+          "block": 15
         },
         {
           "title": "Seek law: a render that jumps to a frame with every state restored, by snapshot or replay, equals from that frame a render played from the start",
           "done": false,
-          "block": 8
+          "block": 15
         },
         {
           "title": "Hot swap: patch edits while playing without a dropout, state transferred by box identity, optional crossfade; plans built off the audio thread, in the browser in bounded slices; a module compiled off the audio thread too, in the browser and natively, so that no patch or module the user did not write can stall audio while it loads; this step done before the editor or the playground opens a patch or a module from a file, a link or another person",
           "done": false,
-          "block": 11
+          "block": 18
         },
         {
           "title": "Resources: content-addressed by SHA-256, immutable, decoded and resampled off the audio thread with the same code on every target, swapped at a frame, read through handles whether in memory or streamed, underruns logged; a resource whose bytes do not match its hash refused with its code, as a missing one reads; a fuzz target for every resource decoder (each sample format) landing with it, calling the decoder directly within its size cap, and a test that the engine decodes only bytes whose hash matches, a mismatch refused with its code before any decoding",
           "done": false,
-          "block": 11
+          "block": 18
         },
         {
           "title": "Polyphony: voices per subpatch with allocation and stealing policies, MPE; polyphony through multichannel cables",
           "done": false,
-          "block": 12
+          "block": 19
         },
         {
           "title": "Parallel graph scheduling natively, with renders identical whatever the thread count",
           "done": false,
-          "block": 12
+          "block": 19
         },
         {
           "title": "Render-ahead hooks: future events, plan parts marked live or ahead, invalidation from a frame by restoring state; a render with render-ahead identical to one without",
           "done": false,
-          "block": 12
+          "block": 19
         },
         {
           "title": "Musical time hook: per-sample transport position, tempo and time signature for boxes, tempo changes sample-accurate, through a transport box in the audio library that calls the standalone time crate of #37 (the time map and its exact evaluation: closed form and exact incremental step) instead of containing it; transports as exact time maps (tempo curves, recorded beats, irregular and additive meters, grooves, several transports, unpulsed time), the transport controls and the master clock in the coordinating layer",
           "done": false,
-          "block": 13
+          "block": 20
         },
         {
           "title": "Audio input boxes, fed by the host",
           "done": false,
-          "block": 13
+          "block": 20
         },
         {
           "title": "External processor boxes for third-party plugins: declared latency, imposed block size, opaque state, marked non-deterministic and excluded from hash guarantees; a patch names a plugin and never makes the engine load one: the host loads only a plugin the user installed, after the user confirms it the first time a patch asks for it, and a patch whose plugin is missing or refused plays with that box silent and reported",
           "done": false,
-          "block": 13
+          "block": 20
         },
         {
           "title": "Clean the specification and the documentation once the engine is complete: spec/ keeps what and why (decisions, rules, laws, formats, acceptance tests), without planning (the Step and Order lines, the implementation order, what is implemented when, a section named after the ticket); the documentation describes the finished engine",
           "done": false,
-          "block": 13
+          "block": 20
         },
         {
           "title": "SIMD and memory layout, decided before more boxes (before step 19): a decision in spec/engine-design.md on the common vector width (128 bits, the one WebAssembly, SSE2 and NEON share; wider units native-only and proven apart), what runs side by side (channels, voices, frames), buffer alignment and planar layout, and the sums allowed across lanes (decision 28's order); every vectorized path kept bit-identical to its scalar reference by a test on every target, and kept only when the benchmarks measure it faster; proven on one box and the output stage; WebAssembly's relaxed SIMD (non-deterministic) reserved for decision 10's non-deterministic arithmetic options, beside reassociable operations and platform math functions (a fast mode opted into at export, never the strict default)",
           "done": false,
-          "block": 5
+          "block": 10
         },
         {
           "title": "Box contract, its host: built-in boxes and third-party externals through the ABI, explicit state, compile-friendly processing, routing resolved when the plan is built; every built-in box giving the same bits and the same cost directly and through the ABI, the cost measured by the instruction-count benchmarks of step 3 through the interface, by an exact comparison with the direct counts or a per-call allowance derived and written for the ABI (the NaN canonicalization and the flush of subnormal numbers of decision 25 are work per sample), never by the counts' tolerance alone (spec/engine-design.md decision 33), the plan still calling every built-in box directly and only a box type loaded at run time through one indirect call per box per block, never per sample; a module loaded and run through the life cycle of the contract (spec/box-contract.md, section 5), each refusal of its load and of its calls reported with its reason: a module the contract refuses, a parameter region ending beyond its memory, a prepare that refuses, a call's frames outside 1 to its span, a memory grown or a trap outside prepare; a trapping box's output for that call discarded, then a linear ramp from the last good sample of each output channel to zero over 1 ms (the rate divided by 1000, rounded up), continued across calls, then silence, held by a law at every rate of the matrix (spec/box-contract.md, section 5); until step 44, its host loading only modules the project builds, no shipped path loading a third-party module, held by a test that the host refuses with its code a module outside the project's built set (by its content hash, against the build's own list); the rest of the host in steps 46 to 50",
@@ -2274,27 +2282,27 @@
         {
           "title": "Typed, smoothed parameters in the engine (kinds such as a frequency's (exponential); a message change ramping over a duration declared per parameter kind or given per message, and its exponential floor or none, derived and measured) and sample-accurate timestamped parameter changes; the engine rendering a block by a box's driven body only when a value changes in it, `set` called on the grid of absolute frames, the driven laws run at every engine block of the matrix but the largest, as the plan's engine-block law, each box's driven body counted by the instruction-count benchmarks and osc~'s measured under a varying frequency against an exact reference, within a bound derived for that regime (its tune skipped when the frequency's bits are unchanged, if measured cheaper); a host's stamped parameter command, the brick step 17 builds on (`audio_host::Engine::param` resolving a box's parameter once per load, `audio_host::Engine::change` stamping a change at an absolute frame with its value and an optional ramp into a bounded queue reserved when the engine is built; the C interface's `engine_param` and `engine_change`; `WasmEngine.param` and `WasmEngine.change`); the driven values refilled at every engine block without the heap (`DrivenValues::within` allocates its blocks); a conformance case of a driven body, giving the same hashes natively and in WebAssembly",
           "done": true,
-          "block": 4
+          "block": 6
         },
         {
           "title": "Spectral cables, after latency compensation (step 27): a port kind carrying spectral frames (the bins of one window every hop, bin k the DFT of the windowed samples from the window's oldest sample, its window size, hop and window shape part of the kind, the box contract's reserved code 2), a cable between spectral ports of another size, hop, window or rate refused when the plan is built, naming both; the adapter boxes spectrum of a signal (a window and the FFT of step 25, no latency, a frame stamped at its last input sample) and signal of a spectrum (the inverse FFT and a weighted overlap-add, its synthesis window and normalization fixed here, a window and hop that do not reconstruct refused, its latency W − 1 − z frames, z the zeros leading its synthesis window); the boxes that mean the same on bins (gain, sum, delay in hops) with a spectral form, one kind per port, taking the size, hop and window of the cable they read; spectral boxes run once per hop on the grid of absolute frames, the schedule shared with the subpatch blocks of step 26; the transform's cost spread over a hop's blocks or not, chosen by measurement, a spread adding a declared delay independent of the engine block; a spectral round trip exact to a derived bound; an impulse at every phase of the hop coming out exactly the declared latency later, and the null test of step 27 against the dry path",
           "done": false,
-          "block": 7
+          "block": 14
         },
         {
           "title": "A fault stays local: a law every registered box runs, rendering a patch with a box poisoned at a chosen frame (a trap, a non-finite state) and without it, every branch not downstream of it bit-identical, with a positive control showing the law sees a changed branch; a box's recursive state checked at the end of each call, reset to zero there when non-finite, so that the next call starts from zero, the call's first frame reported, the non-finite samples of that call itself replaced and reported by the output stage (decision 12); after step 40",
           "done": false,
-          "block": 4
+          "block": 6
         },
         {
           "title": "Third-party modules bounded, lifting step 40's rule that its host loads only modules the project builds: a third-party module given fuel at load (a count decremented at each loop back-edge and function entry, its budget per call derived from the box's declared cost; built-in boxes exempt), its exhaustion treated as a trap; a live deadline per call as a safety net, a missed deadline treated as a trap and logged as an event so that its replay gives the same bits, and no deadline in offline and build modes (decision 20), so that a render's bits never depend on the machine's speed; a module's memory bounded by a maximum its description declares, enforced by the runtime (the memory's declared maximum at instantiation, and the runtime's resource limiter), a growth beyond it treated as a trap, and every plan given a memory budget by its host, the declared maxima, the buffers of every box's ports and the plan's own buffers summed and refused with a code before any instantiation or allocation when they exceed it, tested at the budget and one past it; a declared cost bounded, and a plan whose summed declared costs exceed what its host can render refused with a code in live mode (decision 20), an offline or build render taking the time it needs, so that fuel never allows a module more than a live host can afford; a module's bytes, its functions, its locals and its nesting bounded at load, each refused with its code, tested at the limit and one past it; a runtime's security advisory (natively, the runtime the engine ships; in the browser, the supported versions of #17) blocking a release until the runtime is updated, and the interpreter against the compiler weighed for third-party modules (attack surface, cost), the choice recorded in spec/engine-design.md; a deterministic stack-depth counter instrumented at load, required for the verified tier before any third-party module is published",
           "done": false,
-          "block": 4
+          "block": 6
         },
         {
           "title": "Drive a parameter by a signal at its inlet, combined with its messages: a non-finite combined value holds the combined value of the frame before (the parameter's value at frame 0), a message whose value is not finite being ignored before combination (spec/engine-design.md, decision 5, Input domain); tested at every rate in both precisions, NaN, ±infinity and the overflow of a finite message plus a finite signal included.",
           "done": false,
-          "block": 4
+          "block": 7
         },
         {
           "title": "Box contract host, its runtime: the runtime audit measuring each candidate's cost with fuel and with epoch interruption at one engine block, so that the runtime chosen weighs what step 44 will cost; each candidate runtime running the engine's WebAssembly module over the conformance corpus to its reference hashes, in both precisions and at each engine block the build offers, before it is weighed, a runtime that does not excluded; the runtime's stack depth and memory growth limit fixed and stated in the contract, with the WebAssembly proposals it accepts and a NaN computed inside a module as a known limitation",
@@ -2304,122 +2312,122 @@
         {
           "title": "Box contract host, its memory: the heap a module's description makes its reader use, measured at its limits and stated as a factor of its size, and the memory a description makes a box hold (its parameters, bounded by its bytes alone, its values and driven blocks, the buffers of its ports up to PORTS_MAX each way), measured and stated as factors in spec/box-contract.md, section 4, the plan's buffers allocated so that a failure is refused naming the box, after the module's runs are checked; a module's memory read through a window and its offset where a host cannot hold it whole (a 32-bit host, a browser), the readers taking that window, tested above 2^31",
           "done": false,
-          "block": 4
+          "block": 5
         },
         {
           "title": "Box contract host, its loaded box types: a box type built at run time from a module's description, with a spec and a factory of its own (`ObjectSpec` and `Factory` are built-in and 'static today); a loaded box type's spec is 'static today (`ParamValues` holds a `&'static ObjectSpec`), so unloading one needs its own ownership decision; a module whose box type name is a built-in's or another loaded module's, refused or resolved by a rule stated in spec/box-contract.md, section 5; the driven-body law holding at every frame for a box type known only by its spec (a reference of one frame where today's is of 16); a loaded box type's driven body: a module receiving its parameters' changes while it processes, at their frames, held by the driven-body law; a loaded box type's events: its event bodies, its outbox and its sends, their refusals as decision 25 lists them, its declarations of the events it sends (per event received and per frame) in its description, and their form at the C interface; a cable into a parameter of a loaded box type numbered past the u16 that numbers an inlet refused by CoreError::InletPastLimit, as a built-in's, tested at the limit and one past it",
           "done": false,
-          "block": 4
+          "block": 5
         },
         {
           "title": "Box contract host, a module's description: a module's parameter bounds that a version-1 patch, whose values are binary32, cannot give exactly, stated in spec/box-contract.md, section 4, until #3 step 7 (never refused); the texts of a description handed to what shows or reads them with the runs of default-ignorable code points a description text may hold removed or made visible (spec/limitations.md); whether a parameter fixed when the plan is built is a kind of its own decided (no code is reserved for it until then, spec/box-contract.md, section 4), and if it is, its code and fields defined, a change of it only through a plan swap (spec/engine-design.md, decision 15, amended with the decision), so that a box and a compiled patch may size and fold by it, its value evaluated as step 52 states",
           "done": false,
-          "block": 4
+          "block": 5
         },
         {
           "title": "Box contract host, its readers: `BufferRun::new` and `Runs::new` taking their offsets by name, so that two cannot be swapped; coverage-guided fuzzing of the module readers (the header, the description, the runs, with a versioned corpus)",
           "done": false,
-          "block": 4
+          "block": 5
         },
         {
           "title": "Smoothing as a box: a parameter's ramp, a leaf of the parameter system, the same code also exposed as a box, its definition and its registry entry (spec/engine-design.md, decision 25, every built-in box opens into its definition)",
           "done": false,
-          "block": 6
+          "block": 11
         },
         {
           "title": "Build-time declarations: each declaration a box or a subpatch makes for the plan's build (a parameter of the build-time kind (if #12 step 49 defines it), an audibility threshold, a count of modes) evaluated by one function of the math layer, which the plan and a compiled patch both call and never compute again, its result recorded in the plan (spec/engine-design.md, decision 25); a law that a plan and its compiled form compare their evaluated sets at an exact tie",
           "done": false,
-          "block": 7
+          "block": 13
         },
         {
           "title": "A full deep review of the event cables and patch format version 2 (step 15's events, the capacity of a frame, the draft's readers), by a session that did not write them, before they merge into main",
           "done": false,
-          "block": 4
+          "block": 7
         },
         {
           "title": "Deliver the events of a cable into a parameter: each event a change of the parameter at its frame, through the driven bodies, the plan refusing such a cable until then",
           "done": true,
-          "block": 4
+          "block": 7
         },
         {
           "title": "Decide whether the host's changes given out of order act at one running maximum over the whole list, as its events do, so that an unsorted list renders the same at every engine block: a change of one parameter given at frame 70, then a change of another at frame 10, rendered at engine blocks of 64 and 128 frames, its failing test",
           "done": false,
-          "block": 5
+          "block": 9
         },
         {
           "title": "Measure a box with many parameters and dense events into them, at two parameter counts, with a scaling law that fails when a box's work grows as its parameters times the events into them; if it does, group the box events and the host's changes by parameter once per block, in a stable order that keeps each frame's order, the event laws and conformance unchanged",
           "done": false,
-          "block": 7
+          "block": 12
         },
         {
           "title": "Cross-target conformance of the event delivery: conformance cases with event lists (event cables, events into a parameter, a deferral across blocks, an overload, a refusal), rendered natively and in WebAssembly with equal hashes and equal event reports, the case format's event list read alike by audio-cli and the oracle (shared vectors), before the first user path reaches the delivery",
           "done": false,
-          "block": 5
+          "block": 9
         },
         {
           "title": "A shared delay line, after step 39 and before steps 26 and 27, which rely on it: a ring of samples reserved when the plan is built, never in process, sized by a declared maximum delay in frames and tested at that maximum and one past it; integer reads and fractional reads with interpolation (linear, allpass, Lagrange, a band-limited kernel), each measured (frequency response, modulation noise, error against a high-precision reference); generic over the sample type, in step 39's layout, its contents part of step 28's state; the output stage limiter's own ring moved onto it",
           "done": false,
-          "block": 5
+          "block": 10
         },
         {
           "title": "A lock-free single-producer single-consumer queue between threads, before step 30, which hands plans across threads: bounded and reserved before rendering, carrying commands and events to the audio thread and meters, scopes and captured audio back; natively on the atomics of core, in the browser on a SharedArrayBuffer when cross-origin isolated with a tested fallback (with step 21); its interleavings proven by Miri if it needs unsafe code and by a model checker where feasible, its memory bounded",
           "done": false,
-          "block": 11
+          "block": 18
         },
         {
           "title": "Save and restore the state of an external box type loaded at run time, after step 28: its whole memory and its mutable globals first, the format versioned as step 28's state, with a law that a restored external renders bit for bit as the uninterrupted one; an exported region of state comes as a later minor version, decided with a measurement of both sizes, and a module holding a mutable global the engine cannot reach is refused at load, with a fixture of each.",
           "done": false,
-          "block": 10
+          "block": 17
         },
         {
           "title": "Measure a live save of a large plan on the audio thread, after step 28: one bounded copy of every box's state in one quantum, its instruction count recorded in spec/benchmarks.md for the longest delays the box families plan at 384 kHz in binary64, with a budget derived from the quantum; if it exceeds that budget, a step is filed for saves taken by a shadow render from the event log, off the audio thread. The same measurement decides the shape of a state's write (`audio_core::state::StateFields`), which today copies a state into its fields, then into its buffer: a write that leaves its buffer as it was on a refusal, with no temporary copy of a large field and one bounded copy, measured against a single `memory.copy` of the same bytes in the WebAssembly module, while that shape is free to change, before its first release",
           "done": false,
-          "block": 10
+          "block": 17
         },
         {
           "title": "Fuzz the state reader, after step 28: a seeded random-bytes law in the library's tests over every box type and state version the library ships, which never panics, refuses or accepts, and re-encodes exactly what it accepts, beside the fixed corpus and step 28's laws over the field kinds and the test states; and a coverage-guided target in a fuzzing workspace of its own, as the WGSL tools' fuzzing does, its dependencies registered and reviewed.",
           "done": false,
-          "block": 8
+          "block": 15
         },
         {
           "title": "Decide and build a box's state across a hot swap that changes its shape (a ring resized by a parameter fixed when the plan is built), with steps 30 and 49: start fresh, as step 28 does, or let a box type declare a reshape that keeps its newest frames, with a law comparing the reshaped state with a fresh box fed the same frames.",
           "done": false,
-          "block": 11
+          "block": 18
         },
         {
           "title": "Set the engine's ceiling on a plan's state bytes from the largest box the box families plan (the shared delay line's longest delay at 384 kHz, binary64, its channel count), with its derivation written next to the constant and a test that computes it from the exported constants; a plan whose state exceeds it is refused before it is built, tested at the ceiling and one past it; the width of a record's state size, 32 bits, derived from that ceiling, bounded by the memory a wasm32 module addresses, before #3 step 8 writes a box's state into the patch format",
           "done": false,
-          "block": 9
+          "block": 16
         },
         {
-          "title": "Save and restore a box's state through `audio_core::Parts`, after step 28: the record's key held by the instance from when it is built, its box type tied to the state's type; a render saved and restored continues with the same bits (the resume law of decision 14) over every box and random patches, at every rate of the test matrix, in both precisions, across engine blocks, and from a used instance as well as a fresh one, a driven box end to end; a refused restore keeps the state it had; rings and nested states in `audio_core::box_state!`; a fixed corpus of saved states at each box type's exact size and one past it, every version, replayed by the library's tests",
+          "title": "Save and restore a box's state through `audio_core::Parts`, after step 28: the record's key held by the instance from when it is built, its box type tied to the state's type; a render saved and restored continues with the same bits (the resume law of decision 14) over every box and random patches, at every rate of the test matrix, in both precisions, across engine blocks, and from a used instance as well as a fresh one, a driven box end to end; a refused restore keeps the state it had; a restore refused with code 1, before any state is read (a record whose key or box type the instance does not hold), through `audio_core::Parts`, for every box type, the state kept; rings and nested states in `audio_core::box_state!`; a fixed corpus of saved states at each box type's exact size and one past it, every version, replayed by the library's tests",
           "done": false,
-          "block": 8
+          "block": 15
         },
         {
           "title": "The engine's own state serializable like a box's, after step 65 (decision 24's list): ramps in progress, compensation delays, crossfades, voice allocation, the transport position, held events, the output stage's limiter and drive, written by the `OutputStage` that owns them, which hands out neither its components nor a copy of them, and the engine's reports and counters; carried in an engine record and in a container of a plan's records, their refusals named by codes after the box record's; the resume law over the whole engine",
           "done": false,
-          "block": 9
+          "block": 16
         },
         {
           "title": "Older state versions read, before #3 step 8 stores states in patch files: a box type declares the older state versions it reads and how each becomes its current state, a law reads a fixture of each older version of each box type, and a version it does not declare stays refused with its code",
           "done": false,
-          "block": 9
+          "block": 16
         },
         {
           "title": "Dispatch the built-in boxes by their type, not by their name: the plan tells a built-in box by its Rust type, through a typed query of `audio_core::ObjectSpec`, the shape of that public interface decided by the maintainer first",
           "done": false,
-          "block": 10
+          "block": 17
         },
         {
-          "title": "Measure decision 14's cost: osc~ and dac~ written as Parts against the same boxes written on themselves, instruction counts of the WebAssembly module, recorded in spec/benchmarks.md; the native cost with steps 40 and #32 step 8",
+          "title": "A standing benchmark of decision 14's cost, apart from step 40: osc~ and dac~ written as Parts against the same boxes written on themselves, instruction counts of the WebAssembly module under the benchmarks' regression thresholds, recorded in spec/benchmarks.md; the native cost with step 40 and #32 step 8",
           "done": false,
-          "block": 10
+          "block": 17
         },
         {
-          "title": "Finish the state review's milestone items, before the first release that ships StateError and before StateError::code crosses the C interface, whichever comes first: vocabulary lines for the synonyms of the state's words; a test reading the specification's table of state refusal codes against StateError::code, its reader also run on a planted-drift fixture (one row given another code), which it refuses naming the row; and the narrowed wording of a state's refusals in the changelog and the specification",
+          "title": "Finish the state review's milestone items, before the first release that ships StateError and before StateError::code crosses the C interface, whichever comes first: vocabulary lines for the synonyms of the state's words; and a test reading the specification's table of state refusal codes against StateError::code, its reader also run on a planted-drift fixture (one row given another code), which it refuses naming the row",
           "done": false,
-          "block": 9
+          "block": 16
         }
       ]
     },
