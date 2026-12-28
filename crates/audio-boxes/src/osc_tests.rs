@@ -532,7 +532,16 @@ fn refuses_a_state_outside_the_cycle_its_bodies_reach_both_ways() {
     ] {
         let mut bytes = [0_u8; 16];
         assert_eq!(state_of(phase, increment).write(&mut bytes), Ok(()));
-        assert!(super::Phase::read(&bytes).is_ok(), "{phase} {increment}");
+        let mut expected = [0_u8; 16];
+        expected[..8].copy_from_slice(&phase.to_le_bytes());
+        expected[8..].copy_from_slice(&increment.to_le_bytes());
+        assert_eq!(bytes, expected, "{phase} {increment}");
+        assert_eq!(
+            super::Phase::read(&bytes)
+                .map(|read| (read.phase.raw().to_bits(), read.increment.raw().to_bits())),
+            Ok((phase.to_bits(), increment.to_bits())),
+            "{phase} {increment}"
+        );
     }
 }
 
@@ -981,12 +990,22 @@ fn keeps_its_phase_zero_or_normal() {
         super::Osc::new::<Binary32, BLOCK_SIZE>(fastest, param(f64::from(f32::from_bits(1))));
     let increment = smallest.state().increment.raw();
     assert!(increment.is_normal(), "{increment:e}");
+    // The wraps the loop reaches, counted, so that the domain is checked after phases that
+    // wrapped as well as after phases that only grew (finding L6 of the light review of the
+    // fixes of block 8 part 1).
+    let mut wraps = 0_u32;
+    let frames = f64::from(u32::try_from(BLOCK_SIZE).unwrap_or(0));
     for frequency in [0.0, f32::from_bits(1), f32::MIN_POSITIVE, 1.0, 20_000.0] {
         for rate in audio_testkit::matrix::sample_rates() {
             let mut osc = super::Osc::new(rate, param(f64::from(frequency)));
             let mut out: [Block<Binary32>; 1] = [Binary32::SILENCE];
             for _ in 0_u16..64_u16 {
+                let (before, step) = (osc.state().phase.raw(), osc.state().increment.raw());
                 Object::process(&mut osc, &[], &mut out);
+                // A block wraps when its increments take its phase to a whole cycle.
+                if before + step * frames >= 1.0_f64 {
+                    wraps = wraps.saturating_add(1);
+                }
                 assert!(
                     matches!(
                         osc.state().phase.raw().classify(),
@@ -1006,6 +1025,9 @@ fn keeps_its_phase_zero_or_normal() {
             }
         }
     }
+    // 20 kHz wraps in every one of its 64 blocks at every rate of the matrix.
+    let rates = u32::try_from(audio_testkit::matrix::sample_rates().len()).unwrap_or(0);
+    assert!(wraps >= 64 * rates, "{wraps} wraps");
 }
 
 #[test]

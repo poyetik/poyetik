@@ -761,7 +761,14 @@ fn refuses_with_standard_errors_of_no_underlying_cause() {
             arrivals: 2,
         },
     ];
-    for error in errors {
+    let words = [
+        "no room left for the send in the block, an engine limit",
+        "the box was stopped for the block",
+        "frame 64 is past the block",
+        "1 answer counts for 2 events received, one per event needed",
+    ];
+    for (error, said) in errors.into_iter().zip(words) {
         assert!(error.source().is_none(), "{error}");
+        assert_eq!(alloc::string::ToString::to_string(error), said);
     }
 }

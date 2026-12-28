@@ -760,6 +760,22 @@ fn width_of(table: &[(&str, usize, usize)], field: &str) -> Option<core::ops::Ra
         .map(|&(_, at, width)| at..at.saturating_add(width))
 }
 
+/// A header field's row of a table: its name, its offset and its width, in bytes.
+type Row = (&'static str, usize, usize);
+
+/// Whether `table`'s fields tile `len` bytes: each of some width, each starting where the one
+/// before it ends, the first at 0 and the last ending at `len`.
+fn tiles(table: &[Row], len: usize) -> bool {
+    let mut end = 0_usize;
+    for &(_, at, width) in table {
+        if at != end || width == 0 {
+            return false;
+        }
+        end = at.saturating_add(width);
+    }
+    end == len
+}
+
 #[test]
 fn counts_each_header_field_so_that_the_fields_tile_the_header() {
     // Each table runs from the record's first byte to its state's, every field starting
@@ -770,13 +786,25 @@ fn counts_each_header_field_so_that_the_fields_tile_the_header() {
         (BUILT_IN_HEADER, built_in_bytes()),
         (MODULE_HEADER, module_bytes()),
     ] {
-        let mut end = 0_usize;
-        for (field, at, width) in table {
-            assert_eq!(at, end, "{field}");
-            end = at.saturating_add(width);
-        }
-        assert_eq!(end, bytes.len().saturating_sub(every_bytes().len()));
+        assert!(tiles(
+            &table,
+            bytes.len().saturating_sub(every_bytes().len())
+        ));
     }
+    // The tables the check refuses: a field of no width, a gap, an overlap, a table short of
+    // the header and one past it (finding L6 of the light review of the fixes of block 8
+    // part 1).
+    let refused: [(&[Row], usize); 5] = [
+        (&[("a", 0, 2), ("b", 2, 0), ("c", 2, 2)], 4),
+        (&[("a", 0, 2), ("b", 3, 1)], 4),
+        (&[("a", 0, 3), ("b", 2, 2)], 4),
+        (&[("a", 0, 2), ("b", 2, 1)], 4),
+        (&[("a", 0, 2), ("b", 2, 3)], 4),
+    ];
+    for (table, len) in refused {
+        assert!(!tiles(table, len), "{table:?}");
+    }
+    assert!(tiles(&[("a", 0, 2), ("b", 2, 2)], 4));
 }
 
 #[test]
@@ -785,7 +813,7 @@ fn sizes_a_record_by_its_header_at_every_name_length() {
     // the fields' widths of the tables above (2, 1, 4 for the name's length, 4, 4, 1, 8, 4,
     // 4; the hash's 32 in place of the name's length and bytes): every length from none to
     // past the vectors' (finding C33).
-    for len in 0_usize..40 {
+    for len in 0_usize..=40 {
         let name: alloc::string::String = core::iter::repeat_n('x', len).collect();
         let key = RecordKey {
             box_type: BoxType::BuiltIn(&name),
@@ -795,11 +823,15 @@ fn sizes_a_record_by_its_header_at_every_name_length() {
         assert_eq!(box_record_bytes::<Every>(&key), Some(expected), "{len}");
         let mut out = vec![0x5A; size_usize(expected)];
         assert_eq!(write_box_record(&every(), &key, &mut out), Ok(()), "{len}");
-        assert_eq!(
-            read_box_record::<Every>(&out, &key).map(|_| ()),
-            Ok(()),
-            "{len}"
-        );
+        // The bytes as written by hand, as `built_in_bytes` is, for this name (finding L6 of
+        // the light review of the fixes of block 8 part 1).
+        let mut by_hand = vec![0x01, 0x00, 0x00];
+        by_hand.extend(u32::try_from(len).unwrap_or(u32::MAX).to_le_bytes());
+        by_hand.extend(name.bytes());
+        by_hand.extend(header_tail());
+        by_hand.extend(every_bytes());
+        assert_eq!(out, by_hand, "{len}");
+        assert_eq!(read_box_record::<Every>(&out, &key), Ok(every()), "{len}");
     }
     let expected = u32::try_from(60 + every_bytes().len()).unwrap_or(0);
     assert_eq!(box_record_bytes::<Every>(&module()), Some(expected));
@@ -1466,6 +1498,10 @@ fn refuses_with_a_standard_error_of_no_underlying_cause() {
     // As every public error of the crate (finding C32 of the deep review of block 8 part 1).
     let error: &dyn core::error::Error = &StateError::TooLarge;
     assert!(error.source().is_none(), "{error}");
+    assert_eq!(
+        alloc::string::ToString::to_string(error),
+        "the record's size passes 4,294,967,295 bytes"
+    );
 }
 
 #[test]
