@@ -6,8 +6,8 @@
 //! Why: a body is lent its configuration shared and its state exclusive, so a value a box
 //! changes after it is built can only live in its state. The borrow checker holds what the
 //! bodies are lent; the configuration's `Sync` bound refuses a value changed through a
-//! shared reference by a cell; the library's `forbid(unsafe_code)` refuses a `static mut`,
-//! and xtask's split boxes gate an atomic, which `Sync` admits, in the library's sources;
+//! shared reference by a cell; the library's `forbid(unsafe_code)` keeps a `static mut` from
+//! use, and xtask's split boxes gate refuses an atomic, which `Sync` admits, in the library's sources;
 //! the state is a record of [`crate::box_state!`], every value of which `save` writes.
 //! Every box type the library ships is written so (the same gate); a test's fake box is not,
 //! its whole self being its state.
@@ -24,8 +24,10 @@ use crate::{Arrival, Block, Driven, Driving, Object, Outbox, Sample, Values};
 /// lent the configuration shared and the state exclusive.
 pub trait Split<S: Sample, const N: usize> {
     /// What is fixed when the box is built: from its rate, its precision, its engine block
-    /// and the values it was built with, never changed after. `Sync`, so that nothing
-    /// changes through the shared reference the bodies are lent: a cell does not compile.
+    /// and the values it was built with, never changed after. `Sync`, so that no cell
+    /// changes through the shared reference the bodies are lent: a `Cell` or a `RefCell`
+    /// does not compile. An atomic, which `Sync` admits, is refused only in the library's
+    /// sources, by xtask's split boxes gate (`split_boxes_gate`).
     ///
     /// ```compile_fail,E0277
     /// use audio_core::{Block, Sample, Split};

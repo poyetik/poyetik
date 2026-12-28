@@ -5,7 +5,7 @@
 //! A body of `Split` is lent its configuration shared and its state exclusive, so a value a
 //! box changes after it is built can only live in its state: the borrow checker holds what
 //! the bodies are lent, the configuration's `Sync` bound refuses a cell, the library's
-//! `forbid(unsafe_code)` a `static mut`, and this gate an atomic type, which `Sync` admits
+//! `forbid(unsafe_code)` keeps a `static mut` from use, and this gate refuses an atomic type, which `Sync` admits
 //! (`audio_core::split`'s doc). A box type implementing `Object` or `Driven` on itself
 //! would hold its whole self mutable, and the guarantee would erode one box at a time; this
 //! gate keeps every box of the library's sources on `Split`. A test's fake box (a unit test

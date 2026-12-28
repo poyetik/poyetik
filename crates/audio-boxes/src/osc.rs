@@ -61,10 +61,12 @@ audio_core::box_state! {
     }
 }
 
-/// `osc~`'s domain: a phase and an increment each within `[+0, 1)` cycle, the values its
-/// bodies reach (the phase wraps below 1 by one subtraction, the increment has its whole
-/// cycles removed, both +0 at zero, `keeps_its_phase_zero_or_normal`), so that a restored
-/// state cannot hold a phase that never wraps or a -0 a fresh box never outputs.
+/// `osc~`'s domain: a phase and an increment each within `[+0, 1)` cycle, an interval its
+/// bodies stay within (the phase wraps below 1 by one subtraction, the increment has its
+/// whole cycles removed, both +0 at zero, `keeps_its_phase_zero_or_normal`), so that a
+/// restored state cannot hold a phase that never wraps, a whole cycle or a -0 a fresh box
+/// never outputs. It is wider than what the bodies reach: it accepts the smallest normal
+/// value, which none of them reaches.
 ///
 /// # Errors
 ///
