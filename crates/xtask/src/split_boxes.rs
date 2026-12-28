@@ -224,32 +224,42 @@ fn held(source: &RustSource, seen: &mut Seen) -> Vec<String> {
             *mark = true;
             continue;
         }
-        // A dispatch type of another file only: a row in this file, for another trait, makes
-        // it this file's type, implementing a trait no row reviews.
-        let mut homes = DISPATCH
-            .iter()
-            .filter(|(_, _, kind)| *kind == word)
-            .map(|(path, _, _)| *path);
-        let home = homes.clone().next();
-        match home {
-            Some(file) if homes.all(|path| path != source.path()) => problems.push(format!(
-                "{}:{}: `{name}` implemented on `{word}`, a reviewed dispatch type of `{file}`, \
-                 outside that file: move the impl back, or review its row in \
-                 `split_boxes::DISPATCH`",
-                source.path(),
-                token.line
-            )),
-            _ => problems.push(format!(
-                "{}:{}: `{name}` implemented on `{word}`, no reviewed dispatch type: write a box \
-                 type as its parts (`audio_core::Split`), so that only its state changes after \
-                 it is built (spec/engine-design.md, decision 14), or review a dispatch impl in \
-                 `split_boxes::DISPATCH`",
-                source.path(),
-                token.line
-            )),
-        }
+        problems.push(undispatched(source.path(), token.line, name, word));
     }
     problems
+}
+
+/// The problem of `name` implemented on `word` in the file at `path`, at `line`, where no row
+/// of [`DISPATCH`] reviews that impl: a reviewed dispatch type of another file only, one of
+/// this file for another trait, or no reviewed dispatch type at all.
+fn undispatched(path: &str, line: usize, name: &str, word: &str) -> String {
+    // A dispatch type of another file only: a row in this file, for another trait, makes
+    // it this file's type, implementing a trait no row reviews.
+    let mut homes = DISPATCH
+        .iter()
+        .filter(|(_, _, kind)| *kind == word)
+        .map(|(file, _, _)| *file);
+    let home = homes.clone().next();
+    match home {
+        Some(file) if homes.all(|other| other != path) => format!(
+            "{path}:{line}: `{name}` implemented on `{word}`, a reviewed dispatch type of `{file}`, \
+             outside that file: move the impl back, or review its row in \
+             `split_boxes::DISPATCH`"
+        ),
+        Some(_) => format!(
+            "{path}:{line}: `{name}` implemented on `{word}`, a reviewed dispatch type of this file \
+             for another trait: review its dispatch of `{name}` in \
+             `split_boxes::DISPATCH`, or write a box type as its parts \
+             (`audio_core::Split`), so that only its state changes after it is built \
+             (spec/engine-design.md, decision 14)"
+        ),
+        None => format!(
+            "{path}:{line}: `{name}` implemented on `{word}`, no reviewed dispatch type: write a box \
+             type as its parts (`audio_core::Split`), so that only its state changes after \
+             it is built (spec/engine-design.md, decision 14), or review a dispatch impl in \
+             `split_boxes::DISPATCH`"
+        ),
+    }
 }
 
 /// Checks that no source of the audio library implements `Object` or `Driven` on a box type

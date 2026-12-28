@@ -401,9 +401,17 @@ fn refuses_a_box_trait_other_than_the_row_s_on_its_type() {
             text.push_str("impl<S: Sample, const N: usize> Object<S, N> for T {}\n");
         }
     }
+    // `T` is a reviewed dispatch type of this file, for `Driven`: the message says its rows
+    // review another trait, never that it is no reviewed dispatch type (finding M4 of the
+    // second light review of the fixes, 2026-12-28 block 15).
     assert_eq!(
         split_boxes_gate(&sources),
-        Err(Failure::from(on_itself(object, 4, "Object", "T")))
+        Err(Failure::from(format!(
+            "{object}:4: `Object` implemented on `T`, a reviewed dispatch type of this file for \
+             another trait: review its dispatch of `Object` in `split_boxes::DISPATCH`, or write \
+             a box type as its parts (`audio_core::Split`), so that only its state changes after \
+             it is built (spec/engine-design.md, decision 14)"
+        )))
     );
 }
 
