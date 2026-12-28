@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.1] - 2026-12-28
+
 ### Fixed
 
 - The aliasing law of `spec/measurements.md`, and its `osc~` test, name the harmonics the aliasing level counts, 2 to `HARMONICS`, and state no figure past them: the law claimed no aliased component at all.
