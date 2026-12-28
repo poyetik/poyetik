@@ -223,3 +223,4 @@ retire `holds only values its box reaches` -- the same domain, a set holding eve
 retire `but the payload of a NaN a box holds` -- a NaN a box holds is restored as the canonical NaN, its sign as well as its payload not reproduced (finding L12 of the light review of the fixes of block 8 part 1)
 retire `migrated across state versions)` -- a state is migrated across only the state versions its box type reads, which a box type declares (#12 step 67; finding L15 of the light review of the fixes of block 8 part 1)
 retire `only what its box can reach` -- a state's domain may be wider than what its bodies reach, never narrower (finding L8 of the light review of the fixes of block 8 part 1)
+retire `saw fail for a viable form of it` -- an unviable mutant's review names the tests a run of its viable form showed failing, with that run's mechanism, never a test seen failing for another mutant (finding M1 of the second light review of the fixes, 2026-12-28 block 15)
