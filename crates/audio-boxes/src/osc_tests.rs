@@ -993,10 +993,14 @@ fn keeps_its_phase_zero_or_normal() {
     // The wraps the loop reaches, counted, so that the domain is checked after phases that
     // wrapped as well as after phases that only grew (finding L6 of the light review of the
     // fixes of block 8 part 1).
-    let mut wraps = 0_u32;
+    // Each frequency's wraps and the rates it ran at, counted by the loop itself.
+    let frequencies = [0.0, f32::from_bits(1), f32::MIN_POSITIVE, 1.0, 20_000.0];
+    let mut wraps = [0_u32; 5];
+    let mut rates = [0_u32; 5];
     let frames = f64::from(u32::try_from(BLOCK_SIZE).unwrap_or(0));
-    for frequency in [0.0, f32::from_bits(1), f32::MIN_POSITIVE, 1.0, 20_000.0] {
+    for (index, frequency) in frequencies.into_iter().enumerate() {
         for rate in audio_testkit::matrix::sample_rates() {
+            rates[index] += 1;
             let mut osc = super::Osc::new(rate, param(f64::from(frequency)));
             let mut out: [Block<Binary32>; 1] = [Binary32::SILENCE];
             for _ in 0_u16..64_u16 {
@@ -1004,7 +1008,7 @@ fn keeps_its_phase_zero_or_normal() {
                 Object::process(&mut osc, &[], &mut out);
                 // A block wraps when its increments take its phase to a whole cycle.
                 if before + step * frames >= 1.0_f64 {
-                    wraps = wraps.saturating_add(1);
+                    wraps[index] += 1;
                 }
                 assert!(
                     matches!(
@@ -1025,9 +1029,16 @@ fn keeps_its_phase_zero_or_normal() {
             }
         }
     }
-    // 20 kHz wraps in every one of its 64 blocks at every rate of the matrix.
-    let rates = u32::try_from(audio_testkit::matrix::sample_rates().len()).unwrap_or(0);
-    assert!(wraps >= 64 * rates, "{wraps} wraps");
+    // 20 kHz wraps in every one of its 64 blocks at every rate of the matrix, and no other
+    // frequency ever wraps: 1 Hz reaches 0.512 cycle in its 4096 frames at 8 kHz.
+    assert_eq!(
+        wraps,
+        [0, 0, 0, 0, 64 * rates[4]],
+        "wraps by frequency, over {rates:?} rates"
+    );
+    // Every frequency ran at every rate of the matrix, none skipped.
+    let matrix = u32::try_from(audio_testkit::matrix::SAMPLE_RATES.len()).expect("a small count");
+    assert_eq!(rates, [matrix; 5], "the rates each frequency ran at");
 }
 
 #[test]
