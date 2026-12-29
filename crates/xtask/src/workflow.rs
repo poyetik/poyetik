@@ -456,8 +456,9 @@ const MODE_OUTPUT: &str = "${{ needs.parts.outputs.mode }}";
 /// condition), reads the parts to check with `cargo xtask ci-parts` ([`ci_parts`](crate::commits::ci_parts)), the
 /// commit message and the parts given by hand passed through the environment, never
 /// written into the script. A job `check` runs those parts, one per job of its matrix and
-/// all of them whatever fails (every part of [`matrix_parts`](crate::commits::matrix_parts) for a full check, the
-/// Windows part in a job of its own, `windows_job`), after the
+/// all of them whatever fails (every part of
+/// [`matrix_parts`](crate::commits::matrix_parts) for a full check, the Windows part in a job
+/// of its own, `windows_job`), after the
 /// browsers and the audio output ([`AUDIO_SINK`]) its live tests need, and the software
 /// GPU ([`SOFTWARE_GPU`]) its GPU tests need; each uploads the
 /// unviable mutants it found, if it ran mutants ([`UNVIABLE_UPLOAD`]), as the artifact `unviable-<part>`

@@ -389,8 +389,9 @@ fn signed_by_dependabot(message: &str) -> bool {
 /// or `decisions`, through a list (`decisions D10 and D12`), since alone it reads as a
 /// finding. A word that reads as a commit's hash (`hash_words`) names a commit of the
 /// integration branch (`integration`, the output of [`pins_command`](crate::pins_command) at
-/// its merge base): a commit of a branch is rewritten by a rebase, and a hash of none names nothing. The one message GitHub writes
-/// for the merge it checks out to run a pull request, first of `log`, is not read, nor a
+/// its merge base): a commit of a branch is rewritten by a rebase, and a hash of none names
+/// nothing. The one message GitHub writes for the merge it checks out to run a pull request,
+/// first of `log`, is not read, nor a
 /// message Dependabot signs ([`DEPENDABOT_SIGN_OFF`]), which cites another project's commits.
 ///
 /// # Errors
