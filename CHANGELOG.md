@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.2] - 2026-12-29
+
 ### Added
 
 - `spec/platforms.md` states, platform by platform, what the public CI compares bit for bit (Linux on x86_64 natively and in Playwright's Chromium, Firefox and WebKit), which workflow, job and step holds each row, and what no run compares (Windows runs the GPU renderer's and the WGSL tools' tests, reported but not yet required; macOS on Apple silicon and the bare-metal target are built only; Safari, phones, plugins and hardware GPUs are not checked).
