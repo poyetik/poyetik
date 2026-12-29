@@ -3227,9 +3227,9 @@ fn stops_each_gate_at_whichever_read_fails() {
                     .split_whitespace()
                     .map(|word| word.trim_matches(['"', '[', ']']))
                     .collect();
-                // A merge base tried before the last of its list gives way to the next
-                // (`gives_way`): the gate ends as it does with that base absent, and naming
-                // it is not enough. Any other failure is named.
+                // The merge base with the upstream gives way to the next base
+                // (`gives_way`): the gate ends as it does with no upstream, and naming it is
+                // not enough. Any other failure is named.
                 let named = if crate::tests::gives_way(subject) {
                     let mut absent = passing();
                     let _absent = absent.files.remove(&format!("capture {subject}"));

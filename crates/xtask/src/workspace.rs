@@ -1168,7 +1168,10 @@ pub(crate) const GPU_CHECKED_OUT: &str = "mutants.out-check/gpu";
 /// integration branch as the remote holds it (`origin/dev`), then `origin/main`, then
 /// `main`, for a branch without an upstream, so that a branch is measured against the
 /// integration branch when the remote has one ([`INTEGRATION_BASES`] says why no local
-/// `dev`). With none of them, the check fails and says to run `--full`.
+/// `dev`). With none of them, the check fails and says to run `--full`. Only the upstream gives
+/// way to the next base when git gives no merge base with it: a branch after it is passed over
+/// only when it does not exist, and asked by its full ref, never by these short names, which a
+/// local branch or a tag of the same name would shadow (`changes::mutation_base`).
 pub const MUTATION_BASES: [&str; 4] = ["@{upstream}", "origin/dev", "origin/main", "main"];
 
 /// What the integration branch holds is read against, in order.

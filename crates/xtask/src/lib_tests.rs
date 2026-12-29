@@ -658,7 +658,7 @@ pub(crate) const CHANGES_MODE: Mode = Mode::Changes { jobs: FAKE_JOBS };
 
 /// What the fake's git answers about its tree and its changes, and its compiler and linker
 /// driver about themselves.
-const GIT_ANSWERS: [(&str, &str); 26] = [
+const GIT_ANSWERS: [(&str, &str); 25] = [
     STAGED,
     UNTRACKED_CODE,
     UNTRACKED_DATA[0],
@@ -677,7 +677,6 @@ const GIT_ANSWERS: [(&str, &str); 26] = [
     DEV_HOLDS_MAIN,
     INTEGRATION_BASE,
     MAIN_BASE,
-    DEV_MUTATION_BASE,
     PINS_LISTED,
     SPENT_LISTED,
     CHANGELOG_LISTED,
@@ -3107,15 +3106,6 @@ pub(crate) const MAIN_BASE: (&str, &str) = (
     "cab7890000000000000000000000000000000000\n",
 );
 
-/// How the fake finds the merge base of the changes with `origin/dev`, the base of
-/// [`MUTATION_BASES`](crate::MUTATION_BASES) after the upstream, and what it answers: the
-/// integration branch's ([`INTEGRATION_BASE`]), so that a run whose upstream fails gives way
-/// to it, as a branch without an upstream does, and ends otherwise than one that refuses.
-pub(crate) const DEV_MUTATION_BASE: (&str, &str) = (
-    "git merge-base HEAD origin/dev",
-    "fed4560000000000000000000000000000000000\n",
-);
-
 /// The commits the history gate is pinned to, written out, each beside the name of the
 /// constant that holds it.
 pub(crate) const PINS: [(&str, &str); 7] = [
@@ -3645,9 +3635,9 @@ pub(crate) fn stops_at_a_refused_write(value: &dyn core::fmt::Display) {
 /// broken, each occurrence in turn, or one of the lines it writes is refused, each in turn:
 /// one line per such call or line, labelled `label`. It fails naming the call broken, or
 /// goes on and says so on a line naming it (an optional step: a proof record, a test
-/// order), in its summary or a problem it lists; a merge base tried before the last of its
-/// list gives way to the next ([`gives_way`]): the run ends exactly as one with that base
-/// absent does, and naming it is not enough.
+/// order), in its summary or a problem it lists; the merge base with the upstream gives way
+/// to the next base ([`gives_way`]): the run ends exactly as one with no upstream does, and
+/// naming it is not enough.
 pub(crate) fn unrefused_by(
     label: &str,
     run: &dyn Fn(&mut Fake, &mut dyn io::Write) -> Result<(), Failure>,
@@ -3730,21 +3720,16 @@ fn said_of(ended: Result<(), Failure>, out: &[u8], passing: &str) -> String {
     }
 }
 
-/// Whether `call`, a command without its kind of call, finds a merge base of
-/// [`MUTATION_BASES`](crate::MUTATION_BASES) tried before the last of it: its failure gives
-/// way to the next base, so that a run with it broken ends as one with that base absent
-/// does, which the callers assert. A base of
-/// [`INTEGRATION_BASES`](crate::INTEGRATION_BASES) never gives way: one that exists is read
-/// or refused, and git is asked it by its full ref (`refs/remotes/origin/dev`), a command
-/// line no base of [`MUTATION_BASES`](crate::MUTATION_BASES) makes.
+/// Whether `call`, a command without its kind of call, finds the merge base with the
+/// branch's upstream, the first of [`MUTATION_BASES`](crate::MUTATION_BASES): its failure
+/// gives way to the next base, so that a run with it broken ends as one with no upstream
+/// does, which the callers assert. No other merge base gives way: a branch that exists is
+/// read or refused, each of [`MUTATION_BASES`](crate::MUTATION_BASES) after the upstream as
+/// each of [`INTEGRATION_BASES`](crate::INTEGRATION_BASES).
 pub(crate) fn gives_way(call: &str) -> bool {
     crate::MUTATION_BASES
-        .split_last()
-        .is_some_and(|(_, before)| {
-            before
-                .iter()
-                .any(|base| call == format!("git merge-base HEAD {base}"))
-        })
+        .first()
+        .is_some_and(|upstream| call == format!("git merge-base HEAD {upstream}"))
 }
 
 /// [`unrefused_by`] of the run of `steps`.

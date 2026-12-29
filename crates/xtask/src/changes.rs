@@ -57,50 +57,61 @@ pub(crate) fn licenses(runner: &mut dyn Runner) -> Result<(), Failure> {
     ])
 }
 
-/// The merge base of `HEAD` with the first of `bases` git resolves, and that base's name.
-///
-/// # Errors
-///
-/// Returns `none`, the summary of no base found, with why each could not be resolved.
-pub(crate) fn merge_base(
-    runner: &mut dyn Runner,
-    bases: &[&'static str],
-    none: &str,
-) -> Result<(String, &'static str), Failure> {
-    let mut tried = Vec::new();
-    for against in bases {
-        match runner.capture(&Cmd::new(
-            "git",
-            &["merge-base", "HEAD", against],
-            Dir::Root,
-        )) {
-            Ok(base) => return Ok((base.trim().to_owned(), against)),
-            Err(failure) => tried.push(failure.to_string()),
-        }
-    }
-    Err(Failure {
-        summary: none.to_owned(),
-        details: tried,
-        usage: false,
-    })
-}
-
-/// The merge base of `HEAD` with the first of [`MUTATION_BASES`] git resolves, and that
+/// The merge base of `HEAD` with the first of [`MUTATION_BASES`] that answers, and that
 /// base's name.
 ///
+/// The branch's upstream first: when git gives no merge base with it (no upstream, or one
+/// gone), the next base stands in. After it, a base is passed over only when it does not
+/// exist ([`integration_refs_command`]), as [`integration_base`] reads them: one that exists
+/// is measured against or refused, never passed over for a failure of git. Git is asked each
+/// branch by its full ref ([`integration_refs`]), never its short name, for which git would
+/// read a local branch or a tag of that name (`origin/dev`, `main`), only warning.
+///
 /// # Errors
 ///
-/// Returns that none could be resolved, with why each could not.
+/// Returns that the branches cannot be listed, that none exists, with why the upstream gave
+/// no merge base, or that git gives no merge base with the base that exists.
 pub(crate) fn mutation_base(runner: &mut dyn Runner) -> Result<(String, &'static str), Failure> {
-    merge_base(
-        runner,
-        &MUTATION_BASES,
-        &format!(
-            "no base to measure the changes against: HEAD shares no history with any of {} \
-             (see: cargo xtask check --full)",
-            MUTATION_BASES.join(", ")
-        ),
-    )
+    let [upstream, ..] = MUTATION_BASES;
+    let unanswered = match runner.capture(&Cmd::new(
+        "git",
+        &["merge-base", "HEAD", upstream],
+        Dir::Root,
+    )) {
+        Ok(base) => return Ok((base.trim().to_owned(), upstream)),
+        Err(failure) => failure.to_string(),
+    };
+    let listed = runner
+        .capture(&integration_refs_command())
+        .map_err(|failure| {
+            Failure::from(format!(
+                "cannot list the branches to measure the changes against: {failure}"
+            ))
+        })?;
+    let Some((against, full)) = INTEGRATION_BASES
+        .into_iter()
+        .zip(integration_refs())
+        .find(|(_, full)| listed.lines().any(|line| line == full.as_str()))
+    else {
+        return Err(Failure {
+            summary: format!(
+                "no base to measure the changes against: no merge base with {upstream}, and \
+                 none of {} exists (see: cargo xtask check --full)",
+                INTEGRATION_BASES.join(", ")
+            ),
+            details: vec![unanswered],
+            usage: false,
+        });
+    };
+    let base = runner
+        .capture(&Cmd::new("git", &["merge-base", "HEAD", &full], Dir::Root))
+        .map_err(|failure| {
+            Failure::from(format!(
+                "no merge base of HEAD with {against}, which exists, to measure the changes \
+                 against: {failure}"
+            ))
+        })?;
+    Ok((base.trim().to_owned(), against))
 }
 
 /// The merge base of `HEAD` with the first of [`INTEGRATION_BASES`] that exists, and that

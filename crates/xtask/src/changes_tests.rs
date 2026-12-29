@@ -5,10 +5,10 @@ use core::fmt::Write as _;
 use std::path::Path;
 
 use crate::tests::{
-    CHANGES, COMMON_DIR, DEV_HOLDS_MAIN, DEV_MUTATION_BASE, FAKE_JOBS, Fake, HERMETIC, HOST,
-    INTEGRATION_BASE, INTEGRATION_REFS, LINKER, LISTED, MAIN_BASE, MERGE_BASE, NEW_RUST_FILES,
-    PROVEN, UNTRACKED, diff_since, failed, fake_revision, fixture_metadata, hermetic_git,
-    mutate_changes, one_line_change, passing, proof_record, record_path, revision_answers,
+    CHANGES, COMMON_DIR, DEV_HOLDS_MAIN, FAKE_JOBS, Fake, HERMETIC, HOST, INTEGRATION_BASE,
+    INTEGRATION_REFS, LINKER, LISTED, MAIN_BASE, MERGE_BASE, NEW_RUST_FILES, PROVEN, UNTRACKED,
+    diff_since, failed, fake_revision, fixture_metadata, hermetic_git, mutate_changes,
+    one_line_change, passing, proof_record, record_path, revision_answers,
     rust_mutation_of_changes, scratch, since_base, system, with_integration_refs,
 };
 use crate::{
@@ -67,21 +67,30 @@ fn mutates_the_changes_since_the_merge_base_with_the_upstream() {
 
 #[test]
 fn falls_back_to_origin_dev_then_origin_main_then_main() {
-    for (resolved, against) in [
-        (vec!["origin/dev", "origin/main", "main"], "origin/dev"),
-        (vec!["origin/main", "main"], "origin/main"),
-        (vec!["main"], "main"),
+    for (present, against, full) in [
+        (
+            vec![
+                "refs/remotes/origin/dev",
+                "refs/remotes/origin/main",
+                "refs/heads/main",
+            ],
+            "origin/dev",
+            "refs/remotes/origin/dev",
+        ),
+        (
+            vec!["refs/remotes/origin/main", "refs/heads/main"],
+            "origin/main",
+            "refs/remotes/origin/main",
+        ),
+        (vec!["refs/heads/main"], "main", "refs/heads/main"),
     ] {
         let mut fake = passing();
-        for removed in [MERGE_BASE.0, DEV_MUTATION_BASE.0] {
-            let _removed = fake.files.remove(&format!("capture {removed}"));
-        }
-        for base in &resolved {
-            let _base = fake.files.insert(
-                format!("capture git merge-base HEAD {base}"),
-                "abc1230000000000000000000000000000000000\n".to_owned(),
-            );
-        }
+        let _no_upstream = fake.files.remove(&format!("capture {}", MERGE_BASE.0));
+        with_integration_refs(&mut fake, &present);
+        let _base = fake.files.insert(
+            format!("capture git merge-base HEAD {full}"),
+            "abc1230000000000000000000000000000000000\n".to_owned(),
+        );
         let mut out = Vec::new();
         assert_eq!(
             run_steps(&rust_mutation_of_changes(), &mut fake, &mut out),
@@ -92,15 +101,20 @@ fn falls_back_to_origin_dev_then_origin_main_then_main() {
             .ran
             .iter()
             .map(String::as_str)
-            .filter(|line| line.starts_with("capture git merge-base"))
+            .filter(|line| {
+                line.starts_with("capture git merge-base")
+                    || line.starts_with("capture git for-each-ref")
+            })
             .collect();
-        let expected: Vec<String> = ["@{upstream}", "origin/dev", "origin/main", "main"]
-            .iter()
-            .take_while(|base| **base != against)
-            .chain(core::iter::once(&against))
-            .map(|base| format!("capture git merge-base HEAD {base}"))
-            .collect();
-        assert_eq!(tried, expected, "tried in order until {against}");
+        let expected = [
+            "capture git merge-base HEAD @{upstream}".to_owned(),
+            format!("capture {}", INTEGRATION_REFS.0),
+            format!("capture git merge-base HEAD {full}"),
+        ];
+        assert_eq!(
+            tried, expected,
+            "the upstream, the branches listed, then {against} alone"
+        );
         assert!(
             String::from_utf8(out)
                 .expect("UTF-8")
@@ -109,20 +123,17 @@ fn falls_back_to_origin_dev_then_origin_main_then_main() {
         );
     }
     let mut none = passing();
-    for removed in [MERGE_BASE.0, DEV_MUTATION_BASE.0] {
-        let _removed = none.files.remove(&format!("capture {removed}"));
-    }
+    let _no_upstream = none.files.remove(&format!("capture {}", MERGE_BASE.0));
+    with_integration_refs(&mut none, &[]);
     assert_eq!(
         run_steps(&rust_mutation_of_changes(), &mut none, &mut Vec::new()),
         failed(
-            "Rust mutation testing of the changes: no base to measure the changes against: \
-             HEAD shares no history with any of @{upstream}, origin/dev, origin/main, main (see: cargo xtask check --full)\n\
-             `git merge-base HEAD @{upstream}` exited with code 1: failed\n\
-             `git merge-base HEAD origin/dev` exited with code 1: failed\n\
-             `git merge-base HEAD origin/main` exited with code 1: failed\n\
-             `git merge-base HEAD main` exited with code 1: failed"
+            "Rust mutation testing of the changes: no base to measure the changes against: no \
+             merge base with @{upstream}, and none of origin/dev, origin/main, main exists (see: \
+             cargo xtask check --full)\n\
+             `git merge-base HEAD @{upstream}` exited with code 1: failed"
         ),
-        "no base: the check fails, saying why each could not be used"
+        "no base: the check fails, saying why the upstream could not be used"
     );
     assert!(
         !none
@@ -2365,6 +2376,71 @@ fn reads_the_remote_s_branches_whatever_a_local_branch_or_tag_of_their_name_says
             .map_err(|failure| failure.summary),
         Ok((on_main, "main")),
         "this clone's main, never a tag named main at {start}"
+    );
+}
+
+#[test]
+fn measures_the_changes_against_the_remote_s_branches_whatever_a_local_branch_or_tag_says() {
+    // The default check's mutation base, as the integration base above: a local branch named
+    // `origin/dev` and a tag `main` win over the branches for a short name, git only warning.
+    let dir = scratch("mutation-shadowed");
+    let (clone, start) = integration_clone(&dir, &[("a.txt", "a\n")]);
+    let _dev = hermetic_git(
+        &clone,
+        &["switch", "--quiet", "-c", "dev", "refs/remotes/origin/dev"],
+    );
+    let on_dev = commit_files(&clone, &[("b.txt", "dev\n")], "on dev, ahead of main");
+    let _pushed_dev = hermetic_git(&clone, &["push", "--quiet", "origin", "dev"]);
+    let _work = hermetic_git(&clone, &["switch", "--quiet", "-c", "work"]);
+    let _shadow = hermetic_git(&clone, &["branch", "--quiet", "origin/dev", &start]);
+    let mut runner = system(clone.clone());
+    assert_eq!(
+        crate::changes::mutation_base(&mut runner).map_err(|failure| failure.summary),
+        Ok((on_dev, "origin/dev")),
+        "the remote's dev, never a local branch named origin/dev at {start}"
+    );
+    let _main = hermetic_git(&clone, &["switch", "--quiet", "main"]);
+    let on_main = commit_files(&clone, &[("c.txt", "main\n")], "on main, in this clone");
+    let _tag = hermetic_git(&clone, &["tag", "main", &start]);
+    let _branch = hermetic_git(&clone, &["switch", "--quiet", "-c", "local"]);
+    let _forgotten = hermetic_git(&clone, &["remote", "remove", "origin"]);
+    let _no_shadow = hermetic_git(&clone, &["branch", "--quiet", "-D", "origin/dev"]);
+    assert_eq!(
+        crate::changes::mutation_base(&mut runner).map_err(|failure| failure.summary),
+        Ok((on_main, "main")),
+        "this clone's main, never a tag named main at {start}"
+    );
+}
+
+#[test]
+fn refuses_a_mutation_base_that_exists_but_shares_no_history_with_head() {
+    // The remote's dev rewritten to a history of its own: it exists, so the changes are
+    // measured against it or refused, never measured against origin/main in its place.
+    let dir = scratch("mutation-unrelated");
+    let (clone, _start) = integration_clone(&dir, &[("a.txt", "a\n")]);
+    let _orphan = hermetic_git(&clone, &["switch", "--quiet", "--orphan", "other"]);
+    let _other = commit_files(&clone, &[("o.txt", "other\n")], "a history of its own");
+    let _pushed = hermetic_git(
+        &clone,
+        &["push", "--quiet", "--force", "origin", "other:dev"],
+    );
+    let _fetched = hermetic_git(&clone, &["fetch", "--quiet", "origin"]);
+    let _work = hermetic_git(&clone, &["switch", "--quiet", "-c", "work", "main"]);
+    let asked = ["merge-base", "HEAD", "refs/remotes/origin/dev"];
+    let (code, said) = crate::tests::hermetic_git_refusal(&clone, &asked);
+    assert_eq!(
+        said, "",
+        "git says nothing when two histories share no commit"
+    );
+    let mut runner = system(clone);
+    assert_eq!(
+        crate::changes::mutation_base(&mut runner).map_err(|failure| failure.summary),
+        Err(format!(
+            "no merge base of HEAD with origin/dev, which exists, to measure the changes \
+             against: `git {}` exited with code {code}",
+            asked.join(" ")
+        )),
+        "refused: an existing base is never passed over for origin/main"
     );
 }
 

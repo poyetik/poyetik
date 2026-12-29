@@ -189,15 +189,14 @@ fn runs_in_the_default_check_only_when_a_change_reaches_it() {
 #[test]
 fn fails_in_the_default_check_when_the_changes_cannot_be_listed() {
     let mut baseless = passing();
-    for base in crate::MUTATION_BASES {
-        let _answer = baseless
-            .files
-            .remove(&format!("capture git merge-base HEAD {base}"));
-    }
+    let _no_upstream = baseless
+        .files
+        .remove("capture git merge-base HEAD @{upstream}");
+    crate::tests::with_integration_refs(&mut baseless, &[]);
     let baseless_verdict = run_steps(&step(CHANGES_MODE), &mut baseless, &mut Vec::new());
     assert_eq!(
         baseless_verdict.clone().map_err(|failure| failure.summary),
-        Err("corpus: no base to measure the changes against: HEAD shares no history with any of @{upstream}, origin/dev, origin/main, main (see: cargo xtask check --full)".to_owned()),
+        Err("corpus: no base to measure the changes against: no merge base with @{upstream}, and none of origin/dev, origin/main, main exists (see: cargo xtask check --full)".to_owned()),
         "no merge base: {baseless_verdict:?}"
     );
     for (broken, why) in [
