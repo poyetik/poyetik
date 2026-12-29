@@ -27,6 +27,7 @@ The specifications every implementation follows: the **patch format**, the contr
 | [`image-hash-vectors.json`](image-hash-vectors.json) | Known-answer vectors of the image hash, read by the tests of every implementation |
 | [`visual-design.md`](visual-design.md) | The visual library's design decisions: those of its first image (a standalone library, exact time, images, exact coverage, the visual box contract, the square, the structure and laws, the exact CPU reference renderer, the display encoding, what it does not have yet), then the visual engine's (instants and the shutter, rates and pull, cable types, inputs and the trace, state, random access, live edits and latency, versions and the registry, GPU renderers and memory, interaction, faults), each with the roadmap step that builds it |
 | [`limitations.md`](limitations.md) | What the project does not prove, or proves only in part, and the trade-offs it accepted, each with where it is decided or tracked |
+| [`platforms.md`](platforms.md) | What the public CI compares bit for bit on each platform, the workflow, job and step that holds each row, and what it does not compare |
 
 The format grows incrementally, step by step of #3: only what the engine actually supports is specified.
 
