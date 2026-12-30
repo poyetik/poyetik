@@ -645,7 +645,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2026-12-28",
+      "updatedAt": "2026-12-30",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -2008,6 +2008,14 @@
         },
         {
           "title": "Name HARMONICS where the aliasing law counts harmonics: the spec's THD, SNR and aliasing rows, the law, the oracle's measure doc and the changelog cite the constant rather than a typed count, and the law's first sentence is bounded to harmonics 2 to HARMONICS.",
+          "done": true
+        },
+        {
+          "title": "xtask reads what is final at the integration branch, `dev`, as the remote holds it, else `main` (`INTEGRATION_BASES`): the light and native checks' selections, the mutation base after the branch's upstream, the Breaking, Changed and `!` gates' last version, the released sections and the algorithm versions spent; a base that exists is read or refused, never passed over",
+          "done": true
+        },
+        {
+          "title": "CI checks a pull request into `dev` in the default check's mode: each part of its matrix runs that part of the default check, its Rust mutants those of the lines changed since `dev`, and the workflow gate holds the mode the first job prints",
           "done": true
         }
       ]
