@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.50.0] - 2026-12-30
+
 ### Added
 
 - `INTEGRATION_BASES`, where xtask reads what is final: the integration branch, `dev`, as the remote holds it (`REMOTE`, `INTEGRATION_BRANCH`), else `main` as the remote holds it, else as this clone does (`MAIN_BRANCH`); `dev` is read unless `main`, as the remote holds it, is ahead of it, `main` then, and nothing when they have diverged, the error naming the command that shows both; a branch is passed over only when it does not exist, never for a failure of git; and git is asked each branch by its full ref (`refs/remotes/origin/dev`), so that a local branch or a tag named like it (`origin/dev`, `main`), which git would read for its short name, is never read in its place.
