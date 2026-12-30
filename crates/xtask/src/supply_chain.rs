@@ -373,8 +373,9 @@ pub const AUDIT_CONFIG: &str = "auditConfig";
 /// installed although younger than [`MINIMUM_RELEASE_AGE`], at most once.
 ///
 /// Accepted only as `minimumReleaseAgeExclude:` alone on its line, then one `  - <package>`
-/// line per package, as npm names it, each once ([`release_age_exclusions_gate`]); absent when
-/// the register is empty. A package is excluded only to install a release that fixes a
+/// line per package, as npm names it, `  - "@<scope>/<name>"` when it is scoped, since YAML
+/// reads no plain value opening with `@`, each once ([`release_age_exclusions_gate`]); absent
+/// when the register is empty. A package is excluded only to install a release that fixes a
 /// published advisory (decided by the maintainer on 2026-12-05: a security fix is never held
 /// back a week), and stays excluded as long as its override pins it. Each package has:
 /// - its reason on a comment line `# <package> fixes GHSA-xxxx-xxxx-xxxx: <reason>` at
@@ -479,6 +480,24 @@ fn package_name(text: &str) -> bool {
                 .is_some_and(|(scope, rest)| name(scope) && name(rest))
         },
     )
+}
+
+/// The package a line of [`RELEASE_AGE_EXCLUSIONS`] names, `entry` being what follows its
+/// [`EXCLUDED_PACKAGE`]: a package of an npm name, written bare, or in double quotes when it
+/// is scoped, since YAML reads no plain value opening with `@` (pnpm refuses the bare form,
+/// measured on 2026-12-30), and in no other form (a bare name quoted, single quotes, a quote
+/// left open).
+fn excluded_name(entry: &str) -> Option<&str> {
+    let name = if entry.starts_with('@') {
+        None
+    } else {
+        entry
+            .strip_prefix('"')
+            .and_then(|quoted| quoted.strip_suffix('"'))
+            .filter(|quoted| quoted.starts_with('@'))
+            .or_else(|| (!entry.starts_with('"')).then_some(entry))
+    };
+    name.filter(|name| package_name(name))
 }
 
 /// What follows the [`COMMENT_OPENING`] of `line` when it is a comment that opens with an
@@ -967,9 +986,9 @@ fn exclusion_pin_problems(
 /// Checks the release-age exclusions of [`PNPM_WORKSPACE`] against [`PNPM_LOCK`].
 ///
 /// `workspace` and `lock` are their texts. Each package of [`RELEASE_AGE_EXCLUSIONS`] is
-/// listed once, as `  - <package>`; it has its reason, naming the advisory the release
-/// fixes; its override pins one version; and the lock file resolves it to that version
-/// alone. Nothing is checked when the key is absent ([`supply_chain_gate`]
+/// listed once, as `  - <package>` (`  - "@<scope>/<name>"` when scoped); it has its
+/// reason, naming the advisory the release fixes; its override pins one version; and the
+/// lock file resolves it to that version alone. Nothing is checked when the key is absent ([`supply_chain_gate`]
 /// refuses it in any other form than alone on its line).
 ///
 /// # Errors
@@ -992,18 +1011,16 @@ pub fn release_age_exclusions_gate(workspace: &str, lock: &str) -> Result<(), Fa
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        match line
-            .strip_prefix(EXCLUDED_PACKAGE)
-            .filter(|package| package_name(package))
-        {
+        match line.strip_prefix(EXCLUDED_PACKAGE).and_then(excluded_name) {
             Some(package) if excluded.iter().any(|(_, known)| *known == package) => problems.push(
                 format!("{PNPM_WORKSPACE}:{at}: `{package}` excluded a second time"),
             ),
             Some(package) => excluded.push((at, package)),
             None => problems.push(format!(
                 "{PNPM_WORKSPACE}:{at}: `{line}`, not a line xtask accepts under \
-                 `{RELEASE_AGE_EXCLUSIONS}` (one `{EXCLUDED_PACKAGE}<package>` per package, its \
-                 version pinned by its override): a setting of pnpm is a change of xtask"
+                 `{RELEASE_AGE_EXCLUSIONS}` (one `{EXCLUDED_PACKAGE}<package>` per package, \
+                 `{EXCLUDED_PACKAGE}\"@<scope>/<name>\"` when scoped, its version pinned by its \
+                 override): a setting of pnpm is a change of xtask"
             )),
         }
     }

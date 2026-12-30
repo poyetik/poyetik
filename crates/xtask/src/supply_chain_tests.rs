@@ -862,13 +862,14 @@ fn accepts_a_release_age_exclusion_with_its_reason_pinned_and_locked() {
         crate::release_age_exclusions_gate(
             &excluding(
                 &format!("{FIXES}# @scope/b-c fixes GHSA-2345-6789-cfgh: a fix.\n"),
-                "  - cross-spawn\n\n  - @scope/b-c\n",
+                "  - cross-spawn\n\n  - \"@scope/b-c\"\n",
                 &format!("{PINNED}  \"@scope/b-c\": \"1.0.0\"\n")
             ),
             &format!("{lock}\n  '@scope/b-c@1.0.0(x@1.0.0)':\n    dependencies: {{}}\n")
         ),
         Ok(()),
-        "two packages, one scoped, a blank line between them, a quoted snapshot with its peers"
+        "two packages, one scoped and so quoted, a blank line between them, a quoted snapshot \
+         with its peers"
     );
     assert_eq!(
         crate::release_age_exclusions_gate(
@@ -964,13 +965,20 @@ fn refuses_each_kind_of_line_under_the_release_age_exclusions() {
     let not_accepted = |at: usize, line: &str| {
         format!(
             "pnpm-workspace.yaml:{at}: `{line}`, not a line xtask accepts under \
-             `minimumReleaseAgeExclude` (one `  - <package>` per package, its version pinned by \
-             its override): a setting of pnpm is a change of xtask"
+             `minimumReleaseAgeExclude` (one `  - <package>` per package, \
+             `  - \"@<scope>/<name>\"` when scoped, its version pinned by its override): a \
+             setting of pnpm is a change of xtask"
         )
     };
     for line in [
         "  - cross-spawn@7.1.2",
         "  - \"cross-spawn\"",
+        "  - @scope/b-c",
+        "  - '@scope/b-c'",
+        "  - \"@scope/b-c",
+        "  - @scope/b-c\"",
+        "  - \"@scope\"",
+        "  - \"@scope/b-c\" # pinned",
         "    - cross-spawn",
         "  -cross-spawn",
         "  # a comment",
