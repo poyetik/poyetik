@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.49.3] - 2026-12-30
+
 ### Fixed
 
 - `release_age_exclusions_gate` reads a scoped package of the release-age register as `  - "@<scope>/<name>"`, in double quotes, the one form pnpm reads, since YAML reads no plain value opening with `@`; it refuses the bare form it took, which pnpm refuses, and every other spelling (single quotes, a quote left open, a scope without a name, a trailing comment).
