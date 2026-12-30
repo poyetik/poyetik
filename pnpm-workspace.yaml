@@ -25,9 +25,14 @@ nodeLinker: isolated
 # the key goes when the register is empty.
 # cross-spawn fixes GHSA-ghv9-86vm-4v8m: command injection on Windows through batch files,
 #   fixed only in releases younger than a week when it was installed.
-# minimatch fixes GHSA-3924-r96c-gp9w: a prototype key bypasses the weighting of its shared
-#   matcher cache, fixed only in releases younger than a week when it was installed.
+# minimatch fixes GHSA-p9q2-3w37-w9wr: repeated keys recomputed in mergeRows take a
+#   superlinear compile time, fixed only in releases younger than a week when it was installed.
+# @isaacs/nonrecursive-glob-match fixes GHSA-p9q2-3w37-w9wr: minimatch 11.0.25, the release
+#   that fixes it, requires this package at ^1.1.13, younger than a week when it was installed
+#   (decided by the maintainer on 2026-12-30: a security fix and what it requires are never held
+#   back a week).
 minimumReleaseAgeExclude:
+  - "@isaacs/nonrecursive-glob-match"
   - cross-spawn
   - minimatch
 
@@ -35,9 +40,12 @@ minimumReleaseAgeExclude:
 # until their parents depend on fixed versions (checked by `pnpm audit` in the check).
 overrides:
   "qs": "^6.16.1"
-  # GHSA-3924-r96c-gp9w: minimatch before 11.0.10; pinned to one version while it is
-  # excluded from the release age above.
-  "minimatch": "11.0.10"
+  # GHSA-3924-r96c-gp9w: minimatch before 11.0.10; GHSA-p9q2-3w37-w9wr: minimatch 11.0.0
+  # to 11.0.24; pinned to one version while it is excluded from the release age above.
+  "minimatch": "11.0.25"
+  # GHSA-p9q2-3w37-w9wr: minimatch 11.0.25 requires @isaacs/nonrecursive-glob-match ^1.1.13;
+  # pinned to one version while it is excluded from the release age above.
+  "@isaacs/nonrecursive-glob-match": "1.1.13"
   # GHSA-ghv9-86vm-4v8m: cross-spawn before 7.1.0; pinned to one version while it is
   # excluded from the release age above.
   "cross-spawn": "7.1.2"

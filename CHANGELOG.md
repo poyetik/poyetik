@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `release_age_exclusions_gate` reads a scoped package of the release-age register as `  - "@<scope>/<name>"`, in double quotes, the one form pnpm reads, since YAML reads no plain value opening with `@`; it refuses the bare form it took, which pnpm refuses, and every other spelling (single quotes, a quote left open, a scope without a name, a trailing comment).
 
+### Security
+
+- Every copy of minimatch, a dependency of the development tools (ESLint, typescript-eslint, Stryker), is 11.0.25, the release that fixes a superlinear compile time on repeated keys (GHSA-p9q2-3w37-w9wr, moderate, minimatch 11.0.0 to 11.0.24); `pnpm audit` refused every check while the lock held 11.0.10. Its new dependency, @isaacs/nonrecursive-glob-match 1.1.13, is excluded from the release age with it, since a security fix and what it requires are never held back a week; brace-expansion moves to 5.1.6, as 11.0.25 requires.
+
 ## [0.49.2] - 2026-12-29
 
 ### Added
