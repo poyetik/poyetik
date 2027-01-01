@@ -142,6 +142,19 @@ fn falls_back_to_origin_dev_then_origin_main_then_main() {
             .any(|line| line.starts_with("cargo mutants")),
         "nothing mutated"
     );
+    let mut unlisted = Fake {
+        broken: Some(INTEGRATION_REFS.0.to_owned()),
+        ..passing()
+    };
+    let _unanswered = unlisted.files.remove(&format!("capture {}", MERGE_BASE.0));
+    assert_eq!(
+        crate::changes::mutation_base(&mut unlisted).map(|_base| ()),
+        failed(format!(
+            "cannot list the branches to measure the changes against: cannot run `{}`: not found",
+            INTEGRATION_REFS.0
+        )),
+        "the upstream gives no base and the branches cannot be listed: refused, saying why"
+    );
 }
 
 #[test]
