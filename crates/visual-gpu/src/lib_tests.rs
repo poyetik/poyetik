@@ -31,9 +31,73 @@ use super::{
     encode_cost, footprint, render_band_bytes, render_cost,
 };
 
-/// The GPU the tests render on: the first of any API.
+/// The GPU the tests render on: the first of any API, its band asserted to be the one its
+/// device's own limits give ([`own_band`]) before any test sizes its work by it.
 fn gpu() -> GpuSquare {
-    GpuSquare::new(wgpu::Backends::all()).expect("a GPU (a software one in CI)")
+    let gpu = GpuSquare::new(wgpu::Backends::all()).expect("a GPU (a software one in CI)");
+    assert_eq!(
+        gpu.band_bytes,
+        own_band(&gpu.device.limits()),
+        "the band of the device's own limits"
+    );
+    gpu
+}
+
+/// The bytes of values a band holds on a device of `limits`, written here apart from the
+/// code under test: one storage binding, and one buffer that also holds the pass's two
+/// timestamps of 8 bytes each after its values.
+fn own_band(limits: &wgpu::Limits) -> u64 {
+    limits
+        .max_storage_buffer_binding_size
+        .min(limits.max_buffer_size.saturating_sub(16))
+}
+
+/// What a test knows of the band of the renderer it asserts ([`assert_bands`]), never read
+/// from the code under test.
+#[derive(Clone, Copy)]
+pub(crate) enum Band {
+    /// The band of its device's own limits ([`own_band`]), asserted exactly.
+    Own,
+    /// The bytes the test set itself, asserted exactly.
+    Set(u64),
+    /// The band already asserted where the renderer was made ([`gpu`], or a test that set
+    /// it): a shared helper that receives either ([`compare`], [`first_encoding_difference`]).
+    Made,
+}
+
+/// Asserts the bands that rendering and encoding an image of `size` on `gpu` take, before a
+/// test does any of that work, against counts computed here apart from the code under test:
+/// a band holds as many whole rows (to render) or pixels (to encode) of
+/// [`Image::PIXEL_BYTES`] bytes of values as its bytes allow, at least one, at most the
+/// image's. A mutant of the band's size (one pixel or one row a band, which would run a pass
+/// a pixel) then fails here at once instead of running the work it sizes. The band itself is
+/// asserted first, as `known` says ([`Band`]).
+pub(crate) fn assert_bands(gpu: &GpuSquare, size: ImageSize, known: Band) {
+    let band = match known {
+        Band::Own => own_band(&gpu.device.limits()),
+        Band::Set(bytes) => bytes,
+        Band::Made => gpu.band_bytes,
+    };
+    assert_eq!(gpu.band_bytes, band, "the band of {size:?}");
+    let row_bytes = u64::from(size.width())
+        .checked_mul(Image::PIXEL_BYTES)
+        .expect("a row's bytes fit");
+    let rows = u32::try_from(band.checked_div(row_bytes).expect("a row holds a pixel"))
+        .unwrap_or(u32::MAX)
+        .clamp(1, size.height());
+    let pixels = size.pixels();
+    let per_band = (band / Image::PIXEL_BYTES).clamp(1, pixels);
+    let encoded = u32::try_from(pixels.div_ceil(per_band)).expect("a count of bands");
+    assert_eq!(
+        gpu.cost(size).bands,
+        size.height().div_ceil(rows),
+        "the bands of rendering {size:?} in bands of {band} bytes"
+    );
+    assert_eq!(
+        gpu.encode_cost(size).bands,
+        encoded,
+        "the bands of encoding {size:?} in bands of {band} bytes"
+    );
 }
 
 /// A square driven at a rate, as an output drives it: image `n` is the instant of image `n` at
@@ -83,13 +147,15 @@ fn first_difference(gpu: &Image, cpu: &Image) -> Option<(usize, f32, f32)> {
 }
 
 /// Renders image `index` of `visual` at `size` on `gpu` and on the CPU, and says where they
-/// differ.
+/// differ, the bands asserted first ([`assert_bands`]; the band itself where `gpu` was made:
+/// by [`gpu`], or by the test that set it).
 fn compare(
     gpu: &GpuSquare,
     visual: &Rated,
     index: ImageIndex,
     size: ImageSize,
 ) -> Result<(), String> {
+    assert_bands(gpu, size, Band::Made);
     let mut ours = Image::try_new(size)?;
     // Not the value any pixel renders: a band left unwritten shows.
     ours.rows_mut().flatten().for_each(|value| *value = -1.0);
@@ -153,6 +219,7 @@ fn gives_the_cpu_references_bits_at_the_matrix_instants_on_no_image_grid() {
                     Square::new(side, Seconds::new(cycle.0, cycle.1).expect("a valid cycle"))
                         .expect("a valid side");
                 for size in image_sizes() {
+                    assert_bands(&gpu, size, Band::Own);
                     let mut ours = Image::try_new(size).expect("room for the image");
                     // Not the value any pixel renders: a band left unwritten shows.
                     ours.rows_mut().flatten().for_each(|value| *value = -1.0);
@@ -186,6 +253,7 @@ fn refuses_under_every_open_shutter_before_any_gpu_work() {
     // naming the shutter's own terms, and the image keeps every value it held.
     let gpu = gpu();
     let size = ImageSize::new(4, 3).expect("a valid size");
+    assert_bands(&gpu, size, Band::Own);
     let mut refusals = 0_u32;
     for rate in image_rates() {
         for (numerator, denominator) in SHUTTERS
@@ -233,6 +301,7 @@ fn renders_or_refuses_each_context_of_the_matrix_as_the_cpu_sequence_does() {
     // ([`render_sequence`]) refuse alike, with the same error, or give the same bits.
     let gpu = gpu();
     let size = ImageSize::new(5, 3).expect("a valid size");
+    assert_bands(&gpu, size, Band::Own);
     let (mut rendered, mut refused) = (0_u32, 0_u32);
     for rate in image_rates() {
         for shutter in shutters() {
@@ -686,6 +755,7 @@ fn says_when_the_device_is_lost() {
     gpu.device.destroy();
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
+    assert_bands(&gpu, image.size(), Band::Own);
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
     let lost = gpu.render(
         &visual.square,
@@ -711,6 +781,7 @@ fn says_when_the_device_is_lost_while_its_work_is_read() {
     };
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
+    assert_bands(&gpu, image.size(), Band::Own);
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
     let lost = gpu.render(
         &visual.square,
@@ -740,6 +811,7 @@ fn says_when_the_wait_for_the_work_runs_out() {
     gpu.wait = |_| Err(wgpu::PollError::Timeout);
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
+    assert_bands(&gpu, image.size(), Band::Own);
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
     let outcome = gpu.render(
         &visual.square,
@@ -986,6 +1058,7 @@ fn times_its_work_by_the_gpus_clock_when_it_has_one() {
     );
     let mut image = Image::try_new(size).expect("room for the image");
     let timed = gpu();
+    assert_bands(&timed, size, Band::Own);
     let took = timed
         .timed_render(
             &visual.square,
@@ -1045,6 +1118,7 @@ fn times_its_work_by_the_gpus_clock_when_it_has_one() {
     );
     let untimed = GpuSquare::open(wgpu::Backends::all(), |limits| limits, false)
         .expect("a GPU (a software one in CI)");
+    assert_bands(&untimed, size, Band::Own);
     assert_eq!(
         untimed.timed_render(
             &visual.square,
@@ -1092,8 +1166,10 @@ fn image_of(pixels: &[[f32; 4]]) -> Image {
 }
 
 /// The first pixel whose display bytes differ between `gpu`'s encoding of `image` and the
-/// CPU's, if any: its index, its values and both pixels.
+/// CPU's, if any: its index, its values and both pixels; the bands asserted first, as by
+/// [`compare`].
 fn first_encoding_difference(gpu: &GpuSquare, image: &Image) -> Option<String> {
+    assert_bands(gpu, image.size(), Band::Made);
     let mut ours = DisplayImage::try_new(image.size()).expect("room");
     ours.bytes_mut().fill(0xA5);
     gpu.encode(image, &mut ours).expect("encoded");
@@ -1195,6 +1271,7 @@ fn encodes_for_display_as_the_cpu_whatever_the_values() {
 fn encodes_the_square_it_renders_as_the_cpu_across_the_matrix() {
     let gpu = gpu();
     for size in image_sizes() {
+        assert_bands(&gpu, size, Band::Own);
         let visual = square(
             ImageRate::new(60, 1).expect("a valid rate"),
             39_322,
@@ -1300,6 +1377,7 @@ fn says_when_the_device_is_lost_while_encoding() {
     let gpu = gpu();
     gpu.device.destroy();
     let image = Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
+    assert_bands(&gpu, image.size(), Band::Own);
     let mut display = DisplayImage::try_new(image.size()).expect("room");
     let lost = gpu.encode(&image, &mut display);
     assert!(matches!(lost, Err(GpuError::Lost(_))), "{lost:?}");
@@ -1386,6 +1464,7 @@ fn times_its_encoding_by_the_gpus_clock_when_it_has_one() {
     let mut image = Image::try_new(size).expect("room for the image");
     visual.cpu(ImageIndex(7), &mut image);
     let gpu = gpu();
+    assert_bands(&gpu, size, Band::Own);
     let mut display = DisplayImage::try_new(size).expect("room for it");
     let took = gpu.timed_encode(&image, &mut display).expect("encoded");
     assert!(
@@ -1397,6 +1476,7 @@ fn times_its_encoding_by_the_gpus_clock_when_it_has_one() {
     assert_eq!(display, reference, "timed, the same bytes");
     let untimed = GpuSquare::open(wgpu::Backends::all(), |limits| limits, false)
         .expect("a GPU (a software one in CI)");
+    assert_bands(&untimed, size, Band::Own);
     assert_eq!(
         untimed.timed_encode(&image, &mut display),
         Ok(None),
@@ -1529,7 +1609,10 @@ fn encodes_the_display_corpus_to_its_native_bytes() {
     // a sentinel, so that a pixel never read back shows too.
     let mut banded = gpu();
     banded.band_bytes = 1000 * Image::PIXEL_BYTES;
-    for (encoder, name) in [(gpu(), "whole"), (banded, "in bands of 1000 pixels")] {
+    assert_bands(&banded, image.size(), Band::Set(1000 * Image::PIXEL_BYTES));
+    let whole = gpu();
+    assert_bands(&whole, image.size(), Band::Own);
+    for (encoder, name) in [(whole, "whole"), (banded, "in bands of 1000 pixels")] {
         let mut display = DisplayImage::try_new(image.size()).expect("room");
         display.bytes_mut().fill(0xA5);
         encoder.encode(&image, &mut display).expect("encoded");
@@ -1615,6 +1698,7 @@ fn says_when_the_gpu_refuses_a_pass_on_an_intact_device() {
     .expect("a GPU");
     over.band_bytes = 1_u64 << 21_u32;
     let size = ImageSize::new(1024, 256).expect("a valid size");
+    assert_bands(&over, size, Band::Set(1_u64 << 21_u32));
     let image = Image::try_new(size).expect("room");
     let mut display = DisplayImage::try_new(size).expect("room");
     // wgpu-core's own words, the same on every back end: the values' buffer refused by its
@@ -1705,6 +1789,7 @@ fn draws_on_a_given_device_as_on_its_own() {
     let (device, queue) = given_device(|limits| limits, true);
     let (given, _loss) = GpuSquare::from_device(&device, &queue).expect("the square on the device");
     let size = ImageSize::new(17, 9).expect("a valid size");
+    assert_bands(&given, size, Band::Own);
     assert_eq!(
         (
             given.adapter(),
@@ -1808,6 +1893,7 @@ fn leaves_a_given_devices_loss_to_its_caller() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
+    assert_bands(&given, image.size(), Band::Own);
     let unsaid = given.render(
         &visual.square,
         visual.at(ImageIndex(0)),
@@ -1839,6 +1925,7 @@ fn hears_a_given_devices_loss_through_the_callers_callback() {
     let mut image =
         Image::try_new(ImageSize::new(4, 2).expect("a valid size")).expect("room for it");
     let visual = square(ImageRate::new(1, 1).expect("a valid rate"), 1, (1, 1));
+    assert_bands(&given, image.size(), Band::Own);
     let outcome = given.render(
         &visual.square,
         visual.at(ImageIndex(0)),

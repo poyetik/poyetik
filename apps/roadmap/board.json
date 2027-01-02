@@ -645,7 +645,7 @@
       "column": "later",
       "milestone": "M0 Foundations",
       "createdAt": "2026-11-08",
-      "updatedAt": "2027-01-01",
+      "updatedAt": "2027-01-02",
       "tasks": [
         {
           "title": "Patch reading: the format version is read first, so that a patch of another version is refused for its version, never for a field it names otherwise; and audio-cli, visual-cli and the oracle refuse every file of a folder of cases or patches that is not a .json file, but those operating systems write (.DS_Store, ._*, Thumbs.db, desktop.ini), instead of skipping it in silence",
@@ -2039,6 +2039,10 @@
           "title": "The light review of the box-state split's fixes (#12 step 28): every finding fixed before the merge but one, filed as step 107; the first, a state's refusals held in order both ways, landed with each of its four cheats failing on the new suite; the fixes' suites green at the final head of the fixes (2026-12-28: audio-core 659 unit tests, audio-boxes 49, xtask 1013; Clippy clean)",
           "done": true,
           "block": 4
+        },
+        {
+          "title": "visual-gpu's tests assert the bands of each render and encoding against counts they compute themselves, before the work those bands size (assert_bands): a mutant of the band's size, one pixel a band, then fails at once instead of running a pass a pixel, as the display_band mutant did until its timeout",
+          "done": true
         }
       ]
     },
