@@ -520,7 +520,8 @@ fn requires_every_macro_of_a_library_to_be_reviewed() {
             "crates/visual-core/src/b.rs".to_owned(),
             definition.to_owned(),
         ),
-        // A test file, a crate outside the libraries, and the words in a comment or a string.
+        // A test file, a crate outside the libraries, the words in a comment or a string, and
+        // the word alone, a function's name, with no `!` after it.
         (
             "crates/audio-core/src/a_tests.rs".to_owned(),
             definition.to_owned(),
@@ -528,7 +529,8 @@ fn requires_every_macro_of_a_library_to_be_reviewed() {
         ("crates/xtask/src/c.rs".to_owned(), definition.to_owned()),
         (
             "crates/audio-boxes/src/d.rs".to_owned(),
-            "// macro_rules! m {}\nconst A: &str = \"macro_rules! m\";\n".to_owned(),
+            "// macro_rules! m {}\nconst A: &str = \"macro_rules! m\";\nfn macro_rules() {}\n"
+                .to_owned(),
         ),
     ];
     assert_eq!(
