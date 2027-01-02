@@ -123,21 +123,19 @@ struct Seen {
     states: [bool; STATE_TRAITS.len()],
 }
 
-/// The problem of an impl of the state trait `name`, row `state` of [`STATE_TRAITS`], on
+/// The problem of an impl of the state trait `name`, a row of [`STATE_TRAITS`], on
 /// `self_type` at `line` of `source`, if any: only a macro's state (`$name`) in
-/// [`STATE_HOME`] is accepted, and marked in `seen`.
+/// [`STATE_HOME`] is accepted, and marked in `seen`, that row's mark in [`Seen`].
 fn state_impl(
     source: &RustSource,
-    (state, name): (usize, &str),
+    name: &str,
     self_type: &[Token],
     line: usize,
-    seen: &mut Seen,
+    seen: &mut bool,
 ) -> Option<String> {
     let on_macro_state = self_type.first().is_some_and(|first| first.is_punct('$'));
     if source.path() == STATE_HOME && on_macro_state {
-        if let Some(mark) = seen.states.get_mut(state) {
-            *mark = true;
-        }
+        *seen = true;
         return None;
     }
     Some(format!(
@@ -189,14 +187,12 @@ fn held(source: &RustSource, seen: &mut Seen) -> Vec<String> {
                 continue;
             }
         };
-        if let Some(state) = STATE_TRAITS.iter().position(|state| *state == name) {
-            problems.extend(state_impl(
-                source,
-                (state, name),
-                self_type,
-                token.line,
-                seen,
-            ));
+        if let Some((_, mark)) = STATE_TRAITS
+            .iter()
+            .zip(seen.states.iter_mut())
+            .find(|(state, _)| **state == name)
+        {
+            problems.extend(state_impl(source, name, self_type, token.line, mark));
             continue;
         }
         if !BOX_TRAITS.contains(&name) {
