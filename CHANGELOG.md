@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.51.0] - 2027-01-02
+
 ### Added
 
 - A box written as its configuration and its state (`spec/engine-design.md`, decision 14): `audio_core::Split` and `audio_core::SplitDriven`, whose bodies take the configuration shared and the state exclusive, and `audio_core::Parts`, which owns both and is the box the plan calls, for a box of at most `audio_core::MAX_SPLIT_PARAMETERS` parameters, its configuration `Sync` and its state a record of `audio_core::box_state!`; `osc~` and `dac~` are written so, and `cargo xtask check` refuses an atomic type and a box trait implemented on a box type in the audio library's sources, saying when that type is one its dispatch rows review for another trait (`split_boxes_gate`, which also refuses a box trait written as a macro fragment, a stale dispatch row and a run that read no library source), and every `macro_rules!` definition of the audio and visual libraries' sources, unit test files apart, is a bypass that `proof-bypasses.txt` reviews with the tests that run its arms (`bypass_gate`).
