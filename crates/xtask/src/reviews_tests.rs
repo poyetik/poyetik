@@ -520,6 +520,13 @@ fn requires_every_macro_of_a_library_to_be_reviewed() {
             "crates/visual-core/src/b.rs".to_owned(),
             definition.to_owned(),
         ),
+        // The word and its `!` apart, by a space and by a comment: rustc reads both as a
+        // definition, and so does the gate, from the tokens.
+        (
+            "crates/audio-core/src/e.rs".to_owned(),
+            "macro_rules ! n {\n    () => {};\n}\nmacro_rules /* a */ ! o {\n    () => {};\n}\n"
+                .to_owned(),
+        ),
         // A test file, a crate outside the libraries, the words in a comment or a string, and
         // the word alone, a function's name, with no `!` after it.
         (
@@ -537,16 +544,23 @@ fn requires_every_macro_of_a_library_to_be_reviewed() {
         bypass_gate_text(&sources, ""),
         failed(
             "bypasses of coverage or mutation testing must be reviewed in proof-bypasses.txt: \
-             2 problems, listed above\n\
+             4 problems, listed above\n\
              not reviewed: crates/audio-core/src/a.rs: macro_rules! at macro_rules! m {\n\
+             not reviewed: crates/audio-core/src/e.rs: macro_rules! at macro_rules ! n {\n\
+             not reviewed: crates/audio-core/src/e.rs: macro_rules! at macro_rules /* a */ ! o {\n\
              not reviewed: crates/visual-core/src/b.rs: macro_rules! at macro_rules! m {"
         ),
-        "a library's macro, its tests, other crates and prose apart"
+        "a library's macro, its `!` apart or not, and none in its tests, another crate, a \
+         comment, a string or a function's name"
     );
     let reviewed = "crates/audio-core/src/a.rs: macro_rules! at macro_rules! m { -- held by \
                     a_tests.rs\n\
                     crates/visual-core/src/b.rs: macro_rules! at macro_rules! m { -- held by \
-                    its tests\n";
+                    its tests\n\
+                    crates/audio-core/src/e.rs: macro_rules! at macro_rules ! n { -- held by \
+                    its tests\n\
+                    crates/audio-core/src/e.rs: macro_rules! at macro_rules /* a */ ! o { -- \
+                    held by its tests\n";
     assert_eq!(
         bypass_gate_text(&sources, reviewed),
         Ok(()),
