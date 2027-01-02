@@ -3826,14 +3826,18 @@
       "column": "later",
       "milestone": "M1 Engine",
       "createdAt": "2026-12-21",
-      "updatedAt": "2026-12-21",
+      "updatedAt": "2027-01-02",
       "tasks": [
         {
           "title": "Amend spec/engine-design.md decision 10 with the maintainer's decision: relaxed SIMD (relaxed_madd and the other relaxed instructions) as a non-deterministic arithmetic option, its flag in render-hash/2's arithmetic mode, under the decision's rules for non-deterministic flags",
           "done": false
         },
         {
-          "title": "The proof by measurement: for each option and each target it ships to, the quality measurements of spec/measurements.md with their derived thresholds, against the strict default and high-precision references, and the cost benchmarks of spec/benchmarks.md; an option is offered only where it is both faster and within threshold",
+          "title": "Every kernel, box and engine part is written so that an arithmetic option can be added without changing its interface: a product then a sum through the math layer's mul_then_add, a sum across lanes or frames through one math-layer function of decision 28's order, and a vector operation only through the math layer's lane type, so that an option changes those functions alone; a test builds each option (as poyetik_math = \"fused\" does today) and shows every box compiled unchanged",
+          "done": false
+        },
+        {
+          "title": "The proof by measurement: for each option (fused multiply-add, relaxed SIMD, reassociation of sums) on each kernel that has one (mixing into an inlet, the output stage, osc~'s sample stage, the first filter, the delay line's fractional read, the FFT), its difference in the sound (the largest difference against the strict render in units in the last place and in dB, and against a binary64 reference, over the corpus) and in time (at rest, in the three browsers and natively, on aarch64 and on x86_64), with the quality measurements of spec/measurements.md and their derived thresholds; an option is offered only where it is both faster and within threshold, each figure dated in spec/benchmarks.md",
           "done": false
         },
         {
