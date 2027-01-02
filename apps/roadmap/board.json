@@ -652,7 +652,7 @@
           "done": true
         },
         {
-          "title": "Non-finite samples: cable and output sums keep NaN bits that depend on the target and on the build (the compiler may swap the operands of an addition); canonicalize NaN or refuse non-finite output, with a NaN-emitting test box, and reword the render-hash and patch-format specs to match. If sums keep NaN, the reduction tests that run in WebAssembly accept any quiet NaN there (its specification), never natively",
+          "title": "Non-finite samples: cable and output sums, and a box that makes a NaN from its inputs (an infinity times zero), keep NaN bits that depend on the target and on the build (the compiler may swap the operands of an addition), while a box run through the box contract's interface has its NaN made canonical; canonicalize NaN or refuse non-finite output, one rule for every box and every sum, its cost measured, with a NaN-emitting test box, and reword the render-hash and patch-format specs to match. If sums keep NaN, the reduction tests that run in WebAssembly accept any quiet NaN there (its specification), never natively",
           "done": false
         },
         {
@@ -772,7 +772,7 @@
           "done": false
         },
         {
-          "title": "Check speed, measured first: engine.wasm ships its name section (strip it, after checking that what an engine trap reports, and the browsers' stack traces that name functions from that section, keep what they need), and the hash is updated once per sample (chunk it); the mutation jobs stay half the threads, since a slice of 115 mutants ran as fast with 3 to 6 jobs: measure the knee on a larger slice, with the memory of each job; proc-macro2 optimized in the development profile (the opt-level override measured in crates/xtask/README.md, about 1 s per check), made alone, since a profile change widens every default check to every Rust mutant",
+          "title": "Check speed, measured first: the hash is updated once per sample (chunk it); the mutation jobs stay half the threads, since a slice of 115 mutants ran as fast with 3 to 6 jobs: measure the knee on a larger slice, with the memory of each job; proc-macro2 optimized in the development profile (the opt-level override measured in crates/xtask/README.md, about 1 s per check), made alone, since a profile change widens every default check to every Rust mutant",
           "done": false
         },
         {
@@ -1455,7 +1455,7 @@
           "done": false
         },
         {
-          "title": "Short ids keyed per review in citations_gate: a short id of a deep review's finding passes only after its own review is named in full, keyed on the review it names, never after another review's; one review named in a message lets every later short id pass until then (the other shapes of id are step 242's)",
+          "title": "Short ids keyed per review in citations_gate: a deep review's finding or cluster id (`C07`, `A05-2`, `D16-n5`) passes only written with its review, `<date>-<area>/<id>` (`2026-01-01-engine/C07`), or after its own review is named in full in the same paragraph and no other review is named there; a bare id in a message that names two reviews, or none, is refused, naming the id and the reviews it could belong to (the other shapes of id are step 242's)",
           "done": false
         },
         {
@@ -2043,6 +2043,18 @@
         {
           "title": "visual-gpu's tests assert the bands of each render and encoding against counts they compute themselves, before the work those bands size (assert_bands): a mutant of the band's size, one pixel a band, then fails at once instead of running a pass a pixel, as the display_band mutant did until its timeout",
           "done": true
+        },
+        {
+          "title": "Wake the display before the browser tests on macOS: Playwright's WebKit refuses every click while the display sleeps, so xtask wakes it and holds it awake (caffeinate -d -u) for the browser tests' length, or fails before them naming the cause, so that a check run with the display off is never red for it; a test shows each side",
+          "done": false
+        },
+        {
+          "title": "Ship the WebAssembly modules without their function names: the build writes each module to dist/ stripped of its `name` custom section, every other section kept byte for byte and in its place, a padded section size accepted as the format allows, and the full module beside it in dist-names/, outside what ships; the reproducible build compares both pairs and prints both hashes, and a test shows the full module stripped is the shipped one to the byte; the profile command and every reader of function names (xtask's float-zero gate, the panic count of step 184) read the full module; a trace reader takes the shipped module and its names file and refuses a pair whose stripped bytes differ, and a trap's trace is read back by name in the three browsers; cheats shown refused (a strip that drops every custom section, one that keeps `name`); the bytes saved given raw and compressed, compression depending on the host, none chosen yet; whether a names file ships with a release is decided at the first publication",
+          "done": false
+        },
+        {
+          "title": "Reorder visual-gpu's slow test group (`crates/visual-gpu/.config/nextest.toml`) only on two measures: the GPU workspace's mutation run of 2027-01-02 under load suggested moving 7 tests (up to 13 s saved a mutant); a second run on a machine free of heavy work confirms or refutes each move before it is made",
+          "done": false
         }
       ]
     },
