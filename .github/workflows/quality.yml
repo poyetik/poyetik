@@ -1,7 +1,11 @@
-# Quality: runs `cargo xtask check --full`: every check, every mutant, split into the parts of
-# `cargo xtask list --full --parts`, one job each, in parallel; the parts gate of xtask proves
-# that together they run every step of the full check once. The pre-push hook runs
-# `cargo xtask check --light`, which runs no mutation testing, but for a tag; this run proves the mutants.
+# Quality: runs `cargo xtask check`, split into the parts of `cargo xtask list --full --parts`,
+# one job each, in parallel; the parts gate of xtask proves that together they run every step of
+# the full check once. A pull request into the integration branch (dev) runs them in the default
+# mode (the fast check), mutating the lines it changes, widened as the default check widens
+# (xtask's `widening`: the whole of a source whose unit tests changed, of a crate whose
+# integration tests or test data changed, and more); every other run, in the full mode
+# (`--full`: every check, every mutant). The pre-push hook runs `cargo xtask check --light`,
+# which runs no mutation testing, but for a tag; only a run in the full mode proves every mutant.
 # On demand, because the full check is long and commits are frequent: on a push only when the
 # last commit's message holds [ci] alone on a line (xtask refuses it anywhere else), on every
 # pull request, and by hand (Run workflow). A push whose marker names parts ([ci gates
