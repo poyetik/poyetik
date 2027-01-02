@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `spec/engine-design.md`: decision 34, vector instructions (#12 step 39): one vector width, 128 bits, used only where it computes exactly the bits of the scalar form, over a closed list of operations; fused multiply-add, relaxed SIMD and reassociation left to options a user chooses at export, the render marked with its mode; the engine's WebAssembly module built twice, with and without `simd128`, to the same bits; a vector form adopted on the same bits on x86_64 and aarch64 and on wall times measured in three browsers, its first proof the multiply box.
+
 ## [0.51.0] - 2027-01-02
 
 ### Added
